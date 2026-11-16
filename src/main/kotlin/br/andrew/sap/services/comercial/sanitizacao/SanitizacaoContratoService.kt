@@ -18,7 +18,8 @@ class SanitizacaoContratoService(
     private val logger = LoggerFactory.getLogger(javaClass)
 
     fun previa(usuario: String): PreviaSanitizacao {
-        val previa = PreviaSanitizacao(UUID.randomUUID().toString(), consulta.dataCorrente(), consulta.buscar())
+        val dataSap = consulta.dataCorrente()
+        val previa = PreviaSanitizacao(UUID.randomUUID().toString(), dataSap, consulta.buscar(dataOperacao = dataSap))
         previas.put(previa.id, Sessao(usuario, previa))
         return previa
     }
@@ -36,17 +37,20 @@ class SanitizacaoContratoService(
             require(original.podeAplicar) { "A reclassificação está bloqueada para correção automática." }
             var enviou = false
             val resultado = try {
-                val atual = consulta.buscar(original.transId).singleOrNull()
+                val dataSap = consulta.dataCorrente()
+                val atual = consulta.buscar(original.transId, dataSap).singleOrNull()
                 check(atual == original) { "Dados alterados desde a prévia, ou lançamento já estornado. Gere uma nova prévia." }
                 logger.info("Sanitização contrato: usuario={}, transId={}, reconciliacoes={}, apropriacoes={}",
                     usuario, original.transId, original.reconciliacoes.map { it.numero },
                     original.apropriacoes.filter { !it.cancelada }.map { it.docEntry })
-                val dataSap = consulta.dataCorrente()
+                val dataExecucao = consulta.dataCorrente()
+                check(dataExecucao == dataSap) { "O dia da operação mudou durante a conferência; gere uma nova prévia." }
+                consulta.validarPeriodo(original, dataExecucao)
                 // Só aqui: falha em qualquer leitura acima não enviou nada ao SAP e deve voltar
                 // REJEITADO, não CONFERIR.
                 enviou = true
                 lancamentos.aplicar(original)
-                consulta.verificar(original, dataSap)
+                consulta.verificar(original, dataExecucao)
             } catch (e: Exception) {
                 logger.error("Falha sanitização contrato: usuario={}, transId={}, enviado={}", usuario, original.transId, enviou, e)
                 ResultadoSanitizacao(original.transId, if (enviou) "CONFERIR" else "REJEITADO",

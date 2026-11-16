@@ -12,26 +12,42 @@ import org.springframework.web.server.ResponseStatusException
 
 class SanitizacaoContratoConsultaTest {
     private val odbc = mock<OdbcClient>()
-    private val consulta = SanitizacaoContratoConsulta(odbc, 7, "CONTROLE")
+    private val consulta = SanitizacaoContratoConsulta(odbc, 7, "CONTROLE", schema = "HOMOLOG")
+
+    @Test fun `cancelamento nativo exige data original igual ao dia da operacao e periodo aberto`() {
+        val item = exemploSanitizacao().copy(apropriacoes = emptyList(), dataLancamento = "2026-11-12")
+        whenever(odbc.consultar(any(), any(), any())).thenReturn(QueryResponse(rows = listOf(mapOf("PeriodStat" to "Y"))))
+        assertThrows(IllegalStateException::class.java) { consulta.validarPeriodo(item, "2026-11-12") }
+        whenever(odbc.consultar(any(), any(), any())).thenReturn(QueryResponse(rows = listOf(mapOf("PeriodStat" to "N"))))
+        assertDoesNotThrow { consulta.validarPeriodo(item, "2026-11-12") }
+        assertThrows(IllegalStateException::class.java) { consulta.validarPeriodo(item.copy(dataLancamento = "2026-10-15"), "2026-11-12") }
+        assertThrows(IllegalStateException::class.java) { consulta.validarPeriodo(item.copy(apropriacoes = exemploSanitizacao().apropriacoes.map { it.copy(dataLancamento = "2026-10-15") }), "2026-11-12") }
+        whenever(odbc.consultar(any(), any(), any())).thenReturn(QueryResponse())
+        assertThrows(IllegalStateException::class.java) { consulta.validarPeriodo(item, "2026-11-12") }
+    }
 
     @Test fun `decimal ODBC texto e conciliacao da linha um nao fecha a linha zero`() {
+        var tipo = "VFEC"
         whenever(odbc.consultar(any(), any(), any())).thenAnswer { invocation ->
             val sql = invocation.arguments[0] as String
             val rows = when {
+                sql.contains("CURRENT_DATE") -> listOf(mapOf("Data" to "2026-01-13"))
+                sql.contains(".\"OFPR\"") -> listOf(mapOf("PeriodStat" to "N"))
                 sql.startsWith("WITH") -> listOf(mapOf(
                     "TransId" to 10, "DocEntry" to 20, "DocNum" to 30, "Contrato" to 40,
                     "BPLId" to 1, "CardCode" to "C1", "CardName" to "Cliente", "DocTotal" to "100.000000",
-                    "CANCELED" to "Y", "DevolucaoEntry" to null, "ReclassificacoesOrigem" to 1,
+                    "CANCELED" to "Y", "TransCode" to tipo, "DataLancamento" to "2026-01-13",
+                    "DevolucaoEntry" to null, "ReclassificacoesOrigem" to 1,
                     "DevolucaoIntegral" to 0, "EstornosDevolucao" to 0,
                 ))
-                sql.contains("FROM \"JDT1\"") -> listOf(0, 1).map { linha -> mapOf(
+                sql.contains(".\"JDT1\"") -> listOf(0, 1).map { linha -> mapOf(
                     "TransId" to 10, "Line_ID" to linha, "Account" to if (linha == 0) "CLIENTES" else "CONTROLE",
                     "ShortName" to "C1", "BPLId" to 1, "Debit" to if (linha == 1) "100.000000" else "0.000000",
                     "Credit" to if (linha == 0) "100.000000" else "0.000000",
                     "BalDueDeb" to "0.000000", "BalDueCred" to if (linha == 0) "100.000000" else "0.000000",
                     "FCDebit" to "0.000000", "FCCredit" to "0.000000", "BalFcDeb" to "0.000000", "BalFcCred" to "0.000000",
                 ) }
-                sql.contains("FROM \"OITR\"") -> listOf(mapOf(
+                sql.contains(".\"OITR\"") -> listOf(mapOf(
                     "ReconNum" to 9, "ReconType" to 0, "ReconDate" to "2026-01-01", "TransId" to 10,
                     "TransRowId" to 1, "SrcObjTyp" to 30, "SrcObjAbs" to 10, "ReconSum" to "100.000000",
                 ), mapOf(
@@ -50,22 +66,27 @@ class SanitizacaoContratoConsultaTest {
         // A de adiantamento (tipo 16) aparece na prévia, mas não é cancelada explicitamente.
         assertEquals(setOf(8, 9), item.reconciliacoes.map { it.numero }.toSet())
         assertEquals(listOf("Cancelar reconciliação interna 9", "Estornar reclassificação 10"), item.acoes)
+        val consultas = argumentCaptor<String>()
+        verify(odbc, atLeastOnce()).consultar(consultas.capture(), any(), any())
+        assertTrue(consultas.allValues.any { it.contains("FROM \"HOMOLOG\".\"OJDT\"") })
+        assertTrue(consultas.allValues.any { it.contains("FROM \"HOMOLOG\".\"OFPR\"") })
+        tipo = "VFET"
+        val vfet = consulta.buscar().single()
+        assertEquals("VFET", vfet.tipo)
+        assertFalse(vfet.podeAplicar, "VFET deve ficar bloqueado até homologação explícita")
+        assertTrue(vfet.impedimentos.any { it.contains("aguarda homologação") })
     }
 
-    @Test fun `sucesso exige estorno e cancelamento na data dos originais`() {
-        // Caso real do contrato 108 em HMG: o Cancel lançou na data do original, não na de hoje.
+    @Test fun `sucesso exige estorno e cancelamento na data da operacao`() {
         val rows = listOf(
             mapOf("Tipo" to "ESTORNO", "Id" to 11, "Data" to "2026-01-13T00:00", "Original" to "2026-01-13T00:00"),
             mapOf("Tipo" to "APROPRIACAO", "Id" to 51, "Data" to "2026-06-16T00:00", "Original" to "2026-06-16T00:00"),
         )
         whenever(odbc.consultar(any(), any(), any())).thenReturn(QueryResponse(rows = rows))
         val resultado = consulta.verificar(exemploSanitizacao(), "2026-09-28")
-        assertEquals("APLICADO", resultado.status)
-        assertEquals(11, resultado.estorno)
-        assertEquals(listOf(51), resultado.cancelamentos)
-        // A data do SAP no momento da operação também é legítima; outra data qualquer, não.
+        assertEquals("CONFERIR", resultado.status)
         whenever(odbc.consultar(any(), any(), any())).thenReturn(QueryResponse(rows = listOf(
-            rows[0], rows[1] + ("Data" to "2026-09-28T00:00"))))
+            rows[0] + ("Data" to "2026-09-28T00:00"), rows[1] + ("Data" to "2026-09-28T00:00"))))
         assertEquals("APLICADO", consulta.verificar(exemploSanitizacao(), "2026-09-28").status)
         whenever(odbc.consultar(any(), any(), any())).thenReturn(QueryResponse(rows = listOf(
             rows[0], rows[1] + ("Data" to "2026-09-27T00:00"))))
