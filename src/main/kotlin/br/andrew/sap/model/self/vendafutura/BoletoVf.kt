@@ -9,7 +9,7 @@ import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.databind.PropertyNamingStrategies
 import com.fasterxml.jackson.databind.annotation.JsonNaming
 
-enum class StatusPagamentoBoleto { DEVOLVIDO, PAGO, PARCIAL, ABERTO }
+enum class StatusPagamentoBoleto { DEVOLVIDO, CREDITO_DEVOLUCAO, PAGO, PARCIAL, ABERTO }
 
 @JsonNaming(PropertyNamingStrategies.UpperCamelCaseStrategy::class)
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -41,15 +41,17 @@ class BoletoVf {
     /** [linha] e a linha do SQL boletos-status do mesmo ODPI; sem ela (ou sem valores) o status fica null. */
     fun aplicaPagamento(linha: BoletoVf?) {
         PaidToDate = linha?.PaidToDate
-        StatusPagamento = statusPagamento(linha?.devolucao, linha?.PaidToDate, linha?.DocTotal?.toDoubleOrNull(), linha != null)
+        StatusPagamento = statusPagamento(linha?.devolucao, linha?.PaidToDate, linha?.DocTotal?.toDoubleOrNull(), linha != null, linha?.DocStatus, linha?.recebimento)
     }
 
     companion object {
         private val LIMITE_PAGO = BigDecimal("0.01")
-        // DEVOLVIDO > PAGO (falta de ate R$0,01 conta como pago) > PARCIAL > ABERTO; dado ausente => null
-        fun statusPagamento(devolucao: String?, pago: Double?, total: Double?, temLinha: Boolean = true): StatusPagamentoBoleto? {
+        // DEVOLVIDO > CREDITO_DEVOLUCAO (ODPI fechado sem recebimento, ex.: quitado por conciliacao, independe de PaidToDate) > PAGO (falta de ate R$0,01 conta como pago) > PARCIAL > ABERTO; dado ausente => null
+        fun statusPagamento(devolucao: String?, pago: Double?, total: Double?, temLinha: Boolean = true,
+            docStatus: String? = null, recebimento: String? = null): StatusPagamentoBoleto? {
             if (!temLinha) return null
             if (!devolucao.isNullOrBlank()) return StatusPagamentoBoleto.DEVOLVIDO
+            if (docStatus == "C" && recebimento.isNullOrBlank()) return StatusPagamentoBoleto.CREDITO_DEVOLUCAO
             if (pago == null || total == null) return null
             // BigDecimal.valueOf usa a forma decimal do double (46800.0 - 46799.99 = 0.01 exato, sem erro binario)
             val falta = BigDecimal.valueOf(total).subtract(BigDecimal.valueOf(pago))

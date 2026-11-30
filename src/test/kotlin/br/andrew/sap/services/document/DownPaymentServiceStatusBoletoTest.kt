@@ -162,20 +162,48 @@ class DownPaymentServiceStatusBoletoTest {
         assertEquals(StatusPagamentoBoleto.ABERTO, statusDe(2).single().StatusPagamento)
     }
 
+    @Test
+    fun `adiantamento fechado sem recebimento e sem devolucao e credito de devolucao`() {
+        prepara(
+            listOf(adiantamento(1, 11, FECHADO), adiantamento(2, 12, FECHADO), adiantamento(3, 13, FECHADO), adiantamento(4, 14, FECHADO)),
+            listOf(
+                linha(1, paid = 0.0, docStatus = "C"),
+                linha(2, paid = 1000.0, docStatus = "C"),
+                linha(3, paid = 1000.0, recebimento = 700, docStatus = "C"),
+                linha(4, paid = 1000.0, devolucao = 900, docStatus = "C")
+            )
+        )
+        assertEquals(StatusPagamentoBoleto.CREDITO_DEVOLUCAO, statusDe(1).single().StatusPagamento)
+        assertEquals("C", statusDe(1).single().DocStatus)
+        assertEquals(StatusPagamentoBoleto.CREDITO_DEVOLUCAO, statusDe(2).single().StatusPagamento)
+        assertEquals(StatusPagamentoBoleto.PAGO, statusDe(3).single().StatusPagamento)
+        assertEquals(StatusPagamentoBoleto.DEVOLVIDO, statusDe(4).single().StatusPagamento)
+    }
+
+    @Test
+    fun `fechado com recebimento em branco e pago ausente e credito de devolucao`() {
+        prepara(listOf(adiantamento(1, 11, FECHADO)), listOf(linha(1, paid = null, docStatus = "C") + ("Recebimento" to "")))
+        val b = statusDe(1).single()
+        assertEquals(StatusPagamentoBoleto.CREDITO_DEVOLUCAO, b.StatusPagamento)
+        assertEquals("C", b.DocStatus)
+    }
+
+    private val FECHADO = DocumentStatus.bost_Close
+
     private fun linha(
         docEntry: Int, paid: Double?, recebimento: Int? = null, devolucao: Int? = null,
-        docNum: Int = docEntry + 10, total: Double = 1000.0
+        docNum: Int = docEntry + 10, total: Double = 1000.0, docStatus: String = "O"
     ) = mapOf(
         "DocEntry" to docEntry, "DocNum" to docNum.toString(), "DocTotal" to total,
-        "PaidToDate" to paid, "Recebimento" to recebimento, "Devolucao" to devolucao, "DocStatus" to "bost_Open"
+        "PaidToDate" to paid, "Recebimento" to recebimento, "Devolucao" to devolucao, "DocStatus" to docStatus
     )
 
-    private fun adiantamento(docEntry: Int, docNum: Int) =
+    private fun adiantamento(docEntry: Int, docNum: Int, status: DocumentStatus = DocumentStatus.bost_Open) =
         DownPayment("C-001", "2026-07-16", listOf(Product("VF-ITEM", "1", "1000.00", 66)), "3").also {
             it.docEntry = docEntry
             it.docNum = docNum.toString()
             it.docObjectCode = DocumentTypes.oDownPayments
-            it.DocumentStatus = DocumentStatus.bost_Open
+            it.DocumentStatus = status
             it.U_venda_futura = 10
         }
 
@@ -184,6 +212,6 @@ class DownPaymentServiceStatusBoletoTest {
             ""","DocumentInstallments":[{"DueDate":"2026-07-20","Total":500.0,"InstallmentId":1},{"DueDate":"2026-08-20","Total":500.0,"InstallmentId":2}]"""
         else ""
         return OData(linkedMapOf("value" to
-            """{"CardCode":"C-001","BPL_IDAssignedToInvoice":"3","DocEntry":${d.docEntry},"DocNum":"${d.docNum}","DocTotal":"1000.00"$inst}"""))
+            """{"CardCode":"C-001","BPL_IDAssignedToInvoice":"3","DocEntry":${d.docEntry},"DocNum":"${d.docNum}","DocTotal":"1000.00","DocumentStatus":"${d.DocumentStatus}"$inst}"""))
     }
 }
