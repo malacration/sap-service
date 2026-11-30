@@ -67,4 +67,15 @@ class OdbcPaginadoTest {
         assertEquals(7L, pagina.totalElements)
         assertEquals(10_000, chamadas.last().second)
     }
+
+    @Test
+    fun `um grupo com mais linhas que o tamanho mantem total em grupos`() {
+        val linhas = List(60) { mapOf("Total" to 1) }
+        val pagina = odbc(linhas, 0).consultarPagina("sql", mapOf(), PageRequest.of(0, 50), 200, 10_000)
+            .map { it }
+
+        assertEquals(60, pagina.content.size)
+        assertEquals(1L, pagina.totalElements)
+        assertEquals(1, pagina.totalPages)
+    }
 }

@@ -18,7 +18,18 @@ fun OdbcClient.consultarPagina(sql: String, params: Map<String, Any?>, page: Pag
     // Pagina alem da ultima volta vazia e sem total: conta de novo pela primeira linha (primeiro grupo, nos agrupados: por isso o mesmo maxRows).
     val total = linhas.firstOrNull()?.let(::total)
         ?: if (inicio == 0L) 0L else consultar(sql, params + mapOf("inicio" to 0L, "fim" to 1L), maxRows ?: 1).rows.firstOrNull()?.let(::total) ?: 0L
-    return PageImpl(linhas, pagina, total)
+    return PaginaPorTotal(linhas, pagina, total)
+}
+
+/**
+ * PageImpl recalcula o total na ultima pagina como offset + content.size; nos modos agrupados o
+ * total e de grupos e o content tem linhas, entao o total do SQL vale como veio (inclusive no map).
+ * Mesmos getters, entao o JSON (content, totalElements, totalPages, ...) nao muda.
+ */
+private class PaginaPorTotal<T : Any>(content: List<T>, pageable: Pageable, private val total: Long) : PageImpl<T>(content, pageable, total) {
+    override fun getTotalElements() = total
+    override fun getTotalPages() = if (size == 0) 1 else Math.ceil(total.toDouble() / size).toInt()
+    override fun <U : Any> map(converter: java.util.function.Function<in T, out U>): Page<U> = PaginaPorTotal(content.map { converter.apply(it) }, pageable, total)
 }
 
 private fun total(linha: Map<String, Any?>): Long = linha["Total"].toString().toBigDecimal().toLong()
