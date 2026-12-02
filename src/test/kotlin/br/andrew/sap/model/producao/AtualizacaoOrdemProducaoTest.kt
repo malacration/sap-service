@@ -25,6 +25,13 @@ class AtualizacaoOrdemProducaoTest {
     }
 
     @Test
+    fun `29 de fevereiro so em ano bissexto`() {
+        assertEquals(mapOf("U_validade_producao" to "2028-02-29"),
+            AtualizacaoOrdemProducao.de(mapOf("U_validade_producao" to "2028-02-29")).paraSap())
+        assertEquals("Validade inválida: use o formato AAAA-MM-DD.", invalida(mapOf("U_validade_producao" to "2027-02-29")))
+    }
+
+    @Test
     fun `branco ou null limpa o campo`() {
         val corpo = AtualizacaoOrdemProducao.de(mapOf("U_lote_producao" to "   ", "U_validade_producao" to null)).paraSap()
         assertEquals(mapOf("U_lote_producao" to null, "U_validade_producao" to null), corpo)
@@ -64,7 +71,8 @@ class AtualizacaoOrdemProducaoTest {
 
     @Test
     fun `validade fora do ISO ou inexistente e recusada`() {
-        listOf("27/03/2027", "2027-3-27", "2027-02-30", "2027-03-27T00:00:00", "amanha").forEach {
+        listOf("27/03/2027", "2027-3-27", "2027-02-30", "2027-02-31", "2027-02-29", "2027-04-31", "2027-13-01",
+            "2027-03-27T00:00:00", "2027-03-27T00:00:00Z", "2027-03-27Tgarbage", "amanha").forEach {
             assertEquals("Validade inválida: use o formato AAAA-MM-DD.", invalida(mapOf("U_validade_producao" to it)), it)
         }
     }
