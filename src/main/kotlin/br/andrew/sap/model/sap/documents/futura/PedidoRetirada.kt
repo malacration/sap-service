@@ -53,7 +53,7 @@ class PedidoRetirada(
             it.U_entrega_vf = 1
             it.paymentGroupCode = -1
             it.journalMemo = "Entrega de mercadoria ref a contrato Nº ${contrato.DocEntry}"
-            it.comments = it.journalMemo
+            it.comments = observacaoComPedido(it.journalMemo!!, order.comments)
             it.ClosingRemarks = observacaoFooter(contrato, numerosBoletos)
             it.shipToCode = enderecoValidado ?: shipToCode
             it.frete = freteResidual(contrato, it.quantidadeProdutos(), entregasFaturadas)
@@ -121,6 +121,23 @@ class PedidoRetirada(
     }
 
     /**
+     * Comments da retirada: a referencia ao contrato e, depois, a observacao do pedido original (o campo
+     * "Observacao" da tela de pedido, que grava em Comments). Segue da cotacao para o pedido e a nota.
+     * Comments tem 254 caracteres no SAP B1: se nao couber, corta a observacao do pedido, nunca a
+     * referencia ao contrato. Pedido sem observacao mantem so a referencia.
+     */
+    fun observacaoComPedido(referencia: String, observacaoPedido: String?): String {
+        val separador = " - "
+        val espaco = LIMITE_COMMENTS - referencia.length - separador.length
+        val observacao = observacaoPedido?.trim()?.takeIf { it.isNotEmpty() }
+        if (observacao == null || espaco <= 0)
+            return referencia.take(LIMITE_COMMENTS)
+        //nao deixa um surrogate pela metade no corte
+        val cortada = observacao.take(espaco).let { if (it.lastOrNull()?.isHighSurrogate() == true) it.dropLast(1) else it }
+        return "$referencia$separador${cortada.trimEnd()}"
+    }
+
+    /**
      * Sem numero de boleto - retirada lancada antes de os boletos existirem, ou BankPlus fora - a
      * observacao cita so o contrato. Ela segue da cotacao para o pedido e a nota, e "nao encontrados"
      * ficava impresso na nota mesmo depois de os boletos serem emitidos.
@@ -133,6 +150,11 @@ class PedidoRetirada(
         val base = "Faturamento referente a entrega de mercadorias do contrato Nº ${contrato.DocEntry}"
         return if (boletos.isBlank()) "$base, com referencia aos boletos do contrato."
             else "$base com referencia aos boletos numero $boletos."
+    }
+
+    companion object {
+        /** Tamanho de Comments (OQUT/ORDR/OINV) no SAP B1. */
+        const val LIMITE_COMMENTS = 254
     }
 }
 
