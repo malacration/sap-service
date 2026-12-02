@@ -1,5 +1,6 @@
 package br.andrew.sap.model.sap.documents.futura
 
+import br.andrew.sap.infrastructure.takeSemCortarSurrogate
 import br.andrew.sap.services.comercial.troca.FreteResidualContrato
 
 import br.andrew.sap.model.sap.documents.DocumentTypes
@@ -132,8 +133,7 @@ class PedidoRetirada(
         val observacao = observacaoPedido?.trim()?.takeIf { it.isNotEmpty() }
         if (observacao == null || espaco <= 0)
             return referencia.take(LIMITE_COMMENTS)
-        //nao deixa um surrogate pela metade no corte
-        val cortada = observacao.take(espaco).let { if (it.lastOrNull()?.isHighSurrogate() == true) it.dropLast(1) else it }
+        val cortada = observacao.takeSemCortarSurrogate(espaco)
         return "$referencia$separador${cortada.trimEnd()}"
     }
 

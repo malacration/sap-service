@@ -6,9 +6,10 @@ import br.andrew.sap.model.sap.documents.futura.ItemRetirada
 import br.andrew.sap.model.sap.documents.futura.PedidoRetirada
 import br.andrew.sap.model.self.vendafutura.Contrato
 import br.andrew.sap.model.self.vendafutura.Item
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.registerKotlinModule
+import br.andrew.sap.services.logistica.CarregamentoService
+import br.andrew.sap.infrastructure.odata.OData
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -72,8 +73,35 @@ class PedidoRetiradaObservacaoPedidoTest {
     }
 
     @Test
+    fun `nota da ordem de carregamento nao deixa surrogate pela metade no segundo corte`() {
+        val ordem = 19
+        val baseadoEm = "Based On Sales Orders 79644."
+        //Espaco do texto do meio em observacaoComOrdem: 254 - ordem - (" " + baseadoEm) - " ".
+        val espacoNota = PedidoRetirada.LIMITE_COMMENTS - "Ordem de carregamento $ordem.".length - (baseadoEm.length + 1) - 1
+        //O emoji cai exatamente no corte da nota: a metade alta na ultima posicao que cabe.
+        val antes = espacoNota - 1 - (referencia.length + 3)
+        val observacao = "y".repeat(antes) + "🚚 resto da observacao"
+
+        //Pedido da retirada herda o Comments da cotacao; a nota pela ordem recompoe com a ordem na frente.
+        val commentsPedido = cotacao(observacao).comments!!
+        assertTrue(commentsPedido[espacoNota - 1].isHighSurrogate(), "o emoji precisa cruzar o corte da nota")
+        val notaComments = CarregamentoService.observacaoComOrdem(ordem, commentsPedido, baseadoEm)
+
+        assertEquals("Ordem de carregamento $ordem. $referencia - ${"y".repeat(antes)} $baseadoEm", notaComments)
+        assertTrue(notaComments.length <= PedidoRetirada.LIMITE_COMMENTS)
+        assertFalse(temSurrogateSolto(notaComments), notaComments)
+        assertEquals(notaComments, String(notaComments.toByteArray(Charsets.UTF_8), Charsets.UTF_8))
+    }
+
+    private fun temSurrogateSolto(texto: String) = texto.indices.any { i ->
+        val c = texto[i]
+        (c.isHighSurrogate() && (i + 1 >= texto.length || !texto[i + 1].isLowSurrogate())) ||
+            (c.isLowSurrogate() && (i == 0 || !texto[i - 1].isHighSurrogate()))
+    }
+
+    @Test
     fun `Comments da retirada sai serializado como Comments para o Service Layer`() {
-        val json = ObjectMapper().registerKotlinModule().writeValueAsString(cotacao("Obs do pedido"))
+        val json = OData().mapper.writeValueAsString(cotacao("Obs do pedido"))
         assertTrue(json.contains("\"Comments\":\"$referencia - Obs do pedido\""), json)
     }
 }
