@@ -1,3 +1,5 @@
+import org.jetbrains.kotlin.gradle.plugin.getKotlinPluginVersion
+
 plugins {
 	id("jacoco")
 	id("org.springframework.boot") version "4.2.0"
@@ -28,6 +30,8 @@ dependencyCheck {
 	autoUpdate = findProperty("nvdAutoUpdate")?.toString()?.toBoolean() ?: true
 	skipTestGroups = false
 	formats = listOf("HTML", "JSON")
+	// So falsos positivos de CPE, cada um justificado no proprio arquivo.
+	suppressionFile = "config/dependency-check-suppressions.xml"
 	System.getenv("NVD_API_KEY")?.takeIf { it.isNotBlank() }?.let { nvd.apiKey = it }
 }
 
@@ -99,6 +103,19 @@ dependencies {
 
 }
 
+
+// O plugin Kotlin cria a kotlinAbiValidationCompatClasspath (validacao de ABI, nao usada aqui) com
+// kotlin-build-tools-impl "strictly 2.4.0", versao com CVE-2026-53914 (corrigida na 2.4.20). Nao vai
+// para o jar, mas o dependency-check analisa a configuracao; alinhamos com o compilador do projeto.
+configurations.matching { it.name == "kotlinAbiValidationCompatClasspath" }.configureEach {
+	resolutionStrategy.dependencySubstitution {
+		listOf("kotlin-build-tools-impl", "kotlin-build-tools-cri-impl", "kotlin-compiler-runner").forEach {
+			substitute(module("org.jetbrains.kotlin:$it"))
+				.using(module("org.jetbrains.kotlin:$it:${getKotlinPluginVersion()}"))
+				.because("CVE-2026-53914: build tools < 2.4.20")
+		}
+	}
+}
 
 tasks.withType<Test> {
 	useJUnitPlatform()
