@@ -49,7 +49,7 @@ e `venda-futura.conta-controle`, apontando para a mesma empresa SAP do Service L
 Validação local:
 
 ```sh
-./gradlew test --tests 'br.andrew.sap.services.comercial.sanitizacao.*' --offline -x import-ws
+./gradlew test --tests 'br.andrew.sap.services.comercial.sanitizacao.*' --offline
 python3 -m unittest discover -s src/test/python -p test_sanitizacao_contratos_sql.py
 ```
 

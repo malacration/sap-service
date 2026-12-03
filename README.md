@@ -50,6 +50,8 @@ a aplicacao recusa subir com profile de producao.** Ver
 
 ## Compatibilidade da atualização
 
-Spring Boot permanece em 3.5.16 para preservar os contratos Jackson 2 e a integração SOAP Axis/SoftExpert. A migração para Boot 4 exige uma revisão separada dessas integrações; a linha 3.5 já encerrou o suporte comunitário. Bibliotecas legadas dessa integração permanecem como exceção conhecida.
+Spring Boot permanece em 3.5.16 para preservar os contratos Jackson 2. A migração para Boot 4 exige uma revisão separada; a linha 3.5 já encerrou o suporte comunitário.
+
+A integração SOAP com o SoftExpert (`newWorkflowEditData`, `newAssocDocument`, `newDocument2`) não usa mais Apache Axis 1.4: é um cliente próprio em `services/softexpert/soap` (`RestClient` + envelope via StAX + parser XML com DOCTYPE desabilitado). Os WSDLs em `src/main/resources/wsdl` ficam só como referência do contrato; nada é gerado no build.
 
 A validação local da atualização executou 1.354 testes sem falhas e gerou o JAR com Java 25. Operações em SAP e SoftExpert reais precisam de homologação com esses serviços.

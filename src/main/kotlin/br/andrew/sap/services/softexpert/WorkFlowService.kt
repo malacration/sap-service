@@ -1,54 +1,47 @@
 package br.andrew.sap.services.softexpert
 
-import br.andrew.sap.document.NewDocument2ResponseType
-import br.andrew.sap.workflow.*
+import br.andrew.sap.services.softexpert.soap.NewAssocDocumentRequest
+import br.andrew.sap.services.softexpert.soap.NewAssocDocumentResponse
+import br.andrew.sap.services.softexpert.soap.NewDocument2Response
+import br.andrew.sap.services.softexpert.soap.NewWorkflowEditDataRequest
+import br.andrew.sap.services.softexpert.soap.NewWorkflowEditDataResponse
+import br.andrew.sap.services.softexpert.soap.SoftExpertSoapClient
+import br.andrew.sap.services.softexpert.soap.WorkflowEntity
+import br.andrew.sap.services.softexpert.soap.WorkflowEntityAttribute
 import org.springframework.stereotype.Service
 
 @Service
-class WorkFlowService(val wsdl : WorkflowPortType) {
-
-    fun teste(){
-        val resultado = wsdl.getWorkflow(GetWorkflowRequestType().also {
-            it.workflowID = "FXP-N000430"
-        })
-        println(resultado)
-    }
+class WorkFlowService(val soap : SoftExpertSoapClient) {
 
     fun criaFluxoAssinaatura(idProcess : String,
                              title : String,
-                             data : Map<String,Map<String,String>> = mapOf()): NewWorkflowEditDataResponseType {
+                             data : Map<String,Map<String,String>> = mapOf()): NewWorkflowEditDataResponse {
         val entrys = data.map { (k, v) ->
-            EntityArray().also {
-                it.entityID = k
-                it.entityAttributeList = v.map { (k2, v2) ->
-                    AttributeData().also {
-                        it.entityAttributeID = k2
-                        it.entityAttributeValue = v2
-                    }
-                }.toTypedArray()
-            }
-        }.toTypedArray()
-
-        val newWorkFlowData = NewWorkflowEditDataRequestType().also {
-            it.processID = idProcess;
-            it.workflowTitle = title
-            it.entityList = entrys
+            WorkflowEntity(k, v.map { (k2, v2) -> WorkflowEntityAttribute(k2, v2) })
         }
-        return wsdl.newWorkflowEditData(newWorkFlowData).also {
+
+        val newWorkFlowData = NewWorkflowEditDataRequest(
+            processId = idProcess,
+            workflowTitle = title,
+            entities = entrys,
+        )
+        return soap.newWorkflowEditData(newWorkFlowData).also {
             if(it.status != "SUCCESS") throw Exception("Erro SE ${it.detail}")
         }
     }
 
-    fun associa(activity : String, taskInstance: NewWorkflowEditDataResponseType, document: NewDocument2ResponseType): NewAssocDocumentResponseType {
-        return associa(activity,taskInstance.recordID,document.recordID)
+    fun associa(activity : String, taskInstance: NewWorkflowEditDataResponse, document: NewDocument2Response): NewAssocDocumentResponse {
+        return associa(activity,
+            taskInstance.recordId ?: throw Exception("Erro SE RecordID ausente na criacao do fluxo"),
+            document.recordId ?: throw Exception("Erro SE RecordID ausente na criacao do documento"))
     }
 
-    fun associa(activity : String, taskInstance: String, document: String): NewAssocDocumentResponseType {
-        return wsdl.newAssocDocument(NewAssocDocumentRequestType().also {
-            it.workflowID = taskInstance
-            it.activityID = activity
-            it.documentID = document
-        }).also {
+    fun associa(activity : String, taskInstance: String, document: String): NewAssocDocumentResponse {
+        return soap.newAssocDocument(NewAssocDocumentRequest(
+            workflowId = taskInstance,
+            activityId = activity,
+            documentId = document,
+        )).also {
             if(it.status != "SUCCESS") throw Exception("Erro SE ${it.detail}")
         }
     }

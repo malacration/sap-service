@@ -1,9 +1,8 @@
-import javax.inject.Inject
-
 plugins {
 	id("jacoco")
 	id("org.springframework.boot") version "3.5.16"
 	id("io.spring.dependency-management") version "1.1.7"
+	id("org.owasp.dependencycheck") version "12.2.2"
 	kotlin("jvm") version "2.4.21"
 	kotlin("plugin.spring") version "2.4.21"
 }
@@ -20,6 +19,14 @@ java {
 
 repositories {
 	mavenCentral()
+}
+
+dependencyCheck {
+	failBuildOnCVSS = 7.0f
+	failOnError = true
+	skipTestGroups = false
+	formats = listOf("HTML", "JSON")
+	System.getenv("NVD_API_KEY")?.takeIf { it.isNotBlank() }?.let { nvd.apiKey = it }
 }
 
 dependencies {
@@ -66,16 +73,6 @@ dependencies {
 
 	developmentOnly("org.springframework.boot:spring-boot-devtools")
 
-	//** - SOAP
-	implementation("org.apache.axis:axis:1.7.9")
-	implementation("org.apache.axis:axis-jaxrpc:1.4")
-	implementation("org.apache.axis:axis-saaj:1.4")
-	implementation("axis:axis-wsdl4j:1.5.1")
-	implementation("javax.xml:jaxrpc-api:1.1")
-	implementation("commons-discovery:commons-discovery:0.5"){
-		exclude("commons-logging")
-	}
-
 	implementation("org.apache.commons:commons-lang3:3.20.0")
 	implementation("org.apache.commons:commons-text:1.15.0")
 	implementation("org.apache.tika:tika-core:3.3.3")
@@ -96,40 +93,12 @@ dependencies {
 }
 
 
-val wsdlDir = "$projectDir/src/generated/java"
-
-// Gradle 9 removeu Project.javaexec; ExecOperations e o substituto oficial.
-interface InjectedExecOps {
-	@get:Inject
-	val execOps: ExecOperations
-}
-
-tasks.register("import-ws") {
-	val packgePrefix = "br.andrew.sap"
-	val injected = project.objects.newInstance<InjectedExecOps>()
-	fileTree("src/main/resources/wsdl").forEach{ file ->
-		doLast {
-			injected.execOps.javaexec {
-				mainClass.set("org.apache.axis.wsdl.WSDL2Java")
-//				configurations.implementation.get().isCanBeResolved = true
-				classpath = files(
-					configurations.runtimeClasspath.get().files,
-//					configurations.implementation.get().files,
-					configurations.annotationProcessor.get().files
-				)
-				args = listOf("-o","$wsdlDir", "-p","$packgePrefix.${file.name}", file.absolutePath,)
-			}
-		}
-	}
-}
-
 tasks.withType<Test> {
-	dependsOn(tasks.named("import-ws"))
 	useJUnitPlatform()
 }
 
 tasks.named("jacocoTestReport", JacocoReport::class) {
-	dependsOn(tasks.named("import-ws"),tasks.withType<Test>())
+	dependsOn(tasks.withType<Test>())
 	group = "Reporting"
 	reports {
 		html.required.set(true)
@@ -153,18 +122,6 @@ tasks.named("jacocoTestReport", JacocoReport::class) {
 }
 
 
-tasks.named("assemble") {
-	dependsOn(tasks.named("import-ws"))
-}
-
-tasks.named("compileKotlin") {
-	dependsOn(tasks.named("import-ws"))
-}
-
-tasks.buildDependents {
-	dependsOn(tasks.named("import-ws"))
-}
-
 kotlin {
 	compilerOptions {
 		freeCompilerArgs.addAll("-Xjsr305=strict")
@@ -172,20 +129,3 @@ kotlin {
 }
 
 
-configurations.all {
-	resolutionStrategy {
-		eachDependency {
-			if (requested.group == "org.apache.axis") {
-				useVersion("1.4")
-			}
-		}
-	}
-}
-
-sourceSets {
-	main {
-		java {
-			srcDirs(wsdlDir)
-		}
-	}
-}
