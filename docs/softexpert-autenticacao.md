@@ -26,11 +26,18 @@ Na inicialização a aplicação loga qual modo está ativo (`autenticacao por A
 
 O `HTTPSender` do Axis 1.4 registra em `DEBUG` a requisição HTTP inteira, inclusive o header
 `Authorization` (a API key ou o `Basic` de user/senha). Por isso `AxisLogGuard` (instalado ao
-criar os stubs) bloqueia `DEBUG`/`TRACE` de todo `org.apache.axis.*` com um TurboFilter do
-logback: ligar `logging.level.root=DEBUG`, `logging.level.org.apache.axis=DEBUG` ou trocar o nível
-pelo actuator `/loggers` **não** reabilita esses logs (o nível pode até aparecer como DEBUG, mas
-nada é escrito). O filtro é recolocado se o logback for reconfigurado, e a aplicação não sobe se,
-mesmo assim, o DEBUG do `HTTPSender` continuar habilitado (ex.: troca do backend de log).
+criar os stubs) aplica duas camadas:
+
+1. **Independente do backend de log:** o logger estático do `HTTPSender` (e do
+   `CommonsHTTPSender`) é trocado por um que descarta sempre `DEBUG`/`TRACE`. Vale com qualquer
+   backend e com qualquer nível configurado depois. Se não for possível instalar (ex.: outra
+   versão do Axis), a aplicação não sobe.
+2. **Logback** (padrão do Spring Boot): um TurboFilter bloqueia `DEBUG`/`TRACE` de todo
+   `org.apache.axis.*` e é recolocado se o logback for reconfigurado.
+
+Ligar `logging.level.root=DEBUG`, `logging.level.org.apache.axis=DEBUG` ou trocar o nível pelo
+actuator `/loggers` **não** reabilita esses logs (o nível pode até aparecer como DEBUG, mas nada é
+escrito).
 
 ## Deploy
 

@@ -18,6 +18,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.slf4j.LoggerFactory
+import org.slf4j.helpers.NOPLoggerFactory
 import org.springframework.web.util.UriComponentsBuilder
 import java.net.InetSocketAddress
 import java.net.URL
@@ -102,12 +103,12 @@ class AxisLogGuardTest {
     private fun keyConfig() = SoapConfig(SoftExpertEnvrioment("windson", "se-user", "se-pass-log-test", fakeKey))
     private fun basicConfig() = SoapConfig(SoftExpertEnvrioment("windson", "se-user", "se-pass-log-test", ""))
 
-    private fun assertNoSecretsLogged() {
+    private fun assertNoSecretsLogged(requireNoAxisDebug: Boolean = true) {
         val text = logged()
         assertFalse(text.contains(fakeKey), "API key apareceu no log")
         assertFalse(text.contains(basicB64), "Basic apareceu no log")
         assertFalse(text.contains("se-pass-log-test"), "senha apareceu no log")
-        assertEquals(
+        if (requireNoAxisDebug) assertEquals(
             emptyList<String>(),
             appender.list.filter { AxisLogGuard.isAxisLogger(it.loggerName) && !it.level.isGreaterOrEqual(Level.INFO) }
                 .map { it.loggerName }
@@ -123,6 +124,41 @@ class AxisLogGuardTest {
         val text = logged()
         assertTrue(text.contains(fakeKey), "o vetor de vazamento (HTTPSender em DEBUG) deveria existir sem a protecao")
         assertTrue(appender.list.any { it.loggerName == "org.apache.axis.transport.http.HTTPSender" && it.formattedMessage.contains(fakeKey) })
+    }
+
+    @Test
+    fun `backend nao logback com DEBUG desligado na subida e ligado depois - nada vaza`() {
+        // Configs criadas antes: o construtor instala a protecao com o logback real.
+        val key = keyConfig()
+        val basic = basicConfig()
+        AxisLogGuard.uninstallForTests()
+        context.getLogger(AxisLogGuard.AXIS_LOGGER).level = Level.INFO // DEBUG desligado na subida
+
+        // Subida com um backend SLF4J que nao e o logback: so a camada independente se aplica.
+        AxisLogGuard.install(NOPLoggerFactory())
+        assertTrue(AxisLogGuard.isSenderGuardInstalled())
+        assertTrue(context.turboFilterList.none { it is AxisLogGuard.AxisDebugDenyFilter })
+
+        // Depois alguem liga DEBUG (o logback real continua sendo quem escreve, para observar).
+        enableDebug()
+        callBoth(key)
+        callBoth(basic)
+        // Outros loggers do Axis podem emitir DEBUG aqui; nenhum pode conter a credencial.
+        assertNoSecretsLogged(requireNoAxisDebug = false)
+        assertTrue(appender.list.none { it.loggerName == "org.apache.axis.transport.http.HTTPSender" && !it.level.isGreaterOrEqual(Level.INFO) })
+    }
+
+    @Test
+    fun `NoDebugLog descarta DEBUG e TRACE e delega INFO para cima`() {
+        val delegate = org.apache.commons.logging.LogFactory.getLog("axis-guard-test")
+        context.getLogger("axis-guard-test").level = Level.TRACE
+        val log = AxisLogGuard.NoDebugLog(delegate)
+        assertFalse(log.isDebugEnabled)
+        assertFalse(log.isTraceEnabled)
+        log.debug("debug-$fakeKey"); log.trace("trace-$fakeKey"); log.info("info-ok"); log.warn("warn-ok")
+        val messages = appender.list.filter { it.loggerName == "axis-guard-test" }.map { it.formattedMessage }
+        assertEquals(listOf("info-ok", "warn-ok"), messages)
+        context.getLogger("axis-guard-test").level = null
     }
 
     @Test
