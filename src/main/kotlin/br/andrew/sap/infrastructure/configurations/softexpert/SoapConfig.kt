@@ -39,6 +39,8 @@ class SoapConfig(val envrioment : SoftExpertEnvrioment) {
     }
 
     init {
+        // Antes de criar os stubs: o Axis loga o header Authorization em DEBUG.
+        AxisLogGuard.install()
         if (apiKey != null)
             logger.info("SoftExpert SOAP: autenticacao por API key (softexpert.api.authorization) no header Authorization.")
         else

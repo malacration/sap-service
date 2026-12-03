@@ -20,8 +20,17 @@ por `WorkFlowService` e `DocumentExpertService`) vão para o API Gateway:
 - **Vazia ou ausente**: comportamento anterior, HTTP Basic com `soft.expert.user`/`password`.
 
 Na inicialização a aplicação loga qual modo está ativo (`autenticacao por API key` ou
-`autenticacao HTTP Basic`), nunca o valor da chave. Não ative log `DEBUG` de `org.apache.axis` em
-produção: o transporte HTTP do Axis pode registrar os headers da requisição nesse nível.
+`autenticacao HTTP Basic`), nunca o valor da chave.
+
+### Logs do Axis
+
+O `HTTPSender` do Axis 1.4 registra em `DEBUG` a requisição HTTP inteira, inclusive o header
+`Authorization` (a API key ou o `Basic` de user/senha). Por isso `AxisLogGuard` (instalado ao
+criar os stubs) bloqueia `DEBUG`/`TRACE` de todo `org.apache.axis.*` com um TurboFilter do
+logback: ligar `logging.level.root=DEBUG`, `logging.level.org.apache.axis=DEBUG` ou trocar o nível
+pelo actuator `/loggers` **não** reabilita esses logs (o nível pode até aparecer como DEBUG, mas
+nada é escrito). O filtro é recolocado se o logback for reconfigurado, e a aplicação não sobe se,
+mesmo assim, o DEBUG do `HTTPSender` continuar habilitado (ex.: troca do backend de log).
 
 ## Deploy
 
