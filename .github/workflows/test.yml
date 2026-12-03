@@ -47,22 +47,27 @@ jobs:
           key: nvd-data-${{ runner.os }}-${{ steps.nvd_week.outputs.week }}
           restore-keys: |
             nvd-data-${{ runner.os }}-
-      - name: Check dependencies for vulnerabilities
-        id: dependency_check
+      - name: Update NVD data
+        id: nvd-update
         run: |
           if [ -z "$NVD_API_KEY" ]; then unset NVD_API_KEY; fi
           chmod +x gradlew
-          ./gradlew dependencyCheckAnalyze
+          ./gradlew dependencyCheckUpdate
         env:
           NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
 
-      # Saved even when the CVSS gate fails, so the NVD download is reused next run.
+      # Only a complete NVD DB is saved under the immutable weekly key; runs before the gate so
+      # a failing analysis does not prevent the save.
       - name: Save NVD data cache
-        if: ${{ always() && steps.dependency_check.outcome != 'skipped' && steps.nvd_cache.outputs.cache-hit != 'true' }}
+        if: ${{ steps.nvd-update.outcome == 'success' && steps.nvd_cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.gradle/dependency-check-data
           key: nvd-data-${{ runner.os }}-${{ steps.nvd_week.outputs.week }}
+
+      - name: Check dependencies for vulnerabilities
+        id: dependency_check
+        run: ./gradlew dependencyCheckAnalyze -PnvdAutoUpdate=false
 
       - name: Upload dependency vulnerability report
         if: ${{ always() && steps.dependency_check.outcome != 'skipped' }}

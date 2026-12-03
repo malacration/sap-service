@@ -24,6 +24,8 @@ repositories {
 dependencyCheck {
 	failBuildOnCVSS = 7.0f
 	failOnError = true
+	// CI runs dependencyCheckUpdate separately and analyzes with -PnvdAutoUpdate=false.
+	autoUpdate = findProperty("nvdAutoUpdate")?.toString()?.toBoolean() ?: true
 	skipTestGroups = false
 	formats = listOf("HTML", "JSON")
 	System.getenv("NVD_API_KEY")?.takeIf { it.isNotBlank() }?.let { nvd.apiKey = it }
