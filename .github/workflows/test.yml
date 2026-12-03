@@ -2,13 +2,18 @@ name: Teste e Relatorio de cobertura
 
 on:
   pull_request:
+  # Default-branch runs seed the NVD cache: caches saved on PR refs are not visible to other PRs.
+  push:
+    branches: [ master ]
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  teste:
-    environment: homologation
+  secrets:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -19,6 +24,11 @@ jobs:
           scan-ref: .
           scanners: secret
           exit-code: '1'
+
+  dependencies:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
       - name: Set up JDK 25
         uses: actions/setup-java@v6.1.0
         with:
@@ -63,6 +73,20 @@ jobs:
           if-no-files-found: warn
           retention-days: 50
 
+  # Independent of the security jobs so a failing scan never skips tests/coverage.
+  teste:
+    if: ${{ github.event_name == 'pull_request' }}
+    environment: homologation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Set up JDK 25
+        uses: actions/setup-java@v6.1.0
+        with:
+          distribution: 'temurin'
+          java-version: '25'
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
       - name: Run Coverage
         run: |
           chmod +x gradlew
