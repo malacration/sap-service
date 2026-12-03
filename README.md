@@ -48,6 +48,12 @@ libera somente `POST /contas-pagar/pagamento-parcela/consulta`. **Somente teste 
 a aplicacao recusa subir com profile de producao.** Ver
 [docs/seguranca-desativada-local.md](docs/seguranca-desativada-local.md).
 
+## SoftExpert
+
+As chamadas SOAP ao SoftExpert autenticam pela API key do API Gateway quando
+`SOFT_EXPERT_AUTHORIZATION` (`soft.expert.authorization`) está definida; sem ela, usam o HTTP Basic
+legado. Ver [docs/softexpert-autenticacao.md](docs/softexpert-autenticacao.md).
+
 ## Compatibilidade da atualização
 
 Spring Boot permanece em 3.5.16 para preservar os contratos Jackson 2 e a integração SOAP Axis/SoftExpert. A migração para Boot 4 exige uma revisão separada dessas integrações; a linha 3.5 já encerrou o suporte comunitário. Bibliotecas legadas dessa integração permanecem como exceção conhecida.
