@@ -103,6 +103,28 @@ class SoftExpertSoapClientTest {
     }
 
     @Test
+    fun `status com espacos nao e SUCCESS`() {
+        server.expect(requestTo(SoapConfig.WORKFLOW_ADDRESS))
+            .andRespond(withSuccess(resposta("urn:workflow", "newWorkflowEditData",
+                "<Status> SUCCESS</Status><Code>1</Code><Detail>espaco</Detail><RecordKey>9</RecordKey><RecordID>FXP-1</RecordID>"),
+                MediaType.TEXT_XML))
+        val erro = assertThrows<Exception> { WorkFlowService(client).criaFluxoAssinaatura("x", "t") }
+        assertEquals("Erro SE espaco", erro.message)
+    }
+
+    @Test
+    fun `IDs com espacos sao repassados ao newAssocDocument sem alteracao`() {
+        server.expect(requestTo(SoapConfig.WORKFLOW_ADDRESS))
+            .andExpect(xpath("//u:newAssocDocument/u:WorkflowID", ns).string(" FXP-1 "))
+            .andExpect(xpath("//u:newAssocDocument/u:DocumentID", ns).string("DOC-7\t"))
+            .andRespond(withSuccess(resposta("urn:workflow", "newAssocDocument",
+                "<Status>SUCCESS</Status><Code>1</Code><Detail>ok</Detail>"), MediaType.TEXT_XML))
+        val fluxo = NewWorkflowEditDataResponse("SUCCESS", "1", null, "9", " FXP-1 ")
+        val documento = NewDocument2Response("SUCCESS", "1", null, "DOC-7\t")
+        assertEquals("SUCCESS", WorkFlowService(client).associa("dados", fluxo, documento).status)
+    }
+
+    @Test
     fun `newAssocDocument com FAILURE mantem o erro do service`() {
         server.expect(requestTo(SoapConfig.WORKFLOW_ADDRESS))
             .andRespond(withSuccess(resposta("urn:workflow", "newAssocDocument",

@@ -27,6 +27,7 @@ object SoftExpertSoapXml {
     const val SOAP_ENV_NS = "http://schemas.xmlsoap.org/soap/envelope/"
     const val WORKFLOW_NS = "urn:workflow"
     const val DOCUMENT_NS = "urn:document"
+    private const val XSI_NS = "http://www.w3.org/2001/XMLSchema-instance"
 
     private const val URN_PREFIX = "urn"
     private const val SOAP_PREFIX = "soapenv"
@@ -89,13 +90,35 @@ object SoftExpertSoapXml {
         }
 
     private class BodyWriter(private val xml: XMLStreamWriter, private val namespace: String) {
-        fun element(name: String, value: String) = rawElement(name, sanitize(value))
+        fun element(name: String, value: String) {
+            xml.writeStartElement(URN_PREFIX, name, namespace)
+            writeText(sanitize(value))
+            xml.writeEndElement()
+        }
 
         /** Apenas para conteudo ja seguro (ex.: base64). Ainda assim passa pelo escape do writer. */
         fun rawElement(name: String, value: String) {
             xml.writeStartElement(URN_PREFIX, name, namespace)
             xml.writeCharacters(value)
             xml.writeEndElement()
+        }
+
+        /**
+         * CR literal seria normalizado para LF pelo parser do servidor (XML 1.0, secao 2.11),
+         * alterando o dado do SAP ("A\r\nB" chegaria como "A\nB"). Por isso cada CR sai como
+         * referencia de caractere `&#xD;`, que sobrevive a normalizacao. TAB e LF em conteudo
+         * de elemento sao preservados pelo parser; nenhum valor e escrito em atributo.
+         */
+        private fun writeText(value: String) {
+            var inicio = 0
+            var cr = value.indexOf('\r')
+            while (cr >= 0) {
+                if (cr > inicio) xml.writeCharacters(value.substring(inicio, cr))
+                xml.writeEntityRef("#xD")
+                inicio = cr + 1
+                cr = value.indexOf('\r', inicio)
+            }
+            if (inicio < value.length) xml.writeCharacters(value.substring(inicio))
         }
 
         fun group(name: String, children: BodyWriter.() -> Unit) {
@@ -153,10 +176,17 @@ object SoftExpertSoapXml {
     sealed interface Parsed {
         data class Fault(val code: String?, val message: String?) : Parsed
         class Operation(private val element: Element) : Parsed {
-            /** Texto do filho direto (por nome local, qualificado ou nao), vazio vira null. */
-            fun text(name: String): String? = element.childElements()
-                .firstOrNull { it.localName == name }
-                ?.textContent?.trim()?.takeIf { it.isNotEmpty() }
+            /**
+             * Texto exato do filho direto (por nome local, qualificado ou nao), como o Axis
+             * desserializava um xsd:string: sem trim, elemento vazio vira "", elemento ausente
+             * ou xsi:nil="true" vira null. Assim `Status != "SUCCESS"` continua estrito e os
+             * IDs repassados ao SoftExpert nao sao alterados.
+             */
+            fun text(name: String): String? {
+                val filho = element.childElements().firstOrNull { it.localName == name } ?: return null
+                if (filho.getAttributeNS(XSI_NS, "nil").let { it == "true" || it == "1" }) return null
+                return filho.textContent
+            }
         }
     }
 

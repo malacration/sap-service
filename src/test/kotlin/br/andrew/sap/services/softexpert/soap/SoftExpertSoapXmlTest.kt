@@ -142,7 +142,51 @@ class SoftExpertSoapXmlTest {
         assertEquals("FAILURE", op.text("Status"))
         assertEquals("56", op.text("Code"))
         assertEquals("Categoria <X> inexistente", op.text("Detail"))
+        assertEquals("", op.text("RecordID"), "elemento vazio vira string vazia, como no Axis")
+        assertNull(op.text("RecordKey"), "elemento ausente vira null")
+    }
+
+    @Test
+    fun `valores da resposta sao preservados exatamente, sem trim`() {
+        val op = SoftExpertSoapXml.parse(resposta("urn:workflow", "newWorkflowEditData",
+            "<Status> SUCCESS </Status><Code>1</Code><Detail>\n  ok\t</Detail><RecordKey>  </RecordKey><RecordID> FXP-1 </RecordID>"),
+            "urn:workflow", "newWorkflowEditData") as Parsed.Operation
+        assertEquals(" SUCCESS ", op.text("Status"))
+        assertEquals(" FXP-1 ", op.text("RecordID"))
+        assertEquals("  ", op.text("RecordKey"))
+        assertEquals("\n  ok\t", op.text("Detail"))
+    }
+
+    @Test
+    fun `xsi nil vira null`() {
+        val xml = """<SOAP-ENV:Envelope xmlns:SOAP-ENV="http://schemas.xmlsoap.org/soap/envelope/"
+            xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><SOAP-ENV:Body>
+            <ns1:newDocument2Response xmlns:ns1="urn:document"><Status>FAILURE</Status>
+            <RecordID xsi:nil="true"/></ns1:newDocument2Response></SOAP-ENV:Body></SOAP-ENV:Envelope>""".toByteArray()
+        val op = SoftExpertSoapXml.parse(xml, "urn:document", "newDocument2") as Parsed.Operation
         assertNull(op.text("RecordID"))
+        assertEquals("FAILURE", op.text("Status"))
+    }
+
+    @Test
+    fun `CR e CRLF em titulos e valores sobrevivem ao parse do servidor`() {
+        val titulo = "Linha 1\r\nLinha 2\rFim\n"
+        val valor = "Rua A,\r\nLote 1\t<&>"
+        val xml = SoftExpertSoapXml.newWorkflowEditData(NewWorkflowEditDataRequest("p", titulo,
+            listOf(WorkflowEntity("dados", listOf(WorkflowEntityAttribute("endereco", valor))))))
+        assertFalse(xml.contains('\r'.code.toByte()), "nenhum CR literal no envelope")
+        assertTrue(String(xml, Charsets.UTF_8).contains("Linha 1&#xD;\nLinha 2&#xD;Fim"))
+
+        val op = operacao(xml, "urn:workflow", "newWorkflowEditData")
+        assertEquals(titulo, op.filho("WorkflowTitle").textContent)
+        assertEquals(valor, op.filho("EntityList").filho("Entity").filho("EntityAttributeList")
+            .filho("EntityAttribute").filho("EntityAttributeValue").textContent)
+
+        val doc = operacao(SoftExpertSoapXml.newDocument2(NewDocument2Request("c", titulo, "Resumo\r\n", "d",
+            listOf(SoftExpertFile("a\r.pdf", byteArrayOf(1))))), "urn:document", "newDocument2")
+        assertEquals(titulo, doc.filho("Title").textContent)
+        assertEquals("Resumo\r\n", doc.filho("Summary").textContent)
+        assertEquals("a\r.pdf", doc.filho("Files").filho("item").filho("Name").textContent)
     }
 
     @Test
