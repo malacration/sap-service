@@ -20,7 +20,7 @@ import java.util.Hashtable
  * Stubs Axis 1.4 do SoftExpert (workflow e documento).
  *
  * Autenticacao:
- * - `soft.expert.authorization` preenchida: API key do API Gateway enviada crua em
+ * - `softexpert.api.authorization` preenchida: API key do API Gateway enviada crua em
  *   `Authorization: <valor>` (sem `Bearer`) e SEM user/password, para que exista um unico header
  *   `Authorization` (o Axis gera `Authorization: Basic ...` sempre que ha username).
  * - vazia: HTTP Basic com `soft.expert.user` / `soft.expert.password` (comportamento anterior).
@@ -33,15 +33,15 @@ class SoapConfig(val envrioment : SoftExpertEnvrioment) {
     private val apiKey: String? = envrioment.authorization.trim().ifEmpty { null }?.also {
         // O HTTPSender do Axis escreve os headers crus no socket: CR/LF permitiria injetar headers.
         require(it.none { c -> c == '\r' || c == '\n' }) {
-            "soft.expert.authorization contem quebra de linha; valor rejeitado (nao exibido)."
+            "softexpert.api.authorization contem quebra de linha; valor rejeitado (nao exibido)."
         }
     }
 
     init {
         if (apiKey != null)
-            logger.info("SoftExpert SOAP: autenticacao por API key (soft.expert.authorization) no header Authorization.")
+            logger.info("SoftExpert SOAP: autenticacao por API key (softexpert.api.authorization) no header Authorization.")
         else
-            logger.info("SoftExpert SOAP: autenticacao HTTP Basic (soft.expert.user/password); soft.expert.authorization vazia.")
+            logger.info("SoftExpert SOAP: autenticacao HTTP Basic (soft.expert.user/password); softexpert.api.authorization vazia.")
     }
 
     @Bean

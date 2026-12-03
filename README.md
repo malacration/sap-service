@@ -51,7 +51,7 @@ a aplicacao recusa subir com profile de producao.** Ver
 ## SoftExpert
 
 As chamadas SOAP ao SoftExpert autenticam pela API key do API Gateway quando
-`SOFT_EXPERT_AUTHORIZATION` (`soft.expert.authorization`) está definida; sem ela, usam o HTTP Basic
+`SOFTEXPERT_API_AUTHORIZATION` (`softexpert.api.authorization`) está definida; sem ela, usam o HTTP Basic
 legado. Ver [docs/softexpert-autenticacao.md](docs/softexpert-autenticacao.md).
 
 ## Compatibilidade da atualização

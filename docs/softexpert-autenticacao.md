@@ -8,11 +8,11 @@ por `WorkFlowService` e `DocumentExpertService`) vão para o API Gateway:
 
 | Propriedade | Variável de ambiente | Uso |
 | --- | --- | --- |
-| `soft.expert.authorization` | `SOFT_EXPERT_AUTHORIZATION` | API key do API Gateway do SE (JWT gerado na interface do SE). |
+| `softexpert.api.authorization` | `SOFTEXPERT_API_AUTHORIZATION` | API key do API Gateway do SE (JWT gerado na interface do SE). |
 | `soft.expert.user` / `soft.expert.password` | `SOFT_EXPERT_USER` / `SOFT_EXPERT_PASSWORD` | HTTP Basic (legado). |
 | `soft.expert.host` | `SOFT_EXPERT_HOST` | Troca o host do endereço do WSDL (opcional). |
 
-- **Com `soft.expert.authorization` preenchida** (modo recomendado; obrigatório desde que o SE
+- **Com `softexpert.api.authorization` preenchida** (modo recomendado; obrigatório desde que o SE
   ativou MFA): o valor vai **cru** no header `Authorization: <valor>`, **sem** `Bearer`, em toda
   requisição SOAP. User/password não são usados — a requisição tem um único header
   `Authorization`. Espaços/quebras de linha nas pontas são removidos; quebra de linha no meio do
@@ -25,9 +25,9 @@ produção: o transporte HTTP do Axis pode registrar os headers da requisição 
 
 ## Deploy
 
-1. Gerar a API key na interface do SoftExpert (a mesma usada pelo Nota Ágil em
-   `softexpert.api.authorization`, se for o mesmo usuário de integração).
-2. Definir `SOFT_EXPERT_AUTHORIZATION` no ambiente do container (secret, nunca no repositório).
+1. Gerar a API key na interface do SoftExpert. O nome da propriedade é o mesmo do Nota Ágil
+   (`softexpert.api.authorization`), que já usa esse tipo de chave no API Gateway.
+2. Definir `SOFTEXPERT_API_AUTHORIZATION` no ambiente do container (secret, nunca no repositório).
 3. Fazer o deploy e conferir no log a linha `SoftExpert SOAP: autenticacao por API key`.
 
 A ordem não importa: sem a variável, a versão nova continua em HTTP Basic.

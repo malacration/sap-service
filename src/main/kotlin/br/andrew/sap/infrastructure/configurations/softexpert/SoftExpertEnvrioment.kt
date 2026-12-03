@@ -14,7 +14,7 @@ class SoftExpertEnvrioment(
      * crua no header `Authorization` (sem `Bearer`) de toda chamada SOAP e substitui o HTTP Basic
      * de user/password (o SE passou a exigir MFA para login com senha). Vazia = HTTP Basic.
      */
-    @Value("\${soft.expert.authorization:}") val authorization : String) {
+    @Value("\${softexpert.api.authorization:}") val authorization : String) {
 
     override fun toString(): String =
         "SoftExpertEnvrioment(host=$host, authMode=${if (authorization.isBlank()) "basic" else "api-key"})"
