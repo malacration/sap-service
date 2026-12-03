@@ -12,6 +12,7 @@ import org.slf4j.LoggerFactory
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.web.util.UriComponentsBuilder
+import java.net.URI
 import java.net.URL
 import java.util.Hashtable
 
@@ -72,10 +73,24 @@ class SoapConfig(val envrioment : SoftExpertEnvrioment) {
         }
     }
 
+    /**
+     * Endereco do WSDL com o host trocado por `soft.expert.host` (quando diferente de `windson`).
+     * Aceita host puro (`rovema.softexpert.app`) ou URL (`https://rovema.softexpert.app`); da URL
+     * usa so host e porta explicita — esquema (https) e path `/apigateway/...` vem sempre do WSDL.
+     */
     fun getUrl(initialUri : String): URL {
         val builder = UriComponentsBuilder.fromHttpUrl(initialUri)
-        if(envrioment.host != "windson")
-            builder.host(envrioment.host)
+        if(envrioment.host != "windson") {
+            val host = envrioment.host.trim()
+            if (host.contains("://")) {
+                val uri = URI(host)
+                requireNotNull(uri.host) { "soft.expert.host invalido: $host" }
+                builder.host(uri.host)
+                if (uri.port != -1) builder.port(uri.port)
+            } else {
+                builder.host(host)
+            }
+        }
         return URL(builder.toUriString())
     }
 }

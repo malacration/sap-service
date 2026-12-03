@@ -158,4 +158,21 @@ class SoapConfigAuthTest {
         assertNotNull(comReescrita.workFlowBinding())
         assertNotNull(comReescrita.documentBinding())
     }
+
+    @Test
+    fun `host SaaS rovema softexpert app gera URLs https com path apigateway`() {
+        listOf("rovema.softexpert.app", "https://rovema.softexpert.app", "https://rovema.softexpert.app/", " https://rovema.softexpert.app ").forEach { host ->
+            val config = SoapConfig(SoftExpertEnvrioment(host, "u", "p", fakeKey))
+            assertEquals(
+                "https://rovema.softexpert.app/apigateway/se/ws/wf_ws.php",
+                config.getUrl(WorkflowLocator().workflowPortAddress).toString(),
+                "soft.expert.host=$host"
+            )
+            assertEquals(
+                "https://rovema.softexpert.app/apigateway/se/ws/dc_ws.php",
+                config.getUrl(DocumentoLocator().documentoPortAddress).toString(),
+                "soft.expert.host=$host"
+            )
+        }
+    }
 }
