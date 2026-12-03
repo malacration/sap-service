@@ -2,8 +2,8 @@ package br.andrew.sap.model.estoque
 
 import br.andrew.sap.model.sap.price.ItemPrice
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
-import com.fasterxml.jackson.databind.PropertyNamingStrategies
-import com.fasterxml.jackson.databind.annotation.JsonNaming
+import tools.jackson.databind.PropertyNamingStrategies
+import tools.jackson.databind.annotation.JsonNaming
 
 
 @JsonNaming(PropertyNamingStrategies.UpperCamelCaseStrategy::class)

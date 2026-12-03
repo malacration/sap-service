@@ -1,10 +1,9 @@
 package br.andrew.sap.model.self.vendafutura
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.model.sap.documents.DocumentStatus
 import br.andrew.sap.model.sap.documents.base.Document
 import br.andrew.sap.model.sap.documents.base.Installment
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.registerKotlinModule
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -95,7 +94,7 @@ class BoletoVfTest {
         val installment = Installment(LocalDate.now().minusDays(10), 1000.0).also { it.InstallmentId = 1 }
         val boleto = BoletoVf.from(adiantamento(), installment, jurosMoraPercent = 0.1)
 
-        val json = ObjectMapper().registerKotlinModule().writeValueAsString(boleto)
+        val json = JacksonMappers.kotlin().writeValueAsString(boleto)
 
         assertTrue(json.contains("\"JurosValor\":11.0"), json)
         assertTrue(json.contains("\"ValorTitulo\":1000.0"), json)

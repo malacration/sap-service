@@ -1,7 +1,6 @@
 package br.andrew.sap.services.journal.importacao
 
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.KotlinModule
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import java.math.BigDecimal
@@ -220,8 +219,8 @@ class LancamentoCsvParserTest {
     @Test
     fun `vira o mesmo lancamento de duas pernas que o journal save envia`() {
         val entry = linha("2;;05/10/2026;1.1.01;2.1.01;1.234,56;Folha;501;CC10;REF-1;;").paraLancamento()
-        val json = ObjectMapper().registerModule(KotlinModule.Builder().build()).readTree(
-            ObjectMapper().registerModule(KotlinModule.Builder().build()).writeValueAsString(entry)
+        val json = JacksonMappers.kotlin().readTree(
+            JacksonMappers.kotlin().writeValueAsString(entry)
         )
         assertEquals("2026-10-05", json["TaxDate"].asText())
         assertEquals("2026-10-05", json["ReferenceDate"].asText())

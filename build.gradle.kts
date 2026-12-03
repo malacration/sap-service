@@ -1,6 +1,6 @@
 plugins {
 	id("jacoco")
-	id("org.springframework.boot") version "3.5.16"
+	id("org.springframework.boot") version "4.2.0"
 	id("io.spring.dependency-management") version "1.1.7"
 	id("org.owasp.dependencycheck") version "12.2.2"
 	kotlin("jvm") version "2.4.21"
@@ -35,7 +35,7 @@ dependencies {
 	implementation("com.aventrix.jnanoid:jnanoid:2.0.0")
 
 	implementation("org.springframework.boot:spring-boot-starter")
-	implementation("org.springframework.boot:spring-boot-starter-web"){
+	implementation("org.springframework.boot:spring-boot-starter-webmvc"){
 		exclude("commons-logging")
 	}
     implementation("org.springframework.boot:spring-boot-starter-websocket")
@@ -45,10 +45,12 @@ dependencies {
 	implementation("org.springframework.boot:spring-boot-starter-data-redis")
 	implementation("org.springframework.boot:spring-boot-starter-mail")
 	implementation("org.springframework.boot:spring-boot-starter-thymeleaf")
+	// Boot 4: RestTemplateBuilder/RestClient auto-config moved to its own module.
+	implementation("org.springframework.boot:spring-boot-starter-restclient")
 
-	// springdoc 2.8.x e a linha compativel com Boot 3.5 (3.x exige Boot 4).
+	// springdoc 3.x e a linha compativel com Boot 4.
 	// springdoc-openapi-ui 1.x (Boot 2) removido: nao era usado e duplicava swagger-ui.
-	implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:2.8.17")
+	implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:3.2.1")
 
 	implementation("io.jsonwebtoken:jjwt-api:0.12.7")
 	implementation("io.jsonwebtoken:jjwt-impl:0.12.7")
@@ -61,14 +63,17 @@ dependencies {
 	//implementation("org.springframework.boot:spring-boot-starter-log4j2")
 	implementation("biz.paluch.logging:logstash-gelf:1.15.1")
 
+	// Boot 4: a auto-config do tracing saiu do actuator para um modulo proprio (cria o brave.Tracer).
+	implementation("org.springframework.boot:spring-boot-micrometer-tracing-brave")
 	implementation("io.micrometer:micrometer-tracing-bridge-brave")
 	implementation("com.github.ben-manes.caffeine:caffeine")
 
 
-	// Versoes do Jackson 2 gerenciadas pelo BOM do Boot (antes fixadas em 2.16/2.18 misturadas).
-	implementation("com.fasterxml.jackson.module:jackson-module-kotlin")
-	implementation("com.fasterxml.jackson.datatype:jackson-datatype-jsr310")
-	implementation("com.fasterxml.jackson.core:jackson-databind")
+	// Jackson 3 (tools.jackson.*), versoes gerenciadas pelo BOM do Boot 4. java.time ja vem no databind 3.
+	// As anotacoes continuam em com.fasterxml.jackson.annotation (jackson-annotations 2.x compartilhado).
+	implementation("tools.jackson.core:jackson-databind")
+	implementation("tools.jackson.module:jackson-module-kotlin")
+	implementation("tools.jackson.dataformat:jackson-dataformat-yaml")
 	implementation("org.jetbrains.kotlin:kotlin-reflect")
 
 	implementation("org.jetbrains.kotlin:kotlin-stdlib")

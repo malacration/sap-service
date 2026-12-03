@@ -1,5 +1,7 @@
 package br.andrew.sap.infrastructure.security.jwt
 
+import br.andrew.sap.infrastructure.json.asTextJackson2
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.model.authentication.User
 import br.andrew.sap.model.authentication.UserOriginEnum
 import jakarta.servlet.FilterChain
@@ -7,7 +9,6 @@ import jakarta.servlet.ServletRequest
 import jakarta.servlet.ServletResponse
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
-import com.fasterxml.jackson.databind.ObjectMapper
 import org.slf4j.LoggerFactory
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.web.filter.GenericFilterBean
@@ -57,7 +58,7 @@ class JwtAuthenticationFilter(private val jwtHandler: JwtHandler, private val di
     }
 
     companion object {
-        private val mapper = ObjectMapper()
+        private val mapper = JacksonMappers.plain()
 
         /**
          * Usuario do modo bypass. Entra como vendedor_admin porque o SlpCode e -1, que nao existe em
@@ -79,7 +80,7 @@ class JwtAuthenticationFilter(private val jwtHandler: JwtHandler, private val di
             return try {
                 val header = token.removePrefix("Bearer ").trim().split(".").firstOrNull() ?: return false
                 val json = String(Base64.getUrlDecoder().decode(header))
-                val alg = mapper.readTree(json).get("alg")?.asText() ?: return false
+                val alg = mapper.readTree(json).get("alg")?.asTextJackson2() ?: return false
                 alg.uppercase().startsWith("HS")
             } catch (e: Exception) {
                 false

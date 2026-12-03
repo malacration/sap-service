@@ -1,5 +1,6 @@
 package br.andrew.sap.model.agenda
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -85,7 +86,7 @@ class AgendaConfigTest {
 
     @Test
     fun `PATCH parcial do estado nao carrega a configuracao`() {
-        val json = com.fasterxml.jackson.databind.ObjectMapper()
+        val json = JacksonMappers.plain()
             .writeValueAsString(AgendaRelatorio(U_Ativo = null, U_UltimoEnvio = "2026-10-26T07:00:00", U_UltimoStatus = "ok"))
         assertTrue(json.contains("U_UltimoEnvio") && json.contains("U_UltimoStatus"))
         listOf("U_Ativo", "U_Dias", "U_Hora", "U_Copia").forEach { assertFalse(json.contains(it), "$it nao devia ir") }

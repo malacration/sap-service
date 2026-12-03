@@ -1,5 +1,7 @@
 package br.andrew.sap.services.logistica
 
+import br.andrew.sap.infrastructure.json.textValueJackson2
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.infrastructure.BoletoIdsConfig
 import br.andrew.sap.model.bankplus.Boleto
 import br.andrew.sap.model.sap.documents.base.Document
@@ -9,7 +11,6 @@ import br.andrew.sap.services.fiscal.OrigemBoletoEnum
 import br.andrew.sap.services.fiscal.motivoFalha
 import br.andrew.sap.services.odbc.OdbcClient
 import br.andrew.sap.services.odbc.SqlResource
-import com.fasterxml.jackson.databind.ObjectMapper
 import org.springframework.web.client.HttpStatusCodeException
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
@@ -150,7 +151,7 @@ class CarregamentoBoletoService(val bankPlus: BankPlusService, val boletoIds: Bo
     }
 
     companion object {
-        private val json = ObjectMapper()
+        private val json = JacksonMappers.plain()
 
         /**
          * Motivo que a BankPlus mandou, para a tela (interna; o zip nao usa). Ela recusa regra de
@@ -161,7 +162,7 @@ class CarregamentoBoletoService(val bankPlus: BankPlusService, val boletoIds: Bo
             val http = t as? HttpStatusCodeException ?: return null
             val corpo = http.responseBodyAsString
             val texto = runCatching { json.readTree(corpo) }.getOrNull()
-                ?.let { no -> listOf("error", "mensagem", "message").firstNotNullOfOrNull { no.path(it).textValue() } }
+                ?.let { no -> listOf("error", "mensagem", "message").firstNotNullOfOrNull { no.path(it).textValueJackson2() } }
             return (texto ?: corpo.takeIf { http.statusCode.is4xxClientError })?.trim()?.take(200)?.takeIf { it.isNotEmpty() }
         }
 

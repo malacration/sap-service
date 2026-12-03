@@ -6,8 +6,8 @@ import br.andrew.sap.model.sap.documents.base.Installment
 import java.math.BigDecimal
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonInclude
-import com.fasterxml.jackson.databind.PropertyNamingStrategies
-import com.fasterxml.jackson.databind.annotation.JsonNaming
+import tools.jackson.databind.PropertyNamingStrategies
+import tools.jackson.databind.annotation.JsonNaming
 
 enum class StatusPagamentoBoleto { DEVOLVIDO, CREDITO_DEVOLUCAO, PAGO, PARCIAL, ABERTO }
 

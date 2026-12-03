@@ -43,7 +43,7 @@ import br.andrew.sap.model.exceptions.NotFoundException
 import br.andrew.sap.model.sap.sistema.ErrorMsg
 import br.andrew.sap.model.sap.sistema.SapError
 import br.andrew.sap.model.sap.sistema.SapMessage
-import com.fasterxml.jackson.core.JsonProcessingException
+import tools.jackson.core.JacksonException
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.assertThrows
 import org.springframework.http.HttpStatus
@@ -243,7 +243,7 @@ class DownPaymentServiceCondicaoFormaTest {
         contrato.U_condicaoPagamento = 21
         whenever(orderService.getById(99)).doReturn(OData(linkedMapOf("value" to "{nao e json")))
 
-        assertThrows<JsonProcessingException> { service.adiantamentosVendaFuturaWithoutSave(contrato, parcela) }
+        assertThrows<JacksonException> { service.adiantamentosVendaFuturaWithoutSave(contrato, parcela) }
     }
 
     @Test

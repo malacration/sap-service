@@ -29,7 +29,7 @@ open abstract class EntitiesService<T>(protected val env: SapEnvrioment,
         return restT
     }
 
-    protected fun <R> exchangeWithValidSession(
+    protected fun <R : Any> exchangeWithValidSession(
         responseType: Class<R>,
         requestBuilder: (Session) -> RequestEntity<*>
     ) = authService.executeWithValidSession(env.getLogin()) { session ->

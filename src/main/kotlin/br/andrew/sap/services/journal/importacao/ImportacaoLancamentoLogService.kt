@@ -1,5 +1,7 @@
 package br.andrew.sap.services.journal.importacao
 
+import br.andrew.sap.infrastructure.json.asIntJackson2
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.infrastructure.odata.Condicao
 import br.andrew.sap.infrastructure.odata.Filter
 import br.andrew.sap.infrastructure.odata.Order
@@ -8,7 +10,6 @@ import br.andrew.sap.infrastructure.odata.Predicate
 import br.andrew.sap.model.sistema.SapEnvrioment
 import br.andrew.sap.services.abstracts.EntitiesService
 import br.andrew.sap.services.security.AuthService
-import com.fasterxml.jackson.databind.ObjectMapper
 import org.springframework.data.domain.Pageable
 import org.springframework.stereotype.Service
 import org.springframework.web.client.RestTemplate
@@ -74,7 +75,7 @@ class ImportacaoLancamentoLogService(env: SapEnvrioment, restTemplate: RestTempl
     }
 
     companion object {
-        private val mapper = ObjectMapper()
+        private val mapper = JacksonMappers.plain()
         private const val MAXIMO_PAGINAS = 20
 
         /** Le U_Lancamentos; aceita tambem o formato antigo, so as transacoes separadas por virgula. */
@@ -84,9 +85,9 @@ class ImportacaoLancamentoLogService(env: SapEnvrioment, restTemplate: RestTempl
                 return texto.split(",").mapNotNull { it.trim().toIntOrNull() }.map { LancamentoGerado(0, it, null) }
             return try {
                 mapper.readTree(texto).mapNotNull { no ->
-                    val transacao = no.get("transacao")?.takeIf { it.isNumber }?.asInt() ?: return@mapNotNull null
+                    val transacao = no.get("transacao")?.takeIf { it.isNumber }?.asIntJackson2() ?: return@mapNotNull null
                     LancamentoGerado(
-                        no.get("linha")?.asInt() ?: 0, transacao, no.get("numero")?.takeIf { it.isNumber }?.asInt()
+                        no.get("linha")?.asIntJackson2() ?: 0, transacao, no.get("numero")?.takeIf { it.isNumber }?.asIntJackson2()
                     )
                 }
             } catch (e: Exception) {

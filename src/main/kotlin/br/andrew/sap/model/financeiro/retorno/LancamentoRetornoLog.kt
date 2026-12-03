@@ -2,8 +2,8 @@ package br.andrew.sap.model.financeiro.retorno
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonInclude
-import com.fasterxml.jackson.databind.PropertyNamingStrategies
-import com.fasterxml.jackson.databind.annotation.JsonNaming
+import tools.jackson.databind.PropertyNamingStrategies
+import tools.jackson.databind.annotation.JsonNaming
 
 /**
  * Interruptor do lancamento automatico, linha unica do UDO LANC_RET_CFG (Code AUTOMATICO).

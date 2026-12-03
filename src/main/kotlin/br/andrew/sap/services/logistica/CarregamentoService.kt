@@ -1,4 +1,6 @@
 package br.andrew.sap.services.logistica
+
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.infrastructure.odata.*
 import br.andrew.sap.model.sistema.SapEnvrioment
 import br.andrew.sap.model.logistica.Carregamento
@@ -27,7 +29,6 @@ import br.andrew.sap.model.sap.documents.Delivery
 import br.andrew.sap.model.sap.documents.base.Product
 import br.andrew.sap.services.odbc.OdbcClient
 import br.andrew.sap.services.odbc.SqlResource
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import br.andrew.sap.model.sap.documents.DocumentTypes
 import br.andrew.sap.services.fiscal.TaxNfeService
 import java.io.ByteArrayOutputStream
@@ -191,7 +192,7 @@ class CarregamentoService(val batchService: BatchService, val pedidoVendaService
     /** Uma entrega (ODLN) por fatura de reserva da ordem. Regras em [EntregaFaturaReserva]. */
     /** Cada entrega com o DocNum da NF de venda futura de origem (para o erro dizer qual foi). */
     fun entregasDaOrdem(carregamento: Carregamento, lotes: (Int, Product) -> List<BatchStock>): List<Pair<Delivery, Int?>> {
-        val mapper = jacksonObjectMapper()
+        val mapper = JacksonMappers.kotlin()
         return carregamento.retiradasDeFatura()
             .groupBy { it.U_docEntryFatura ?: throw Exception("Retirada sem NF de venda futura na ordem ${carregamento.DocEntry}") }
             .map { (docEntryFatura, retiradas) ->
