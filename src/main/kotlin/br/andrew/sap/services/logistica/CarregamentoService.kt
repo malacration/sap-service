@@ -115,18 +115,9 @@ class CarregamentoService(val batchService: BatchService, val pedidoVendaService
      * A pagina sai em CarregamentoController.searchFaturas.
      */
     fun searchFaturasReserva(dataInicial: String, dataFinal: String, filial: Int, localidade: String, vendedor: Int?): List<OrderSales> =
-        //localidade aceita varias separadas por virgula; o SQLQueries nao aceita lista, entao uma consulta por
-        //localidade. Fatura sem localidade volta em todas: o distinct tira a repeticao antes de somar o saldo.
-        comSaldo(localidadesDoFiltro(localidade).ifEmpty { listOf("%") }.flatMap { loc ->
-            sqlQueriesService.getAll<Map<String, Any?>>("fatura-reserva-search.sql", listOf(
-                Parameter("startDate", dataInicial),
-                Parameter("finalDate", dataFinal),
-                Parameter("filial", filial),
-                Parameter("localidade", loc),
-                Parameter("vendedor", vendedor ?: -2),
-                Parameter("vendedorDisable", if (vendedor == null) -2 else Int.MAX_VALUE),
-            ))
-        }.distinct())
+        //Uma consulta pelo sap-odbc (odbc/carregamento-faturas.sql) para todas as localidades; a pagina e o saldo saem aqui.
+        comSaldo(odbc.consultar(SqlResource.carregar("odbc/carregamento-faturas.sql"),
+            parametrosFaturas(dataInicial, dataFinal, filial, localidade, vendedor), 10000).rows)
             .filter { (_, saldo) -> saldo.signum() > 0 }
             .map { (linha, saldo) -> retirada<OrderSales>(linha, saldo).also { it.SaldoFatura = saldo } }
             .let { comFrete(it) }
@@ -662,6 +653,10 @@ class CarregamentoService(val batchService: BatchService, val pedidoVendaService
         internal fun localidadesDoFiltro(filtro: String?): List<String> =
             filtro.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
                 .let { if ("%" in it) listOf("%") else it }
+
+        internal fun parametrosFaturas(dataInicial: String, dataFinal: String, filial: Int, localidade: String, vendedor: Int?) =
+            parametrosPedidos(dataInicial, dataFinal, filial, localidade, vendedor, null, 0, 0, emptyList(), emptyList())
+                .filterKeys { it in setOf("startDate", "finalDate", "localidade", "localidades", "filial", "vendedor", "vendedorDisable") }
 
         internal fun parametrosPedidos(dataInicial: String, dataFinal: String, filial: Int, localidade: String, vendedor: Int?,
                                        cidade: String?, pagina: Int, porPagina: Int, utilizacoes: List<Int>, sinaisFrete: List<Int>) = mapOf(
