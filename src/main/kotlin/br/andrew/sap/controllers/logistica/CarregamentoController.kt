@@ -626,8 +626,17 @@ class CarregamentoController(val carregamentoServico: CarregamentoService,
             if (!gerandoNotas.add(id))
                 return ResponseEntity.badRequest().body(mapOf("error" to "A ordem $id esta gerando notas ou sendo salva; aguarde terminar."))
             try {
-                val retiradasPendentes = carregamentoServico.retiradasPendentes(id,
-                    carregamentoServico.getById(id.toString()).tryGetValue<Carregamento>().retiradasDeFatura())
+                val ordem = carregamentoServico.getById(id.toString()).tryGetValue<Carregamento>()
+                val retiradas = ordem.retiradasDeFatura()
+                //Data da ordem = CreateDate do UDO (nao ha campo de data de saida em ORD_CARREGAMENTO).
+                val (entregasVinculadas, entregasConflito) = CarregamentoService.vincularEntregas(id, retiradas,
+                    carregamentoServico.entregasCandidatas(id, retiradas), java.time.LocalDate.parse(ordem.CreateDate.take(10)),
+                    lerAtual = { entrega ->
+                        val (documento, etag) = deliveryService.getByIdComEtag(entrega)
+                        LeituraNota(documento.tryGetValue<Document>().U_faturadoOrdemCarregamento, etag)
+                    },
+                    gravar = { entrega, etag -> deliveryService.updateIfMatch(mapOf("U_faturadoOrdemCarregamento" to id), entrega.toString(), etag) })
+                val retiradasPendentes = carregamentoServico.retiradasPendentes(id, retiradas)
                 val resultado = CarregamentoService.vincularNotas(id, carregamentoServico.linhasDosPedidos(id),
                     carregamentoServico.notasDosPedidos(id), retiradasPendentes,
                     lerAtual = { nota ->
@@ -635,8 +644,9 @@ class CarregamentoController(val carregamentoServico: CarregamentoService,
                         LeituraNota(documento.tryGetValue<Document>().U_faturadoOrdemCarregamento, etag)
                     },
                     gravar = { nota, etag -> invoiceService.updateIfMatch(mapOf("U_faturadoOrdemCarregamento" to id), nota.toString(), etag) })
-                if (resultado.vinculadas.isNotEmpty())
-                    registrarAcao(id, nomeUsuario(auth), "Notas do SAP vinculadas: ${resultado.vinculadas.size} nota(s)")
+                    .comEntregas(entregasVinculadas, entregasConflito)
+                if (resultado.vinculadas.isNotEmpty() || entregasVinculadas.isNotEmpty())
+                    registrarAcao(id, nomeUsuario(auth), "Notas do SAP vinculadas: ${resultado.vinculadas.size} nota(s), ${entregasVinculadas.size} entrega(s)")
                 return ResponseEntity.ok(resultado)
             } finally {
                 gerandoNotas.remove(id)

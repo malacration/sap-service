@@ -33,6 +33,9 @@ import br.andrew.sap.model.sap.documents.DocumentTypes
 import br.andrew.sap.services.fiscal.TaxNfeService
 import java.io.ByteArrayOutputStream
 import java.text.Normalizer
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
+import kotlin.math.abs
 import java.math.BigDecimal
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.databind.PropertyNamingStrategies
@@ -296,6 +299,12 @@ class CarregamentoService(val batchService: BatchService, val pedidoVendaService
         else retiradasFaltantes(retiradas, sqlQueriesService.getAll("entregas-retiradas-ordem.sql",
             listOf(Parameter("U_ORD_CARREGAMENTO", idOrdem.toString()))))
 
+    /** Linhas de entrega (ODLN ativa) das retiradas da ordem: sem vinculo (candidatas) ou ja ligadas a esta ordem. */
+    fun entregasCandidatas(idOrdem: Int, retiradas: List<CarregamentoLinha>): List<EntregaCandidata> =
+        if (retiradas.isEmpty()) emptyList()
+        else sqlQueriesService.getAll("entregas-candidatas-retiradas-ordem.sql",
+            listOf(Parameter("U_ORD_CARREGAMENTO", idOrdem.toString())))
+
     fun retiradasPendentes(idOrdem: Int, retiradas: List<CarregamentoLinha>): Int = retiradasFaltantes(idOrdem, retiradas).size
 
     /**
@@ -557,6 +566,49 @@ class CarregamentoService(val batchService: BatchService, val pedidoVendaService
                 pedidosSemNota(idOrdem, linhas, notas, conflitos.toSet()), faturasReservaPendentes)
         }
 
+        /**
+         * Entregas feitas direto no SAP a partir das NFs de venda futura desta ordem: grava U_faturadoOrdemCarregamento
+         * = ordem nas candidatas (sem vinculo), da data mais proxima de [dataOrdem] para a mais distante (empate: menor
+         * DocEntry), enquanto o acumulado por retirada (fatura+linha, contando as ja ligadas a esta ordem) nao passa da
+         * quantidade retirada. Entrega com QUALQUER linha fora das retiradas da ordem, ou que estouraria alguma, nao e ligada e vai para conflito. Entrega ligada a outra
+         * ordem nunca e tocada; se outra ordem a ligar entre a leitura e o PATCH, e ignorada.
+         */
+        fun vincularEntregas(idOrdem: Int, retiradas: List<CarregamentoLinha>, entregas: List<EntregaCandidata>, dataOrdem: LocalDate,
+                             lerAtual: (Int) -> LeituraNota, gravar: (Int, String?) -> Boolean): Pair<List<Int>, List<Int>> {
+            val limite = retiradas.groupBy { it.U_docEntryFatura to it.U_baseLine }
+                .mapValues { (_, l) -> l.sumOf { BigDecimal.valueOf(it.U_qtdRetirada ?: 0.0) } }
+            val acumulado = limite.keys.associateWith { BigDecimal.ZERO }.toMutableMap()
+            entregas.filter { it.Vinculo == idOrdem && it.TipoBase == 13 && (it.Fatura to it.FaturaLinha) in limite }.forEach { e ->
+                (e.Fatura to e.FaturaLinha).let { acumulado[it] = acumulado.getValue(it) + BigDecimal.valueOf(e.Quantidade) }
+            }
+            val vinculadas = mutableListOf<Int>()
+            val conflitos = mutableListOf<Int>()
+            entregas.filter { it.Vinculo == 0 }.groupBy { it.DocEntry }.entries
+                .sortedWith(compareBy({ abs(ChronoUnit.DAYS.between(dataOrdem, LocalDate.parse(it.value.first().DocDate.take(10)))) }, { it.key }))
+                .forEach { (entrega, linhas) ->
+                    val porLinha = linhas.groupBy { (it.Fatura to it.FaturaLinha).takeIf { _ -> it.TipoBase == 13 } }
+                        .mapValues { (_, l) -> l.sumOf { BigDecimal.valueOf(it.Quantidade) } }
+                    //Linha fora das retiradas desta ordem (outra fatura, outro tipo de base, sem base): nao e desta ordem.
+                    if (porLinha.any { (k, q) -> k == null || k !in limite || acumulado.getValue(k) + q > limite.getValue(k) }) {
+                        conflitos += entrega
+                        return@forEach
+                    }
+                    var tentativas = 0
+                    while (true) {
+                        val leitura = lerAtual(entrega)
+                        if (leitura.vinculo == idOrdem) { porLinha.forEach { (k, q) -> acumulado[k!!] = acumulado.getValue(k) + q }; break }
+                        if (leitura.vinculo != 0) break
+                        if (gravar(entrega, leitura.etag)) {
+                            vinculadas += entrega
+                            porLinha.forEach { (k, q) -> acumulado[k!!] = acumulado.getValue(k) + q }
+                            break
+                        }
+                        check(++tentativas < 3) { "A entrega $entrega mudou varias vezes durante a sincronizacao; tente de novo." }
+                    }
+                }
+            return vinculadas.sorted() to conflitos.sorted()
+        }
+
         internal fun chaveLinha(linha: Map<String, Any?>) = linha["DocEntry"].toString() to linha["BaseLine"].toString()
 
         internal fun decimal(valor: Any?) = BigDecimal(valor?.toString() ?: "0")
@@ -664,6 +716,12 @@ class LinhaPedido(val DocEntry: Int, val LineNum: Int, val Quantity: Double = 0.
 @JsonIgnoreProperties(ignoreUnknown = true)
 class EntregaRetirada(val DocEntry: Int, val Fatura: Int, val FaturaLinha: Int, val Quantidade: Double = 0.0)
 
+/** Linha de entrega (ODLN ativa; TipoBase/Fatura/FaturaLinha = -1 sem base) de entrega que tem alguma linha de retirada da ordem; Vinculo = U_faturadoOrdemCarregamento (0 = livre). */
+@JsonNaming(PropertyNamingStrategies.UpperCamelCaseStrategy::class)
+@JsonIgnoreProperties(ignoreUnknown = true)
+class EntregaCandidata(val DocEntry: Int, val DocDate: String, val Vinculo: Int = 0, val TipoBase: Int = 13, val Fatura: Int,
+                       val FaturaLinha: Int, val Quantidade: Double = 0.0)
+
 /** Outro usuario/instancia mudou a ordem entre a leitura e a gravacao (SAP respondeu 412). */
 class ConflitoDeVersaoException : RuntimeException("A ordem foi alterada por outro usuário, recarregue.")
 
@@ -676,9 +734,15 @@ class LeituraNota(val vinculo: Int, val etag: String?)
 /**
  * vinculadas: notas gravadas agora; jaVinculadas: ja estavam na ordem; conflitos: ligadas a outra ordem;
  * pedidosSemNota: pedidos com linha ainda nao faturada por inteiro; faturasReservaPendentes: retiradas de NF de
- * venda futura da ordem que ainda nao viraram entrega (esta sincronizacao nao as cumpre).
+ * venda futura da ordem que ainda nao cobertas por entrega; entregasVinculadas: entregas (ODLN) ligadas agora a esta
+ * ordem; entregasConflito: entregas candidatas nao ligadas porque estourariam a quantidade retirada. Entregas ja ligadas
+ * a esta ordem nao aparecem em jaVinculadas (que e so de NF).
  */
 class SincronizacaoNotas(val vinculadas: List<Int>, val jaVinculadas: List<Int>, val conflitos: List<Int>,
-                         val pedidosSemNota: List<Int>, val faturasReservaPendentes: Int = 0) {
+                         val pedidosSemNota: List<Int>, val faturasReservaPendentes: Int = 0,
+                         val entregasVinculadas: List<Int> = emptyList(), val entregasConflito: List<Int> = emptyList()) {
     val todosFaturados get() = pedidosSemNota.isEmpty() && faturasReservaPendentes == 0
+
+    fun comEntregas(vinculadas: List<Int>, conflito: List<Int>) =
+        SincronizacaoNotas(this.vinculadas, jaVinculadas, conflitos, pedidosSemNota, faturasReservaPendentes, vinculadas, conflito)
 }

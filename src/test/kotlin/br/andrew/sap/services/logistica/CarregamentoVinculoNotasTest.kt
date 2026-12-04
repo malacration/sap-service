@@ -464,4 +464,81 @@ class CarregamentoVinculoNotasTest {
         assertEquals("Centro", pedido.Name)
         assertEquals(5, pedido.U_LocalidadeS!!.toInt())
     }
+
+    private fun ret(fatura: Int, linha: Int, qtd: Double) = CarregamentoLinha(U_docEntryFatura = fatura, U_baseLine = linha, U_qtdRetirada = qtd)
+    private fun ent(doc: Int, data: String, fatura: Int, linha: Int, qtd: Double, vinculo: Int = 0) =
+        EntregaCandidata(doc, "${data}T00:00", vinculo, 13, fatura, linha, qtd)
+
+    private fun entregas(entregas: List<EntregaCandidata>, retiradas: List<CarregamentoLinha>, gravadas: MutableList<Int> = mutableListOf(),
+                         atual: (Int) -> Int = { 0 }) =
+        CarregamentoService.vincularEntregas(7, retiradas, entregas, java.time.LocalDate.parse("2026-12-10"),
+            { LeituraNota(atual(it), etagLido) }) { e, _ -> gravadas += e; true }
+
+    @Test
+    fun `entregas - a mais proxima da data da ordem entra primeiro e a que estoura a quantidade vira conflito`() {
+        val gravadas = mutableListOf<Int>()
+        val (vinc, conf) = entregas(listOf(ent(1, "2026-12-01", 50, 0, 10.0), ent(2, "2026-12-09", 50, 0, 10.0),
+            ent(3, "2026-12-15", 50, 0, 10.0)), listOf(ret(50, 0, 20.0)), gravadas)
+        assertEquals(listOf(2, 3), vinc)
+        assertEquals(listOf(1), conf)
+        assertEquals(listOf(2, 3), gravadas)
+    }
+
+    @Test
+    fun `entregas - parcial e liberada e o ja ligado a esta ordem conta no acumulado`() {
+        val (vinc, conf) = entregas(listOf(ent(1, "2026-12-10", 50, 0, 4.0), ent(9, "2026-11-01", 50, 0, 8.0, vinculo = 7),
+            ent(2, "2026-12-11", 50, 0, 4.0)), listOf(ret(50, 0, 14.0)))
+        assertEquals(listOf(1), vinc)
+        assertEquals(listOf(2), conf)
+    }
+
+    @Test
+    fun `entregas - a ligada a outra ordem nao e tocada e a que passa a outra ordem na releitura e ignorada`() {
+        val gravadas = mutableListOf<Int>()
+        val (vinc, conf) = entregas(listOf(ent(1, "2026-12-10", 50, 0, 5.0, vinculo = 99), ent(2, "2026-12-10", 50, 0, 5.0)),
+            listOf(ret(50, 0, 10.0)), gravadas, atual = { 99 })
+        assertTrue(vinc.isEmpty() && conf.isEmpty() && gravadas.isEmpty())
+    }
+
+    @Test
+    fun `entregas - segunda rodada nao grava de novo`() {
+        val retiradas = listOf(ret(50, 0, 10.0))
+        val g1 = mutableListOf<Int>()
+        assertEquals(listOf(1), entregas(listOf(ent(1, "2026-12-10", 50, 0, 10.0)), retiradas, g1).first)
+        val g2 = mutableListOf<Int>()
+        val (vinc, conf) = entregas(listOf(ent(1, "2026-12-10", 50, 0, 10.0, vinculo = 7)), retiradas, g2)
+        assertTrue(vinc.isEmpty() && conf.isEmpty() && g2.isEmpty())
+    }
+
+    @Test
+    fun `entregas - entrega de varias linhas so liga se couber em todas`() {
+        val retiradas = listOf(ret(50, 0, 10.0), ret(50, 1, 5.0))
+        val gravadas = mutableListOf<Int>()
+        val (vinc, conf) = entregas(listOf(
+            ent(1, "2026-12-10", 50, 0, 10.0), ent(1, "2026-12-10", 50, 1, 6.0),
+            ent(2, "2026-12-10", 50, 0, 10.0), ent(2, "2026-12-10", 50, 1, 5.0)), retiradas, gravadas)
+        assertEquals(listOf(2), vinc)
+        assertEquals(listOf(1), conf)
+        assertEquals(listOf(2), gravadas)
+    }
+
+    @Test
+    fun `entregas - entrega com linha fora das retiradas da ordem vira conflito mesmo com a outra linha cabendo`() {
+        val gravadas = mutableListOf<Int>()
+        val (vinc, conf) = entregas(listOf(
+            ent(1, "2026-12-10", 50, 0, 10.0), ent(1, "2026-12-10", 50, 1, 5.0),
+            ent(2, "2026-12-10", 50, 0, 10.0), EntregaCandidata(2, "2026-12-10T00:00", 0, -1, -1, -1, 3.0),
+            ent(3, "2026-12-10", 50, 0, 10.0)), listOf(ret(50, 0, 10.0)), gravadas)
+        assertEquals(listOf(1, 2), conf)
+        assertEquals(listOf(3), vinc)
+        assertEquals(listOf(3), gravadas)
+    }
+
+    @Test
+    fun `entregas - a view so traz entrega ativa de linha de retirada desta ordem`() {
+        val sql = view("entregas-candidatas-retiradas-ordem.sql")
+        assertTrue(sql.contains("\"CANCELED\" = 'N'") && sql.contains("\"BaseType\" = 13") && sql.contains("@ORD_CRG_LINHA") && sql.contains("EXISTS"))
+        assertTrue(sql.contains("\"TipoBase\"") && sql.indexOf("FROM \"DLN1\" l") < sql.indexOf("EXISTS"))
+        assertFalse(sql.contains("--") || sql.contains("/*"))
+    }
 }
