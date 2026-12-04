@@ -3,6 +3,7 @@ SELECT
     "T0"."DocNum",
     "T0"."CardCode",
     "T0"."CardName",
+    "T0"."DocDate",
     "T1"."ItemCode",
     "T1"."Dscription",
     "T1"."Quantity",

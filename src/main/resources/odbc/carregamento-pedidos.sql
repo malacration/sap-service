@@ -61,7 +61,7 @@ SELECT * FROM (
         LEFT JOIN "OSLP" e ON e."SlpCode" = c."SlpCode"
         WHERE c."DocDate" >= :startDate
             AND c."DocDate" <= :finalDate
-            AND IFNULL(r."U_LocalidadeS", '') LIKE :localidade
+            AND (IFNULL(r."U_LocalidadeS", '') LIKE :localidade OR IFNULL(r."U_LocalidadeS", '') IN (:localidades))
             AND REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(
                     UPPER(IFNULL(r."CityS", '')),
                     'Á', 'A'), 'À', 'A'), 'Â', 'A'), 'Ã', 'A'), 'É', 'E'), 'Ê', 'E'), 'Í', 'I'),

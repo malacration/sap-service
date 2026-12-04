@@ -3,6 +3,7 @@ SELECT
     o."DocNum",
     o."CardCode",
     o."CardName",
+    o."DocDate",
     i."ItemCode",
     i."Dscription",
     l."U_qtdRetirada" AS "Retirada",

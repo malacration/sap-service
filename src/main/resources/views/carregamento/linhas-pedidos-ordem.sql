@@ -1,0 +1,3 @@
+SELECT "DocEntry", "LineNum", "Quantity"
+FROM "RDR1"
+WHERE "U_ORD_CARREGAMENTO" = :U_ORD_CARREGAMENTO
