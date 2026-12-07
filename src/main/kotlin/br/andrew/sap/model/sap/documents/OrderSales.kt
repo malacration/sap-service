@@ -32,6 +32,8 @@ class OrderSales(CardCode: String,
     var UnitPrice : Number? = null
     var WarehouseCode : String? = null
     var Usage : Number? = null
+    //Nome da utilizacao (OUSG.Usage) da linha, para a lista da ordem de carregamento.
+    var UsageName : String? = null
     var TaxCode : String? = null
     var CostingCode : String? = null
     var CostingCode2 : String? = null

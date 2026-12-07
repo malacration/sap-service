@@ -34,6 +34,7 @@ SELECT * FROM (
             d."PriceBefDi" AS "UnitPrice",
             d."WhsCode" AS "WarehouseCode",
             d."Usage",
+            u."Usage" AS "UsageName",
             d."TaxCode",
             d."OcrCode" AS "CostingCode",
             d."OcrCode2" AS "CostingCode2",
@@ -59,6 +60,7 @@ SELECT * FROM (
         LEFT JOIN "@ORD_CRG_LINHA" m ON d."DocEntry" = m."U_orderDocEntry"
         LEFT JOIN "@ORD_CARREGAMENTO" x ON m."DocEntry" = x."DocEntry"
         LEFT JOIN "OSLP" e ON e."SlpCode" = c."SlpCode"
+        LEFT JOIN "OUSG" u ON u."ID" = d."Usage"
         WHERE c."DocDate" >= :startDate
             AND c."DocDate" <= :finalDate
             AND (IFNULL(r."U_LocalidadeS", '') LIKE :localidade OR IFNULL(r."U_LocalidadeS", '') IN (:localidades))

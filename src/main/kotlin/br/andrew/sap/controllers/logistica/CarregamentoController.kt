@@ -186,24 +186,17 @@ class CarregamentoController(val carregamentoServico: CarregamentoService,
             val pedidosParaAdicionar = dto.pedidos.filter { it !in vinculadosAtualmente }
             val pedidosParaRemover = vinculadosAtualmente.filter { it !in dto.pedidos }
 
-            val itensAdicionar = pedidosParaAdicionar.map {
+            val itensAdicionar = pedidosParaAdicionar.mapNotNull {
                 val order = pedidoVendaService.getById(it.toString()).tryGetValue<OrderSales>()
-                val pedidosUpdate = PedidoUpdate(
-                    order.DocEntry.toString(),
-                    order.DocumentLines.map { line -> PedidoUpdateLine(line.DocEntry!!,line.LineNum!!,ordemCriada.DocEntry?.toString()) },
-                    order.docNum
-                )
-                BatchItem(BatchMethod.PATCH, pedidosUpdate, pedidoVendaService, descricao = descricaoPedido(order))
+                val upd = CarregamentoService.vinculoDoPedido(order, ordemCriada.DocEntry?.toString())
+                if (upd == null) logger.warn("Carregamento ${ordemCriada.DocEntry} - ${descricaoPedido(order)} cancelado no SAP, nao vinculado")
+                upd?.let { BatchItem(BatchMethod.PATCH, it, pedidoVendaService, descricao = descricaoPedido(order)) }
             }
 
-            val itensRemover = pedidosParaRemover.map {
+            val itensRemover = pedidosParaRemover.mapNotNull {
                 val order = pedidoVendaService.getById(it.toString()).tryGetValue<OrderSales>()
-                val pedidosUpdate = PedidoUpdate(
-                    order.DocEntry.toString(),
-                    order.DocumentLines.map { line -> PedidoUpdateLine(line.DocEntry!!,line.LineNum!!,null) },
-                    order.docNum
-                )
-                BatchItem(BatchMethod.PATCH, pedidosUpdate, pedidoVendaService, descricao = descricaoPedido(order))
+                CarregamentoService.liberacaoDoPedido(order)
+                    ?.let { upd -> BatchItem(BatchMethod.PATCH, upd, pedidoVendaService, descricao = descricaoPedido(order)) }
             }
 
             //Retiradas antes de vincular pedido: se o saldo da NF nao bastar, nenhum pedido fica preso

@@ -9,7 +9,11 @@ import br.andrew.sap.services.odbc.OdbcClient
 import br.andrew.sap.services.odbc.QueryResponse
 import br.andrew.sap.services.odbc.SqlResource
 import br.andrew.sap.services.security.AuthService
+import br.andrew.sap.infrastructure.odata.OData
+import br.andrew.sap.model.sap.documents.OrderSales
+import com.fasterxml.jackson.databind.ObjectMapper
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.times
@@ -57,5 +61,17 @@ class CarregamentoFaturasOdbcTest {
         assertEquals(1, faturas.size) // linha 1 sem saldo some
         assertEquals(35.0, faturas[0].SaldoFatura!!.toDouble())
         assertEquals("PORTO VELHO - RO", faturas[0].Name)
+    }
+
+    @Test
+    fun `pedidos e faturas trazem o nome da utilizacao pelo OUSG e ele chega no json`() {
+        listOf("odbc/carregamento-pedidos.sql" to "d", "odbc/carregamento-faturas.sql" to "i").forEach { (arquivo, alias) ->
+            val texto = SqlResource.carregar(arquivo)
+            assertTrue(texto.contains("""LEFT JOIN "OUSG" u ON u."ID" = $alias."Usage""""), arquivo)
+            assertTrue(texto.contains("""u."Usage" AS "UsageName""""), arquivo)
+        }
+        val pedido = OData(linkedMapOf<String, Any?>("CardCode" to "CLI1", "DocEntry" to 1, "Usage" to 9, "UsageName" to "Venda")).tryGetValue<OrderSales>()
+        assertEquals("Venda", pedido.UsageName)
+        assertEquals("Venda", ObjectMapper().readTree(ObjectMapper().findAndRegisterModules().writeValueAsString(pedido))["UsageName"].asText())
     }
 }

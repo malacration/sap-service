@@ -19,7 +19,8 @@ SELECT
     e."Telephone",
     e."Mobil",
     k."Cellular" AS "ClienteCelular",
-    k."Phone1" AS "ClienteTelefone"
+    k."Phone1" AS "ClienteTelefone",
+    u."Usage" AS "UsageName"
 FROM RDR1 "T1"
     JOIN ORDR "T0" ON "T0"."DocEntry" = "T1"."DocEntry"
     JOIN "OBPL" b ON "T0"."BPLId" = b."BPLId"
@@ -27,4 +28,6 @@ FROM RDR1 "T1"
     LEFT JOIN "@RO_LOCAIS" d ON d."Code" = c."U_Localidade"
     LEFT JOIN "OSLP" e ON e."SlpCode" = "T0"."SlpCode"
     LEFT JOIN "OCRD" k ON k."CardCode" = "T0"."CardCode"
+    LEFT JOIN "OUSG" u ON u."ID" = "T1"."Usage"
     WHERE "T1"."U_ORD_CARREGAMENTO" = :U_ORD_CARREGAMENTO
+    AND "T0"."CANCELED" = 'N'

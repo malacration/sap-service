@@ -1,4 +1,5 @@
 package br.andrew.sap.services.logistica
+import br.andrew.sap.model.enums.Cancelled
 import br.andrew.sap.infrastructure.odata.*
 import br.andrew.sap.model.sistema.SapEnvrioment
 import br.andrew.sap.model.logistica.Carregamento
@@ -338,15 +339,9 @@ class CarregamentoService(val batchService: BatchService, val pedidoVendaService
         val (dados, etag) = getByIdComEtag(docEntry)
         val carregamento = dados.tryGetValue<Carregamento>()
 
-        val tripleRemover = docEntryPedido(docEntry).map { ref ->
+        val tripleRemover = docEntryPedido(docEntry).mapNotNull { ref ->
             val order = pedidoVendaService.getById(ref.DocEntry.toString()).tryGetValue<OrderSales>()
-
-            val pedidosUpdate = PedidoUpdate(
-                order.DocEntry.toString(),
-                order.DocumentLines.map { PedidoUpdateLine(it.DocEntry!!, it.LineNum!!, null) },
-                order.docNum
-            )
-            Triple(BatchMethod.PATCH, pedidosUpdate, pedidoVendaService)
+            liberacaoDoPedido(order)?.let { Triple(BatchMethod.PATCH, it, pedidoVendaService) }
         }
 
         if (tripleRemover.isNotEmpty()) {
@@ -456,6 +451,13 @@ class CarregamentoService(val batchService: BatchService, val pedidoVendaService
         }
 
         const val MAX_LOCALIDADES = 10
+
+        //Pedido cancelado no SAP nao aceita PATCH (ORDR.DocTotal, ODBC -1029): nao ha o que vincular nem liberar.
+        internal fun vinculoDoPedido(order: OrderSales, ordem: String?): PedidoUpdate? =
+            if (order.Cancelled == Cancelled.tYES) null
+            else PedidoUpdate(order.DocEntry.toString(), order.DocumentLines.map { PedidoUpdateLine(it.DocEntry!!, it.LineNum!!, ordem) }, order.docNum)
+
+        internal fun liberacaoDoPedido(order: OrderSales): PedidoUpdate? = vinculoDoPedido(order, null)
 
         internal fun camposDoCancelamento(usuario: String): Map<String, Any?> =
             mapOf("U_Status" to "Cancelado", "U_usuario" to usuario, "U_acao" to "Cancelada")

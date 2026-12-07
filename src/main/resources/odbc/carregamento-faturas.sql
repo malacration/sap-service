@@ -32,6 +32,7 @@ SELECT
     e."SlpName",
     e."Telephone",
     e."Mobil",
+    u."Usage" AS "UsageName",
     13 AS "BaseType"
 FROM "OINV" o
 INNER JOIN "INV1" i ON i."DocEntry" = o."DocEntry"
@@ -40,6 +41,7 @@ INNER JOIN "OITW" w ON w."ItemCode" = i."ItemCode" AND w."WhsCode" = i."WhsCode"
 LEFT JOIN "INV12" r ON r."DocEntry" = o."DocEntry"
 LEFT JOIN "@RO_LOCAIS" d ON d."Code" = r."U_LocalidadeS"
 LEFT JOIN "OSLP" e ON e."SlpCode" = o."SlpCode"
+LEFT JOIN "OUSG" u ON u."ID" = i."Usage"
 LEFT JOIN "@ORD_CRG_LINHA" l ON l."U_docEntryFatura" = i."DocEntry" AND l."U_baseLine" = i."LineNum" AND l."U_baseType" = 13
 LEFT JOIN "@ORD_CARREGAMENTO" c ON c."DocEntry" = l."DocEntry" AND c."U_Status" = 'Aberto'
 WHERE
