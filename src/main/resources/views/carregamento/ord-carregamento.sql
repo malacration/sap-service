@@ -4,6 +4,7 @@ SELECT
     "T0"."CardCode",
     "T0"."CardName",
     "T0"."DocDate",
+    "T1"."LineNum" AS "BaseLine",
     "T1"."ItemCode",
     "T1"."Dscription",
     "T1"."Quantity",
@@ -20,7 +21,7 @@ SELECT
     e."Mobil",
     k."Cellular" AS "ClienteCelular",
     k."Phone1" AS "ClienteTelefone",
-    u."Usage" AS "UsageName"
+    "T1"."Usage"
 FROM RDR1 "T1"
     JOIN ORDR "T0" ON "T0"."DocEntry" = "T1"."DocEntry"
     JOIN "OBPL" b ON "T0"."BPLId" = b."BPLId"
@@ -28,6 +29,6 @@ FROM RDR1 "T1"
     LEFT JOIN "@RO_LOCAIS" d ON d."Code" = c."U_Localidade"
     LEFT JOIN "OSLP" e ON e."SlpCode" = "T0"."SlpCode"
     LEFT JOIN "OCRD" k ON k."CardCode" = "T0"."CardCode"
-    LEFT JOIN "OUSG" u ON u."ID" = "T1"."Usage"
     WHERE "T1"."U_ORD_CARREGAMENTO" = :U_ORD_CARREGAMENTO
     AND "T0"."CANCELED" = 'N'
+    AND NOT ("T1"."LineStatus" = 'C' AND IFNULL("T1"."TargetType", -1) = -1 AND IFNULL("T1"."TrgetEntry", -1) = -1)

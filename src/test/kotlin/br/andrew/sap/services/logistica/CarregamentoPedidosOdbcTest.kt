@@ -6,6 +6,7 @@ import br.andrew.sap.services.odbc.SqlResource
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /** Linha como o sap-odbc devolve (decimal vem como texto, data com hora) virando OrderSales da busca. */
@@ -30,6 +31,11 @@ class CarregamentoPedidosOdbcTest {
     }
 
     private val sql = SqlResource.carregar("odbc/carregamento-pedidos.sql")
+
+    @Test
+    fun `busca so oferece linha aberta de pedido aberto`() {
+        assertTrue(Regex("""AND c\."DocStatus" = 'O'\s+AND d\."LineStatus" = 'O'""").containsMatchIn(sql))
+    }
 
     @Test
     fun `frete e filtro da tela, nao fixo em com frete`() {

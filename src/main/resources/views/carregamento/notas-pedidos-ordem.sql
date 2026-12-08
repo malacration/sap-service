@@ -1,4 +1,5 @@
 SELECT
+    13 AS "Tipo",
     i."DocEntry",
     i."DocNum",
     i."U_faturadoOrdemCarregamento",

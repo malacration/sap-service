@@ -326,6 +326,12 @@ roles:
       actions: ["post"]
     - url: "/carregamento/generate-from-loading-order/*"
       actions: ["post"]
+    - url: "/carregamento/*/linhas-a-gerar"
+      actions: ["get"]
+    - url: "/carregamento/*/sincronizar-notas"
+      actions: ["post"]
+    - url: "/carregamento/*/entregas-pendentes"
+      actions: ["get"]
     - url: "/batch-stock/item-code/**"
       actions: ["get"]
     - url: "/branch"

@@ -195,12 +195,12 @@ class CarregamentoVinculoNotasTest {
     @Test
     fun `retentativa com notas ja emitidas nunca fecha pedido de venda, so a ordem`() {
         val fonte = java.io.File("src/main/kotlin/br/andrew/sap/controllers/logistica/CarregamentoController.kt").readText()
-        val ini = fonte.indexOf("if (jaGeradas.isNotEmpty()) {")
-        val ramo = fonte.substring(ini, fonte.indexOf("val docEntrys = carregamentoServico.docEntryPedido(docEntry).map { it.DocEntry }", ini))
+        val ini = fonte.indexOf("if (carregamentoAtual != null && plano.aGerar.isEmpty()) {")
+        val ramo = fonte.substring(ini, fonte.indexOf("//Daqui: ha linha a faturar", ini))
         assertTrue(ramo.contains("fecharOrdem(docEntry, usuario, \"Fechada (as notas já existiam)\")"))
         assertFalse(ramo.contains("fecharPedidos("))
         // Geracao normal de primeira vez continua fechando os pedidos.
-        assertTrue(fonte.contains("fecharPedidos(docEntry, pedidosParaFechar)"))
+        assertTrue(fonte.contains("pedidosFechaveis(pedidosParaFechar, it.first)"))
     }
 
     @Test
@@ -314,7 +314,7 @@ class CarregamentoVinculoNotasTest {
         assertEquals(2, CarregamentoService.retiradasPendentes(retiradas, listOf(entrega(60, 0, 6.0), entrega(61, 2, 4.0))))
         assertTrue(CarregamentoService.retiradasFaltantes(retiradas, retiradas.map { entrega(it.U_docEntryFatura!!, it.U_baseLine!!, it.U_qtdRetirada!!) }).isEmpty())
         val fonte = java.io.File("src/main/kotlin/br/andrew/sap/controllers/logistica/CarregamentoController.kt").readText()
-        assertTrue(fonte.contains("gerarEntregasFaltantes(docEntry, lotesAgrupados, usuario, carregamentoAtual, faltantes, etagLeitura)"))
+        assertTrue(fonte.contains("gerarEntregasFaltantes(docEntry, lotesAgrupados, usuario, carregamentoAtual, faltantes, estado!!.second)"))
     }
 
     // S1
@@ -344,7 +344,7 @@ class CarregamentoVinculoNotasTest {
         fun linhaFatura(linha: Int, item: String, retirada: Int) = mapOf("DocEntry" to 60, "DocNum" to 1060, "CardCode" to "C1", "CardName" to "Cliente",
             "DocDate" to "2026-11-01", "ItemCode" to item, "Dscription" to "Desc $item", "Retirada" to retirada, "UomCode" to "SC",
             "PesoLinha" to 100, "QtdFatura" to 10, "Name" to "Centro", "BaseLine" to linha, "WarehouseCode" to "500.01", "BaseType" to 13,
-            "U_ORD_CARREGAMENTO" to 5)
+            "U_ORD_CARREGAMENTO" to 5, "Usage" to 9)
         fun saldo(linha: Int, retirada: Int) = mapOf("DocEntry" to 60, "BaseLine" to linha, "OpenQty" to 20, "Retirada" to retirada, "OrdemAberta" to 5)
         fun resp(vararg linhas: Map<String, Any?>) = OData(linkedMapOf("value" to linhas.toList()))
         whenever(sql.execute(eq("ord-carregamento-faturas.sql"), any<List<Parameter>>())).thenReturn(resp(linhaFatura(0, "PAC0", 10), linhaFatura(1, "PAC1", 6)))
@@ -354,6 +354,7 @@ class CarregamentoVinculoNotasTest {
                 mapOf("DocEntry" to 901, "Fatura" to 60, "FaturaLinha" to 1, "Quantidade" to 2)))
         val odbc = mock(OdbcClient::class.java)
         whenever(odbc.consultar(any(), any(), any())).thenReturn(QueryResponse(rows = emptyList()))
+        whenever(odbc.consultar(org.mockito.kotlin.argThat { contains("OUSG") }, any(), any())).thenReturn(QueryResponse(rows = listOf(mapOf("ID" to 9, "Usage" to "Venda"))))
         val servico = servicoComSpy(sql, odbc = odbc)
         doReturn(OData(linkedMapOf("DocEntry" to 5, "U_Status" to "Aberto", "ORD_CRG_LINHACollection" to listOf(
             mapOf("U_baseType" to 13, "U_docEntryFatura" to 60, "U_baseLine" to 0, "U_qtdRetirada" to 10.0, "U_itemCode" to "PAC0"),
@@ -370,6 +371,7 @@ class CarregamentoVinculoNotasTest {
         assertEquals(4.0, l.Quantity!!.toDouble(), 1e-9)
         assertEquals(40.0, l.Weight1!!.toDouble(), 1e-9)
         assertEquals("2026-11-01", l.docDate)
+        assertEquals("Venda", l.UsageName)
     }
 
     // S3
@@ -381,7 +383,7 @@ class CarregamentoVinculoNotasTest {
         assertTrue(corpo.contains("\"U_Status\" to \"Fechado\""))
         assertFalse(corpo.contains("fecharPedidos("))
         // O fluxo normal continua fechando os pedidos.
-        assertTrue(fonte.contains("fecharPedidos(docEntry, pedidosParaFechar)"))
+        assertTrue(fonte.contains("pedidosFechaveis(pedidosParaFechar, it.first)"))
     }
 
     // S2 (status) e S5
@@ -389,7 +391,7 @@ class CarregamentoVinculoNotasTest {
     fun `gerar em ordem com notas so anda com a ordem Aberta, e fechar so conta NF ja ligada a esta ordem`() {
         val fonte = java.io.File("src/main/kotlin/br/andrew/sap/controllers/logistica/CarregamentoController.kt").readText()
         assertTrue(fonte.contains("carregamentoAtual.U_Status != \"Aberto\""))
-        assertTrue(fonte.indexOf("carregamentoAtual.U_Status != \"Aberto\"") < fonte.indexOf("carregamentoServico.pedidosSemNota(docEntry)"))
+        assertTrue(fonte.indexOf("carregamentoAtual.U_Status != \"Aberto\"") < fonte.indexOf("carregamentoServico.planoDeGeracao(docEntry)"))
 
         val linhas = listOf(linha(10, 0, 5.0))
         val soltaNoSap = listOf(nota(500, 10, 0, 5.0, ordem = 0))
@@ -535,8 +537,14 @@ class CarregamentoVinculoNotasTest {
     }
 
     @Test
-    fun `entregas - a view so traz entrega ativa de linha de retirada desta ordem`() {
-        val sql = view("entregas-candidatas-retiradas-ordem.sql")
+    fun `entregas - a consulta so traz entrega ativa de linha de retirada desta ordem, pelo sap-odbc`() {
+        val sql = br.andrew.sap.services.odbc.SqlResource.carregar("odbc/entregas-candidatas-retiradas-ordem.sql")
+        assertNull(ClassPathResource("views/carregamento/entregas-candidatas-retiradas-ordem.sql").takeIf { it.exists() })
+        assertFalse(java.io.File("src/main/kotlin").walkTopDown().filter { it.isFile }.any { it.readText().contains("sqlQueriesService.getAll(\"entregas-candidatas") })
+        val linha = CarregamentoService.entregaCandidata(mapOf("DocEntry" to 7.0, "DocDate" to "2026-12-10", "Vinculo" to 0, "TipoBase" to 13,
+            "Fatura" to java.math.BigDecimal("50"), "FaturaLinha" to 1.0, "Quantidade" to java.math.BigDecimal("2.5")))
+        assertEquals(listOf(7, 0, 13, 50, 1), listOf(linha.DocEntry, linha.Vinculo, linha.TipoBase, linha.Fatura, linha.FaturaLinha))
+        assertEquals(2.5, linha.Quantidade, 1e-9)
         assertTrue(sql.contains("\"CANCELED\" = 'N'") && sql.contains("\"BaseType\" = 13") && sql.contains("@ORD_CRG_LINHA") && sql.contains("EXISTS"))
         assertTrue(sql.contains("\"TipoBase\"") && sql.indexOf("FROM \"DLN1\" l") < sql.indexOf("EXISTS"))
         assertFalse(sql.contains("--") || sql.contains("/*"))

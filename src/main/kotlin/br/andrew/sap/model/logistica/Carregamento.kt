@@ -38,6 +38,9 @@ class Carregamento(
         var custoFreteEnviado : Boolean = false
                 private set
 
+        //O custo so muda por /logistica: o salvar da ordem descarta o que o chamador mandou.
+        fun ignorarCustoFrete() { U_custoFrete = null; custoFreteEnviado = false }
+
         //O PATCH omite null (NON_NULL): so este campo, quando o chamador mandou null de proposito, vai como null.
         @get:JsonAnyGetter
         val limparCamposEnviadosComoNulo : Map<String, Any?>

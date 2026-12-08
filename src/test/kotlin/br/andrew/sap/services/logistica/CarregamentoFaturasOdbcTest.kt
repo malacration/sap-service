@@ -74,4 +74,39 @@ class CarregamentoFaturasOdbcTest {
         assertEquals("Venda", pedido.UsageName)
         assertEquals("Venda", ObjectMapper().readTree(ObjectMapper().findAndRegisterModules().writeValueAsString(pedido))["UsageName"].asText())
     }
+
+    private fun servicoCom(odbc: OdbcClient) = CarregamentoService(mock(BatchService::class.java), mock(OrdersService::class.java), mock(SqlQueriesService::class.java),
+        odbc, mock(TaxNfeService::class.java), mock(SapEnvrioment::class.java), mock(RestTemplate::class.java),
+        mock(AuthService::class.java), CarregamentoUtilizacoes(listOf(9)))
+
+    private fun linhaComUsage(usage: Int?) = OData(linkedMapOf<String, Any?>("CardCode" to "CLI1", "DocEntry" to 1, "Usage" to usage)).tryGetValue<OrderSales>()
+
+    @Test
+    fun `UsageName vem do odbc pelo codigo da utilizacao`() {
+        val odbc = mock(OdbcClient::class.java)
+        whenever(odbc.consultar(any(), any(), any())).thenReturn(QueryResponse(rows = listOf(
+            mapOf("ID" to 9, "Usage" to "Venda"), mapOf("ID" to "10.0", "Usage" to "Bonificacao"))))
+        val linhas = listOf(linhaComUsage(9), linhaComUsage(10), linhaComUsage(99), linhaComUsage(null))
+
+        servicoCom(odbc).preencherUsageName(linhas)
+
+        assertEquals(listOf("Venda", "Bonificacao", null, null), linhas.map { it.UsageName })
+    }
+
+    @Test
+    fun `falha do odbc nao derruba a lista e deixa UsageName vazio`() {
+        val odbc = mock(OdbcClient::class.java)
+        whenever(odbc.consultar(any(), any(), any())).thenThrow(RuntimeException("sap-odbc fora"))
+        val linhas = listOf(linhaComUsage(9))
+
+        assertEquals(linhas, servicoCom(odbc).preencherUsageName(linhas))
+        assertEquals(null, linhas[0].UsageName)
+    }
+
+    @Test
+    fun `sem utilizacao nas linhas nao chama o odbc`() {
+        val odbc = mock(OdbcClient::class.java)
+        servicoCom(odbc).preencherUsageName(listOf(linhaComUsage(null)))
+        org.mockito.Mockito.verifyNoInteractions(odbc)
+    }
 }

@@ -8,6 +8,8 @@ import br.andrew.sap.model.logistica.PedidoUpdateLine
 import br.andrew.sap.model.sap.comercial.DocEntry
 import br.andrew.sap.model.sap.sistema.SequenceCode
 import br.andrew.sap.model.sap.documents.OrderSales
+import br.andrew.sap.model.sap.documents.DocumentStatus
+import br.andrew.sap.services.batch.BatchItem
 import br.andrew.sap.model.sap.documents.base.adiantamento.DownPaymentsToDraw
 import br.andrew.sap.services.abstracts.EntitiesService
 import br.andrew.sap.services.abstracts.SqlQueriesService
@@ -32,6 +34,7 @@ import br.andrew.sap.services.odbc.SqlResource
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import br.andrew.sap.model.sap.documents.DocumentTypes
 import br.andrew.sap.services.fiscal.TaxNfeService
+import org.slf4j.LoggerFactory
 import java.io.ByteArrayOutputStream
 import java.text.Normalizer
 import java.time.LocalDate
@@ -95,6 +98,23 @@ class CarregamentoService(val batchService: BatchService, val pedidoVendaService
         val pedidos = sqlQueriesService.execute("pedidoeestoque.sql", parameters)?.tryGetValues<Carregamento>() ?: emptyList()
         return pedidos + sqlQueriesService.getAll<Map<String, Any?>>("pedidoeestoque-faturas.sql", parameters)
             .map { retirada<Carregamento>(it, decimal(it["Retirada"])) }
+    }
+
+    /**
+     * UsageName das linhas da ordem: o SQLQueries nao le a OUSG (erro 702), entao o nome vem do sap-odbc
+     * (odbc/utilizacoes.sql). Se o sap-odbc falhar, a lista sai sem o nome em vez de falhar.
+     */
+    fun preencherUsageName(linhas: List<OrderSales>): List<OrderSales> {
+        if (linhas.none { it.Usage != null }) return linhas
+        val nomes = try {
+            odbc.consultar(SqlResource.carregar("odbc/utilizacoes.sql"), emptyMap(), 10000).rows
+                .associate { it["ID"].toString().toDouble().toInt() to it["Usage"]?.toString() }
+        } catch (e: Exception) {
+            LoggerFactory.getLogger(CarregamentoService::class.java).warn("Nome das utilizacoes indisponivel, UsageName fica vazio: ${e.message}")
+            return linhas
+        }
+        linhas.forEach { l -> l.Usage?.let { l.UsageName = nomes[it.toInt()] } }
+        return linhas
     }
 
     /** Linhas de fatura de reserva da ordem, no mesmo formato de ord-carregamento.sql. */
@@ -277,9 +297,14 @@ class CarregamentoService(val batchService: BatchService, val pedidoVendaService
         return saida.toByteArray()
     }
 
-    /** Linhas das NFs de saida (OINV nao cancelada) baseadas em linhas de pedido DESTA ordem. */
+    /** Linhas das NFs de saida (OINV) e das entregas (ODLN) feitas direto do pedido, nao canceladas, baseadas em linhas de pedido DESTA ordem. */
     fun notasDosPedidos(idOrdem: Int): List<NotaPedido> =
-        sqlQueriesService.getAll("notas-pedidos-ordem.sql", listOf(Parameter("U_ORD_CARREGAMENTO", idOrdem.toString())))
+        sqlQueriesService.getAll<NotaPedido>("notas-pedidos-ordem.sql", listOf(Parameter("U_ORD_CARREGAMENTO", idOrdem.toString()))) +
+            sqlQueriesService.getAll<LinhaEntregaPedido>("entregas-pedidos-ordem.sql", listOf(Parameter("U_ORD_CARREGAMENTO", idOrdem.toString())))
+                .map { it.comoNotaPedido() }
+
+    /** O que a geracao de notas deve fazer agora com as linhas da ordem (ver [planoDeGeracao]). */
+    fun planoDeGeracao(idOrdem: Int): PlanoDeGeracao = planoDeGeracao(idOrdem, linhasDosPedidos(idOrdem), notasDosPedidos(idOrdem))
 
     /** Linhas de pedido vinculadas a ordem (RDR1.U_ORD_CARREGAMENTO). */
     fun linhasDosPedidos(idOrdem: Int): List<LinhaPedido> =
@@ -294,8 +319,8 @@ class CarregamentoService(val batchService: BatchService, val pedidoVendaService
     /** Linhas de entrega (ODLN ativa) das retiradas da ordem: sem vinculo (candidatas) ou ja ligadas a esta ordem. */
     fun entregasCandidatas(idOrdem: Int, retiradas: List<CarregamentoLinha>): List<EntregaCandidata> =
         if (retiradas.isEmpty()) emptyList()
-        else sqlQueriesService.getAll("entregas-candidatas-retiradas-ordem.sql",
-            listOf(Parameter("U_ORD_CARREGAMENTO", idOrdem.toString())))
+        else odbc.consultar(SqlResource.carregar("odbc/entregas-candidatas-retiradas-ordem.sql"),
+            mapOf("U_ORD_CARREGAMENTO" to idOrdem), 10000).rows.map(::entregaCandidata)
 
     fun retiradasPendentes(idOrdem: Int, retiradas: List<CarregamentoLinha>): Int = retiradasFaltantes(idOrdem, retiradas).size
 
@@ -319,7 +344,7 @@ class CarregamentoService(val batchService: BatchService, val pedidoVendaService
     fun faturasPendentesDaOrdem(idOrdem: Int): List<OrderSales> {
         val faltam = retiradasFaltantes(idOrdem, getById(idOrdem.toString()).tryGetValue<Carregamento>().retiradasDeFatura())
         if (faltam.isEmpty()) return emptyList()
-        return faturasDaOrdem(idOrdem.toString(), faltam.associate { (it.U_docEntryFatura!! to it.U_baseLine!!) to BigDecimal.valueOf(it.U_qtdRetirada ?: 0.0) })
+        return preencherUsageName(faturasDaOrdem(idOrdem.toString(), faltam.associate { (it.U_docEntryFatura!! to it.U_baseLine!!) to BigDecimal.valueOf(it.U_qtdRetirada ?: 0.0) }))
     }
 
     fun procuraSequenceCode(BPLId: String): List<SequenceCode> {
@@ -339,13 +364,11 @@ class CarregamentoService(val batchService: BatchService, val pedidoVendaService
         val (dados, etag) = getByIdComEtag(docEntry)
         val carregamento = dados.tryGetValue<Carregamento>()
 
-        val tripleRemover = docEntryPedido(docEntry).mapNotNull { ref ->
-            val order = pedidoVendaService.getById(ref.DocEntry.toString()).tryGetValue<OrderSales>()
-            liberacaoDoPedido(order)?.let { Triple(BatchMethod.PATCH, it, pedidoVendaService) }
-        }
+        val itensRemover = itensDeLiberacao(docEntryPedido(docEntry).map {
+            pedidoVendaService.getById(it.DocEntry.toString()).tryGetValue<OrderSales>() }, pedidoVendaService)
 
-        if (tripleRemover.isNotEmpty()) {
-            batchService.run(BatchList().addAll(tripleRemover))
+        if (itensRemover.isNotEmpty()) {
+            batchService.run(BatchList().also { l -> itensRemover.forEach { l.add(it) } })
         }
 
         //So os campos que o cancelamento muda: o objeto lido reenviaria campos como U_custoFrete (valor antigo ou
@@ -452,12 +475,108 @@ class CarregamentoService(val batchService: BatchService, val pedidoVendaService
 
         const val MAX_LOCALIDADES = 10
 
-        //Pedido cancelado no SAP nao aceita PATCH (ORDR.DocTotal, ODBC -1029): nao ha o que vincular nem liberar.
-        internal fun vinculoDoPedido(order: OrderSales, ordem: String?): PedidoUpdate? =
-            if (order.Cancelled == Cancelled.tYES) null
-            else PedidoUpdate(order.DocEntry.toString(), order.DocumentLines.map { PedidoUpdateLine(it.DocEntry!!, it.LineNum!!, ordem) }, order.docNum)
+        //Pedido cancelado ou fechado no SAP nao aceita PATCH (ORDR.DocTotal/DiscPrcnt, ODBC -1029): nao ha o que vincular nem liberar.
+        //Fechado continua contando no faturamento (as views nao o filtram); so deixa de ser alterado.
+        //Linha fechada de pedido aberto tambem fica fora do PATCH (mantem o vinculo; as views a filtram).
+        internal fun vinculoDoPedido(order: OrderSales, ordem: String?): PedidoUpdate? {
+            if (order.Cancelled == Cancelled.tYES || order.DocumentStatus == DocumentStatus.bost_Close) return null
+            val abertas = order.DocumentLines.filter { it.LineStatus != DocumentStatus.bost_Close.typeName }
+            if (abertas.isEmpty()) return null
+            return PedidoUpdate(order.DocEntry.toString(), abertas.map { PedidoUpdateLine(it.DocEntry!!, it.LineNum!!, ordem) }, order.docNum)
+        }
+
+        /** Linhas do pedido que esta ordem fatura: vinculadas a ela e ainda abertas (linha fechada nao serve de base de nota). */
+        fun linhasParaFaturar(pedido: OrderSales, ordem: Int) =
+            pedido.DocumentLines.filter { it.U_ORD_CARREGAMENTO == ordem && it.LineStatus != DocumentStatus.bost_Close.typeName }
+
+        /** Entrega solta (sem vinculo) com alguma linha que nao e de linha de pedido desta ordem: nao e ligada nem conta na cobertura. */
+        private fun entregasParciais(notas: List<NotaPedido>) =
+            notas.filter { it.NaOrdem == 0 && (it.U_faturadoOrdemCarregamento ?: 0) == 0 }.map { it.Tipo to it.DocEntry }.toSet()
+
+        private fun consideraveis(notas: List<NotaPedido>): List<NotaPedido> =
+            entregasParciais(notas).let { fora -> notas.filter { (it.Tipo to it.DocEntry) !in fora } }
+
+        /** Pedidos da ordem que a geracao planejou mas que nao vieram na leitura dos pedidos (a ordem mudou no SAP no meio). */
+        fun linhasForaDoLote(aGerar: Set<Pair<Int, Int>>, aFaturar: List<Pair<OrderSales, List<br.andrew.sap.model.sap.documents.base.DocumentLines>>>): Set<Pair<Int, Int>> =
+            aGerar - aFaturar.flatMap { (_, l) -> l.map { it.DocEntry!! to it.LineNum!! } }.toSet()
+
+        /**
+         * Lote do pedido para uma linha: por DocEntry + BaseLine (= LineNum da linha do pedido) quando o front manda BaseLine;
+         * sem BaseLine (payload antigo) cai no DocEntry + ItemCode. Duas linhas do mesmo item recebem lotes diferentes.
+         */
+        fun loteDaLinha(lotes: List<BatchesGroupByItemCode>, pedidoDocEntry: Int?, linha: br.andrew.sap.model.sap.documents.base.DocumentLines): BatchesGroupByItemCode? {
+            val doPedido = lotes.filter { it.DocEntry == pedidoDocEntry }
+            return doPedido.find { it.BaseLine != null && it.BaseLine == linha.LineNum && it.ItemCode == linha.ItemCode }
+                ?: doPedido.find { it.BaseLine == null && it.ItemCode == linha.ItemCode }
+        }
+
+        /** O que ainda falta DEPOIS de gravar notas e entregas (plano lido de novo); null = tudo coberto, pode fechar a ordem. */
+        fun pendenciaAposGerar(plano: PlanoDeGeracao, retiradasPendentes: Int): String? =
+            listOfNotNull(
+                plano.recusa(),
+                plano.aGerar.takeIf { it.isNotEmpty() }?.let { "linhas sem nota (pedido/linha ${it.joinToString { (d, l) -> "$d/$l" }})" },
+                retiradasPendentes.takeIf { it > 0 }?.let { "$it retirada(s) de NF de venda futura sem entrega completa" },
+            ).takeIf { it.isNotEmpty() }?.joinToString("; ")
+
+        /** Pedidos (DocEntry) que podem ser fechados depois de gerar: os que nao tem linha pendente na releitura do plano. */
+        fun pedidosFechaveis(pedidos: List<String>, plano: PlanoDeGeracao): List<String> =
+            pedidos.filter { it.toIntOrNull() !in plano.pedidosPendentes }
+
+        const val ORDEM_MUDOU = "A ordem mudou no SAP durante a geração, recarregue e tente de novo."
+
+        /** Linhas a faturar (por pedido e linha): so as que o plano manda gerar. */
+        fun pedidosParaFaturar(pedidos: List<OrderSales>, ordem: Int, aGerar: Set<Pair<Int, Int>>) =
+            pedidos.map { p -> p to linhasParaFaturar(p, ordem).filter { (it.DocEntry!! to it.LineNum!!) in aGerar } }
+                .filter { it.second.isNotEmpty() }
+
+        const val NADA_PARA_FATURAR = "Nenhum pedido com linha aberta para faturar. Use \"Importar notas e entregas do SAP\"."
+
+        /**
+         * Cobertura por linha, so com NF/entrega JA ligada a esta ordem: coberta quando a soma >= quantidade. Linha nao coberta:
+         * com NF/entrega solta no SAP (sem vinculo) = importar antes; sem nenhuma cobertura e ainda aberta = gerar; o resto
+         * (fechada sem cobertura, ou so parcial) a ordem nao sabe gerar. Linha fechada sem documento nem entra em [linhas].
+         */
+        fun planoDeGeracao(idOrdem: Int, linhas: List<LinhaPedido>, notas: List<NotaPedido>): PlanoDeGeracao {
+            fun soma(vinculo: (Int) -> Boolean) = consideraveis(notas).filter { vinculo(it.U_faturadoOrdemCarregamento ?: 0) }
+                .groupBy { it.PedidoDocEntry to it.PedidoLinha }.mapValues { (_, l) -> l.sumOf { BigDecimal.valueOf(it.Quantidade) } }
+            val ligado = soma { it == idOrdem }
+            val solto = soma { it == 0 }
+            //Linha com documento excluido da cobertura (entrega parcial recusada na importacao): nunca se gera a quantidade inteira.
+            val comDocExcluido = entregasParciais(notas).let { fora ->
+                notas.filter { (it.Tipo to it.DocEntry) in fora && it.NaOrdem == 1 }.map { it.PedidoDocEntry to it.PedidoLinha }.toSet() }
+            val aGerar = mutableSetOf<Pair<Int, Int>>()
+            val linhasAGerar = mutableListOf<LinhaPedido>()
+            val importar = sortedSetOf<String>()
+            val bloqueados = sortedSetOf<String>()
+            val pendentes = mutableSetOf<Int>()
+            linhas.forEach { l ->
+                val chave = l.DocEntry to l.LineNum
+                val coberto = ligado[chave] ?: BigDecimal.ZERO
+                val rotulo = (l.DocNum ?: l.DocEntry).toString()
+                when {
+                    coberto >= BigDecimal.valueOf(l.Quantity) -> Unit
+                    else -> pendentes += l.DocEntry
+                }
+                when {
+                    coberto >= BigDecimal.valueOf(l.Quantity) -> Unit
+                    (solto[chave] ?: BigDecimal.ZERO).signum() > 0 -> importar += rotulo
+                    l.LineStatus != "C" && coberto.signum() == 0 && chave !in comDocExcluido -> { aGerar += chave; linhasAGerar += l }
+                    else -> bloqueados += rotulo
+                }
+            }
+            return PlanoDeGeracao(aGerar, importar.toList(), bloqueados.toList(), linhasAGerar.sortedWith(compareBy({ it.DocEntry }, { it.LineNum })), pendentes)
+        }
+
+        /** Sem nota nem entrega a gerar: o lote nao roda e a ordem nao fecha. */
+        fun nadaParaGerar(pedidosAFaturar: Int, entregas: Int) = pedidosAFaturar == 0 && entregas == 0
 
         internal fun liberacaoDoPedido(order: OrderSales): PedidoUpdate? = vinculoDoPedido(order, null)
+
+        /** Um PATCH por pedido a liberar, com "Pedido X" na frente do erro; cancelado/fechado fica de fora. */
+        internal fun itensDeLiberacao(pedidos: List<OrderSales>, service: OrdersService): List<BatchItem> =
+            pedidos.mapNotNull { order ->
+                liberacaoDoPedido(order)?.let { BatchItem(BatchMethod.PATCH, it, service, descricao = "Pedido ${order.docNum ?: order.DocEntry}") }
+            }
 
         internal fun camposDoCancelamento(usuario: String): Map<String, Any?> =
             mapOf("U_Status" to "Cancelado", "U_usuario" to usuario, "U_acao" to "Cancelada")
@@ -468,10 +587,10 @@ class CarregamentoService(val batchService: BatchService, val pedidoVendaService
          * ordem, ou em [ignorar], nao conta. [somenteVinculadas] (fechamento): so conta NF ja ligada a esta ordem; NF
          * ainda sem vinculo so conta no planejamento do sincronizar-notas, que a vincula.
          */
-        fun pedidosSemNota(idOrdem: Int, linhas: List<LinhaPedido>, notas: List<NotaPedido>, ignorar: Set<Int> = emptySet(),
+        fun pedidosSemNota(idOrdem: Int, linhas: List<LinhaPedido>, notas: List<NotaPedido>, ignorar: Set<Pair<Int, Int>> = emptySet(),
                            somenteVinculadas: Boolean = false): List<Int> {
-            val faturado = notas
-                .filter { (it.U_faturadoOrdemCarregamento ?: 0).let { v -> v == idOrdem || (v == 0 && !somenteVinculadas) } && it.DocEntry !in ignorar }
+            val faturado = consideraveis(notas)
+                .filter { (it.U_faturadoOrdemCarregamento ?: 0).let { v -> v == idOrdem || (v == 0 && !somenteVinculadas) } && (it.Tipo to it.DocEntry) !in ignorar }
                 .groupBy { it.PedidoDocEntry to it.PedidoLinha }
                 .mapValues { (_, l) -> l.sumOf { BigDecimal.valueOf(it.Quantidade) } }
             return linhas
@@ -536,10 +655,11 @@ class CarregamentoService(val batchService: BatchService, val pedidoVendaService
          */
         fun vincularNotas(idOrdem: Int, linhas: List<LinhaPedido>, notas: List<NotaPedido>, faturasReservaPendentes: Int,
                           lerAtual: (Int) -> LeituraNota, gravar: (Int, String?) -> Boolean): SincronizacaoNotas {
-            val situacao = notas.groupBy { it.DocEntry }.mapValues { (_, l) -> l.first().U_faturadoOrdemCarregamento ?: 0 }
+            val parciais = entregasParciais(notas).map { it.second }
+            val situacao = consideraveis(notas).groupBy { it.DocEntry }.mapValues { (_, l) -> l.first().U_faturadoOrdemCarregamento ?: 0 }
             val vinculadas = mutableListOf<Int>()
             val jaVinculadas = situacao.filterValues { it == idOrdem }.keys.sorted().toMutableList()
-            val conflitos = situacao.filterValues { it != 0 && it != idOrdem }.keys.sorted().toMutableList()
+            val conflitos = (situacao.filterValues { it != 0 && it != idOrdem }.keys + parciais).sorted().toMutableList()
             situacao.filterValues { it == 0 }.keys.sorted().forEach { nota ->
                 var tentativas = 0
                 while (true) {
@@ -556,7 +676,7 @@ class CarregamentoService(val batchService: BatchService, val pedidoVendaService
                 }
             }
             return SincronizacaoNotas(vinculadas, jaVinculadas.sorted(), conflitos.sorted(),
-                pedidosSemNota(idOrdem, linhas, notas, conflitos.toSet()), faturasReservaPendentes)
+                pedidosSemNota(idOrdem, linhas, notas, conflitos.map { (notas.firstOrNull()?.Tipo ?: 13) to it }.toSet()), faturasReservaPendentes)
         }
 
         /**
@@ -601,6 +721,13 @@ class CarregamentoService(val batchService: BatchService, val pedidoVendaService
                 }
             return vinculadas.sorted() to conflitos.sorted()
         }
+
+        /** Linha do sap-odbc (numeros podem vir como decimal, ex.: 10.0) na mesma forma que o SQLQueries devolvia. */
+        internal fun entregaCandidata(linha: Map<String, Any?>) = EntregaCandidata(
+            DocEntry = linha["DocEntry"].toString().toDouble().toInt(), DocDate = linha["DocDate"].toString(),
+            Vinculo = linha["Vinculo"].toString().toDouble().toInt(), TipoBase = linha["TipoBase"].toString().toDouble().toInt(),
+            Fatura = linha["Fatura"].toString().toDouble().toInt(), FaturaLinha = linha["FaturaLinha"].toString().toDouble().toInt(),
+            Quantidade = linha["Quantidade"].toString().toDouble())
 
         internal fun chaveLinha(linha: Map<String, Any?>) = linha["DocEntry"].toString() to linha["BaseLine"].toString()
 
@@ -703,11 +830,34 @@ data class PixPagoDoPedido(val docEntry: Int, val docNum: Int, val saldo: BigDec
 @JsonNaming(PropertyNamingStrategies.UpperCamelCaseStrategy::class)
 @JsonIgnoreProperties(ignoreUnknown = true)
 class NotaPedido(val DocEntry: Int, val PedidoDocEntry: Int, val PedidoLinha: Int, val Quantidade: Double = 0.0,
-                 val U_faturadoOrdemCarregamento: Int? = null)
+                 val U_faturadoOrdemCarregamento: Int? = null, val Tipo: Int = 13, val NaOrdem: Int = 1)
 
 @JsonNaming(PropertyNamingStrategies.UpperCamelCaseStrategy::class)
 @JsonIgnoreProperties(ignoreUnknown = true)
-class LinhaPedido(val DocEntry: Int, val LineNum: Int, val Quantity: Double = 0.0)
+class LinhaPedido(val DocEntry: Int, val LineNum: Int, val Quantity: Double = 0.0, val DocNum: Int? = null, val LineStatus: String = "O",
+                  val ItemCode: String? = null, val WhsCode: String? = null, val CardCode: String? = null, val CardName: String? = null)
+
+/**
+ * Linha de entrega (ODLN ativa) de entrega com linha baseada em pedido desta ordem. OrdemPedido* vem nulo quando a linha
+ * da entrega nao e de linha de pedido desta ordem (sem CASE no SQL: a view so devolve as colunas, o resto sai aqui).
+ */
+@JsonNaming(PropertyNamingStrategies.UpperCamelCaseStrategy::class)
+@JsonIgnoreProperties(ignoreUnknown = true)
+class LinhaEntregaPedido(val DocEntry: Int, val Quantidade: Double = 0.0, val U_faturadoOrdemCarregamento: Int? = null,
+                         val OrdemPedidoDocEntry: Int? = null, val OrdemPedidoLinha: Int? = null) {
+    fun comoNotaPedido() = NotaPedido(DocEntry, OrdemPedidoDocEntry ?: -1, OrdemPedidoLinha ?: -1, Quantidade,
+        U_faturadoOrdemCarregamento, 15, if (OrdemPedidoDocEntry == null) 0 else 1)
+}
+
+/** aGerar: linhas (pedido, linha) abertas e sem nenhuma cobertura; importar/bloqueados: DocNums que impedem gerar. */
+class PlanoDeGeracao(val aGerar: Set<Pair<Int, Int>>, val importar: List<String>, val bloqueados: List<String>,
+                     val linhasAGerar: List<LinhaPedido> = emptyList(), val pedidosPendentes: Set<Int> = emptySet()) {
+    fun recusa(): String? = when {
+        importar.isNotEmpty() -> "Pedido(s) ${importar.joinToString()} já têm nota ou entrega no SAP. Use \"Importar notas e entregas do SAP\" antes de gerar."
+        bloqueados.isNotEmpty() -> "Pedido(s) ${bloqueados.joinToString()} têm linha sem nota completa que a ordem não consegue gerar. Nada foi gerado; confira a aba Notas Emitidas."
+        else -> null
+    }
+}
 
 @JsonNaming(PropertyNamingStrategies.UpperCamelCaseStrategy::class)
 @JsonIgnoreProperties(ignoreUnknown = true)

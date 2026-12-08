@@ -46,6 +46,7 @@ import br.andrew.sap.services.logistica.CarregamentoService
 import br.andrew.sap.services.logistica.ConflitoDeVersaoException
 import br.andrew.sap.services.logistica.LeituraNota
 import br.andrew.sap.services.logistica.ResultadoBoleto
+import br.andrew.sap.services.logistica.SincronizacaoNotas
 import br.andrew.sap.services.logistica.SituacaoBoleto
 import br.andrew.sap.services.integracao.TelegramRequestService
 import br.andrew.sap.model.sap.comercial.DocEntry
@@ -159,6 +160,7 @@ class CarregamentoController(val carregamentoServico: CarregamentoService,
         val retiradasAntes = if (isNewOrder || dto.faturasReserva == null) null
             else carregamentoServico.getById(dto.ordemCarregamento.DocEntry.toString()).tryGetValue<Carregamento>()
                 .retiradasDeFatura().map { RetiradaFatura(it.U_docEntryFatura!!, it.U_baseLine!!, it.U_qtdRetirada!!) }
+        dto.ordemCarregamento.ignorarCustoFrete()
         dto.ordemCarregamento.U_usuario = usuario
         //So vira "Criada"/"Alterada" no fim, depois de vincular os pedidos: se algo cair no meio, o historico nao
         //diz que deu certo.
@@ -189,7 +191,7 @@ class CarregamentoController(val carregamentoServico: CarregamentoService,
             val itensAdicionar = pedidosParaAdicionar.mapNotNull {
                 val order = pedidoVendaService.getById(it.toString()).tryGetValue<OrderSales>()
                 val upd = CarregamentoService.vinculoDoPedido(order, ordemCriada.DocEntry?.toString())
-                if (upd == null) logger.warn("Carregamento ${ordemCriada.DocEntry} - ${descricaoPedido(order)} cancelado no SAP, nao vinculado")
+                if (upd == null) logger.warn("Carregamento ${ordemCriada.DocEntry} - ${descricaoPedido(order)} cancelado/fechado no SAP, nao vinculado")
                 upd?.let { BatchItem(BatchMethod.PATCH, it, pedidoVendaService, descricao = descricaoPedido(order)) }
             }
 
@@ -241,6 +243,7 @@ class CarregamentoController(val carregamentoServico: CarregamentoService,
                 ordem.U_Status = "Aberto"
             }
 
+            ordem.ignorarCustoFrete()
             val ordemCriada = carregamentoServico.save(ordem).tryGetValue<Carregamento>()
             ResponseEntity.ok(ordemCriada)
         } catch (e: Exception) {
@@ -274,47 +277,47 @@ class CarregamentoController(val carregamentoServico: CarregamentoService,
         //existe nota/entrega da ordem (ex.: tentativa anterior que gravou e nao fechou), so fecha a
         //ordem e os pedidos dela.
         val jaGeradas = getNotasByCarregamentos(docEntry)
-        if (jaGeradas.isNotEmpty()) {
-            //Depois de importar so parte das notas do SAP a ordem ainda tem pendencia: fechar so quando o
-            //faturamento esta completo (mesma conta de sincronizar-notas).
-            val (dadosAtuais, etagLeitura) = carregamentoServico.getByIdComEtag(docEntry)
-            val carregamentoAtual = dadosAtuais.tryGetValue<Carregamento>()
-            //So ordem Aberta gera entrega ou fecha: Fechada/Cancelada/Falhou nao pode voltar a andar por tela velha.
-            if (carregamentoAtual.U_Status != "Aberto")
-                throw Exception("A ordem $docEntry esta ${carregamentoAtual.U_Status ?: "sem status"}; so uma ordem Aberta gera entregas ou fecha. Nada foi gerado.")
-            val semNota = carregamentoServico.pedidosSemNota(docEntry)
-            val faltantes = carregamentoServico.retiradasFaltantes(docEntry, carregamentoAtual.retiradasDeFatura())
-            if (semNota.isNotEmpty())
-                throw Exception("A ordem $docEntry ja tem notas geradas (${jaGeradas.mapNotNull { it.docNum }.distinct().joinToString()}), " +
-                    "mas faltam pedidos sem nota completa (${semNota.joinToString()})" +
-                    (if (faltantes.isNotEmpty()) " e ${faltantes.size} retirada(s) de NF de venda futura sem entrega" else "") +
-                    ". Ela NAO foi fechada nem gerou notas de novo; confira na aba Notas Emitidas.")
-            //Pedidos todos faturados e so retirada de NF de venda futura pendente: gera so as entregas que faltam, sem
-            //mexer nas notas que ja existem, e fecha.
+        //Depois de importar so parte das notas do SAP a ordem ainda tem pendencia: so fecha quando toda linha da ordem
+        //esta coberta por NF/entrega ligada a ela (cobertura por linha, ver planoDeGeracao).
+        val estado = if (jaGeradas.isEmpty()) null else carregamentoServico.getByIdComEtag(docEntry)
+        val carregamentoAtual = estado?.first?.tryGetValue<Carregamento>()
+        //So ordem Aberta gera entrega ou fecha: Fechada/Cancelada/Falhou nao pode voltar a andar por tela velha.
+        if (carregamentoAtual != null && carregamentoAtual.U_Status != "Aberto")
+            throw Exception("A ordem $docEntry esta ${carregamentoAtual.U_Status ?: "sem status"}; so uma ordem Aberta gera entregas ou fecha. Nada foi gerado.")
+        //Recusa antes de gerar qualquer coisa: pedido ja faturado no SAP e ainda nao ligado manda importar; nota so parcial nao se gera.
+        val plano = carregamentoServico.planoDeGeracao(docEntry)
+        plano.recusa()?.let { throw RecusaDeNegocio(it) }
+        val retiradasAtuais = carregamentoAtual?.retiradasDeFatura().orEmpty()
+        val faltantes = if (carregamentoAtual == null) emptyList() else carregamentoServico.retiradasFaltantes(docEntry, retiradasAtuais)
+        if (carregamentoAtual != null && plano.aGerar.isEmpty()) {
+            //Todas as linhas ja cobertas: gera so as entregas que faltam, sem mexer nas notas que ja existem, e fecha.
             //shortcut: duas instancias podem gerar as mesmas entregas faltantes ao mesmo tempo (trava so local, como na
             //geracao normal); a segunda e recusada pelo saldo (OpenQty) da NF de venda futura.
-            if (faltantes.isNotEmpty()) return gerarEntregasFaltantes(docEntry, lotesAgrupados, usuario, carregamentoAtual, faltantes, etagLeitura)
+            if (faltantes.isNotEmpty()) return gerarEntregasFaltantes(docEntry, lotesAgrupados, usuario, carregamentoAtual, faltantes, estado!!.second)
             //Nunca fecha pedido de venda neste caminho (retentativa depois de notas ja emitidas): so a ordem de carregamento.
             fecharOrdem(docEntry, usuario, "Fechada (as notas já existiam)")
             throw Exception("A ordem $docEntry ja tem notas geradas (${jaGeradas.mapNotNull { it.docNum }.distinct().joinToString()}). " +
                 "Ela foi marcada como Fechada; confira na aba Notas Emitidas.")
         }
+        //Daqui: ha linha a faturar (ordem nova, ou ordem com notas importadas e linhas ainda sem nota).
+        if (carregamentoAtual != null) CarregamentoService.validarLotesDasEntregas(faltantes, lotesAgrupados)?.let { throw RecusaDeNegocio(it) }
 
         val docEntrys = carregamentoServico.docEntryPedido(docEntry).map { it.DocEntry }
         val pedidos = if (docEntrys.isEmpty()) emptyList()
             else pedidoVendaService.getAll(OrderSales::class.java, Filter("DocEntry", docEntrys, Condicao.IN))
         val carregamento = carregamentoServico.getById(docEntry.toString()).tryGetValue<Carregamento>()
+        val aFaturar = CarregamentoService.pedidosParaFaturar(pedidos, docEntry, plano.aGerar)
+        //Plano e leitura dos pedidos sao duas consultas: se a ordem mudou entre elas, nada e gerado.
+        if (CarregamentoService.linhasForaDoLote(plano.aGerar, aFaturar).isNotEmpty()) throw RecusaDeNegocio(CarregamentoService.ORDEM_MUDOU)
 
         val porPedido = lotesAgrupados.any { it.DocEntry != null }
         //Mesmo DocEntry pode existir na ORDR e na OINV: o lote do pedido nunca casa com o da fatura.
         val lotesDePedido = lotesAgrupados.filter { it.BaseType != DocumentTypes.oInvoices.value }
 
-        pedidos.forEach { order ->
-            order.DocumentLines
-                .filter { it.U_ORD_CARREGAMENTO == docEntry }
-                .forEach { currentItem ->
+        aFaturar.forEach { (order, linhas) ->
+            linhas.forEach { currentItem ->
                     val lotesDoItem = if (porPedido)
-                        lotesDePedido.find { it.DocEntry == order.DocEntry?.toIntOrNull() && it.ItemCode == currentItem.ItemCode }
+                        CarregamentoService.loteDaLinha(lotesDePedido, order.DocEntry?.toIntOrNull(), currentItem)
                     else
                         lotesAgrupados.find { it.ItemCode == currentItem.ItemCode }
 
@@ -336,13 +339,12 @@ class CarregamentoController(val carregamentoServico: CarregamentoService,
         //Uma consulta para todos os pedidos da ordem; so quem tem PIX pago ganha abatimento na nota.
         val pixPagos = carregamentoServico.pixPagosPorPedido(pedidos.mapNotNull { it.DocEntry?.toIntOrNull() })
 
-        pedidos.forEach { pedido ->
+        aFaturar.forEach { (pedido, linhasDoCarregamento) ->
             val bplId = pedido.getBPL_IDAssignedToInvoice()
             val sequenceCodes = carregamentoServico.procuraSequenceCode(bplId)
             val seqCodeValue = sequenceCodes.firstOrNull()?.SeqCode
                 ?: throw Exception("SeqCode não encontrado para a filial $bplId")
 
-            val linhasDoCarregamento = pedido.DocumentLines.filter { it.U_ORD_CARREGAMENTO == docEntry }
             logger.info("Carregamento $docEntry - Pedido ${pedido.docNum ?: pedido.docEntry}: ${linhasDoCarregamento.size} linhas -> " +
                 linhasDoCarregamento.joinToString(" | ") { detalharLinhaLote(it) })
             val pedidoParaFaturar = OrderSales(pedido.CardCode, pedido.DocDueDate, linhasDoCarregamento, bplId).also { p ->
@@ -379,7 +381,9 @@ class CarregamentoController(val carregamentoServico: CarregamentoService,
         }
 
         //Entregas de fatura de reserva vao no mesmo changeset das notas: falhou uma, nada fica.
-        val entregas = entregasEmLote(docEntry, carregamento, lotesAgrupados, carregamento.retiradasDeFatura())
+        val entregas = entregasEmLote(docEntry, carregamento, lotesAgrupados, if (carregamentoAtual == null) carregamento.retiradasDeFatura() else faltantes)
+        if (CarregamentoService.nadaParaGerar(aFaturar.size, entregas.size))
+            throw RecusaDeNegocio(CarregamentoService.NADA_PARA_FATURAR)
         entregas.forEach { invoiceBatchList.add(it) }
 
         val resposta = try {
@@ -392,7 +396,7 @@ class CarregamentoController(val carregamentoServico: CarregamentoService,
             logger.error("Erro ao finalizar notas do carregamento $docEntry: ${e.message}", e)
             registrarAcao(docEntry, usuario, acaoComErro("Geração de notas recusada", e))
             lotesParaFaturamento.forEach { (pedido, documento) ->
-                val linhasDoCarregamento = pedido.DocumentLines.filter { it.U_ORD_CARREGAMENTO == docEntry }
+                val linhasDoCarregamento = aFaturar.firstOrNull { it.first === pedido }?.second.orEmpty()
                 val payload = objectMapper.writeValueAsString(documento)
                 logger.error(
                     "Carregamento $docEntry - Pedido ${pedido.docNum ?: pedido.docEntry} payload enviado ao SAP: $payload"
@@ -407,8 +411,25 @@ class CarregamentoController(val carregamentoServico: CarregamentoService,
         //pedidos. Fechar pedido e arrumacao: um por vez, porque o SAP as vezes ja fechou o pedido todo
         //faturado e recusa fechar de novo - num changeset unico essa recusa desfazia o fechamento dos
         //outros. Falha so registra: devolver erro faria a tela tentar faturar outra vez.
-        fecharOrdem(docEntry, usuario, "Notas geradas: ${pedidos.size} nota(s) e ${entregas.size} entrega(s)")
-        fecharPedidos(docEntry, pedidosParaFechar)
+        //Antes de fechar, le a cobertura gravada de novo: o plano de antes nao basta. Se sobrou algo a ordem fica Aberta e so
+        //fecham os pedidos sem linha pendente; se nao deu para conferir, nada fecha.
+        val resumo = "Notas geradas: ${aFaturar.size} nota(s) e ${entregas.size} entrega(s)"
+        val conferencia = runCatching { carregamentoServico.planoDeGeracao(docEntry) to
+            carregamentoServico.retiradasPendentes(docEntry, carregamento.retiradasDeFatura()) }
+        val planoFinal = conferencia.getOrNull()
+        val sobra = planoFinal?.let { CarregamentoService.pendenciaAposGerar(it.first, it.second) }
+        when {
+            planoFinal == null -> {
+                logger.warn("Carregamento $docEntry - notas geradas, mas a cobertura nao foi conferida; ordem e pedidos nao fecham: ${conferencia.exceptionOrNull()?.message}")
+                registrarAcao(docEntry, usuario, "$resumo; fechamento pendente: não foi possível conferir a cobertura")
+            }
+            sobra != null -> {
+                logger.warn("Carregamento $docEntry - notas geradas, mas a ordem continua Aberta: $sobra")
+                registrarAcao(docEntry, usuario, "$resumo; a ordem continua Aberta: $sobra".take(254))
+            }
+            else -> fecharOrdem(docEntry, usuario, resumo)
+        }
+        fecharPedidos(docEntry, planoFinal?.let { CarregamentoService.pedidosFechaveis(pedidosParaFechar, it.first) }.orEmpty())
         return resposta
     }
 
@@ -586,8 +607,15 @@ class CarregamentoController(val carregamentoServico: CarregamentoService,
             return ResponseEntity.noContent().build()
         }
 
+        if ((payload.U_custoFrete ?: 0.0) < 0)
+            return ResponseEntity.badRequest().body(mapOf("mensagem" to "Custo do frete não pode ser negativo."))
+
         try {
-            val dadosParaAtualizar = mapOf(
+            //Mesma regra da tela: so ordem Aberta e sem notas muda logistica.
+            val ordem = carregamentoServico.getById(id).tryGetValue<Carregamento>()
+            if (ordem.U_Status != "Aberto" || (id.toIntOrNull()?.let { getNotasByCarregamentos(it).isNotEmpty() } ?: false))
+                return ResponseEntity.badRequest().body(mapOf("mensagem" to "Só é possível alterar a logística de uma ordem aberta e sem notas geradas."))
+            val dadosParaAtualizar = mutableMapOf(
                 "U_placa" to payload.U_placa,
                 "U_motorista" to payload.U_motorista,
                 "U_capacidadeCaminhao" to payload.U_capacidadeCaminhao,
@@ -595,6 +623,7 @@ class CarregamentoController(val carregamentoServico: CarregamentoService,
                 "U_usuario" to nomeUsuario(auth),
                 "U_acao" to "Logística alterada"
             )
+            if (payload.custoFreteEnviado) dadosParaAtualizar["U_custoFrete"] = payload.U_custoFrete
 
             carregamentoServico.update(dadosParaAtualizar, id)
             return ResponseEntity.ok(mapOf("message" to "Dados de logística atualizados com sucesso."))
@@ -611,6 +640,17 @@ class CarregamentoController(val carregamentoServico: CarregamentoService,
      * venda futura pendente). Trava global: uma NF consolidada pode servir a duas ordens.
      * shortcut: trava so nesta instancia, como a de gerarNotas.
      */
+    /** Linhas que a geracao de NF de saida faria agora (Quantity = linha inteira); 400 com o motivo se ha recusa. */
+    @GetMapping("/{id}/linhas-a-gerar")
+    fun linhasAGerar(@PathVariable id: Int): ResponseEntity<Any> {
+        val plano = carregamentoServico.planoDeGeracao(id)
+        plano.recusa()?.let { return ResponseEntity.badRequest().body(mapOf("mensagem" to it)) }
+        return ResponseEntity.ok(plano.linhasAGerar.map {
+            mapOf("DocEntry" to it.DocEntry, "LineNum" to it.LineNum, "DocNum" to it.DocNum, "ItemCode" to it.ItemCode, "Quantity" to it.Quantity,
+                "WarehouseCode" to it.WhsCode, "CardCode" to it.CardCode, "CardName" to it.CardName)
+        })
+    }
+
     @PostMapping("/{id}/sincronizar-notas")
     fun sincronizarNotas(@PathVariable id: Int, auth: Authentication?): ResponseEntity<Any> {
         if (!sincronizandoNotas.tryLock())
@@ -630,16 +670,25 @@ class CarregamentoController(val carregamentoServico: CarregamentoService,
                     },
                     gravar = { entrega, etag -> deliveryService.updateIfMatch(mapOf("U_faturadoOrdemCarregamento" to id), entrega.toString(), etag) })
                 val retiradasPendentes = carregamentoServico.retiradasPendentes(id, retiradas)
-                val resultado = CarregamentoService.vincularNotas(id, carregamentoServico.linhasDosPedidos(id),
-                    carregamentoServico.notasDosPedidos(id), retiradasPendentes,
-                    lerAtual = { nota ->
-                        val (documento, etag) = invoiceService.getByIdComEtag(nota)
-                        LeituraNota(documento.tryGetValue<Document>().U_faturadoOrdemCarregamento, etag)
-                    },
-                    gravar = { nota, etag -> invoiceService.updateIfMatch(mapOf("U_faturadoOrdemCarregamento" to id), nota.toString(), etag) })
-                    .comEntregas(entregasVinculadas, entregasConflito)
-                if (resultado.vinculadas.isNotEmpty() || entregasVinculadas.isNotEmpty())
-                    registrarAcao(id, nomeUsuario(auth), "Notas do SAP vinculadas: ${resultado.vinculadas.size} nota(s), ${entregasVinculadas.size} entrega(s)")
+                val linhasDaOrdem = carregamentoServico.linhasDosPedidos(id)
+                val todasAsNotas = carregamentoServico.notasDosPedidos(id)
+                //NF (tipo 13) e entrega feita direto do pedido (tipo 15) sao ligadas do mesmo jeito, cada uma pelo seu servico.
+                fun vincularDoTipo(tipo: Int, servico: br.andrew.sap.services.abstracts.EntitiesService<*>) =
+                    CarregamentoService.vincularNotas(id, linhasDaOrdem, todasAsNotas.filter { it.Tipo == tipo }, retiradasPendentes,
+                        lerAtual = { nota ->
+                            val (documento, etag) = servico.getByIdComEtag(nota)
+                            LeituraNota(documento.tryGetValue<Document>().U_faturadoOrdemCarregamento, etag)
+                        },
+                        gravar = { nota, etag -> servico.updateIfMatch(mapOf("U_faturadoOrdemCarregamento" to id), nota.toString(), etag) })
+                val nfs = vincularDoTipo(13, invoiceService)
+                val entregasDePedido = vincularDoTipo(15, deliveryService)
+                val resultado = SincronizacaoNotas(nfs.vinculadas, nfs.jaVinculadas, nfs.conflitos,
+                    CarregamentoService.pedidosSemNota(id, linhasDaOrdem, todasAsNotas,
+                        nfs.conflitos.map { 13 to it }.toSet() + entregasDePedido.conflitos.map { 15 to it }.toSet()),
+                    retiradasPendentes)
+                    .comEntregas(entregasVinculadas + entregasDePedido.vinculadas, entregasConflito + entregasDePedido.conflitos)
+                if (resultado.vinculadas.isNotEmpty() || resultado.entregasVinculadas.isNotEmpty())
+                    registrarAcao(id, nomeUsuario(auth), "Notas do SAP vinculadas: ${resultado.vinculadas.size} nota(s), ${resultado.entregasVinculadas.size} entrega(s)")
                 return ResponseEntity.ok(resultado)
             } finally {
                 gerandoNotas.remove(id)
