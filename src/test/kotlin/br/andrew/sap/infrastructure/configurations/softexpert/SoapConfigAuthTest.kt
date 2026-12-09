@@ -8,20 +8,27 @@ import br.andrew.sap.services.softexpert.soap.SoftExpertSoapClient
 import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.classic.spi.ThrowableProxyUtil
 import ch.qos.logback.core.read.ListAppender
 import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.slf4j.LoggerFactory
+import org.springframework.boot.test.context.runner.ApplicationContextRunner
 import org.springframework.web.client.RestClient
 import org.springframework.web.util.UriComponentsBuilder
+import java.io.PrintWriter
+import java.io.StringWriter
 import java.net.InetSocketAddress
 import java.net.URI
+import java.net.http.HttpRequest
 import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -125,12 +132,82 @@ class SoapConfigAuthTest {
         requests.forEach { assertEquals(listOf(basic), it.authorization, "path ${it.path}") }
     }
 
+    /** Mensagem + stack trace completo (causas e suprimidas): o que um log de erro registraria. */
+    private fun rendered(t: Throwable): String = StringWriter().also { t.printStackTrace(PrintWriter(it)) }.toString()
+
+    private val keyStart = "FAKEKEYSTART"
+    private val keyEnd = "FAKEKEYEND"
+    private val invalidChars = listOf("\r\n", "\n", "\r", "\t", "\u0000", "\u0001", "\u001b", "\u007f", "\u00e9", "\u00a0", "\u2028")
+
     @Test
-    fun `API key com quebra de linha interna e rejeitada sem expor o valor`() {
-        listOf("abc\r\nX-Injected: 1", "abc\nX-Injected: 1").forEach {
-            val ex = assertThrows<IllegalArgumentException> { config(it) }
-            assertFalse(ex.message!!.contains("abc"))
-            assertFalse(ex.message!!.contains("X-Injected"))
+    fun `controle - o HttpClient do JDK ecoa o valor invalido inteiro na excecao`() {
+        val ex = assertThrows<IllegalArgumentException> {
+            HttpRequest.newBuilder(URI("http://127.0.0.1/")).header("Authorization", "$keyStart\u0001$keyEnd")
+        }
+        assertTrue(rendered(ex).contains(keyStart))
+    }
+
+    @Test
+    fun `API key com qualquer caractere invalido para header e rejeitada na subida sem expor o valor`() {
+        invalidChars.forEach { bad ->
+            val ex = assertThrows<IllegalArgumentException>("char ${bad.map { it.code }}") {
+                config("$keyStart${bad}X-Injected: 1$keyEnd")
+            }
+            val text = rendered(ex)
+            assertFalse(text.contains(keyStart), "char ${bad.map { it.code }}")
+            assertFalse(text.contains(keyEnd))
+            assertFalse(text.contains("X-Injected"))
+            assertTrue(ex.message!!.contains("caractere invalido"))
+        }
+    }
+
+    @Test
+    fun `API key com espaco interno e caracteres de JWT e aceita`() {
+        callBoth(config("a.b-c_d~e+f/g=h i j"))
+        requests.forEach { assertEquals(listOf("a.b-c_d~e+f/g=h i j"), it.authorization) }
+    }
+
+    private val contextRunner = ApplicationContextRunner()
+        .withUserConfiguration(SoftExpertEnvrioment::class.java, SoapConfig::class.java)
+        .withBean(RestClient.Builder::class.java, { RestClient.builder() })
+
+    /** Sobe o contexto Spring, que falha; devolve tudo que um log da falha mostraria. */
+    private fun failedStartup(vararg properties: String): String {
+        val appender = ListAppender<ILoggingEvent>().also { it.start() }
+        val root = LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME) as Logger
+        root.addAppender(appender)
+        var failure: Throwable? = null
+        try {
+            contextRunner.withPropertyValues(*properties).run { failure = it.startupFailure }
+        } finally {
+            root.detachAppender(appender)
+        }
+        assertNotNull(failure, "o contexto deveria falhar")
+        val logs = appender.list.joinToString("\n") {
+            it.formattedMessage + " " + (it.throwableProxy?.let { p -> ThrowableProxyUtil.asString(p) } ?: "")
+        }
+        return rendered(failure!!) + "\n" + logs
+    }
+
+    @Test
+    fun `contexto Spring com API key invalida falha sem o valor na cadeia de causas nem no log`() {
+        val text = failedStartup("softexpert.api.authorization=$keyStart\u0001$keyEnd")
+        assertTrue(text.contains("caractere invalido"), text)
+        assertFalse(text.contains(keyStart))
+        assertFalse(text.contains(keyEnd))
+    }
+
+    @Test
+    fun `contexto Spring com host URL malformada falha sem expor user e senha`() {
+        listOf(
+            "https://probe-user:FAKEHOSTPASS@se.example.com/invalid path",
+            "https://probe-user:FAKEHOSTPASS@se_example",
+            "probe-user:FAKEHOSTPASS@se.example.com",
+        ).forEach { host ->
+            val text = failedStartup("soft.expert.host=$host")
+            assertTrue(text.contains("soft.expert.host invalido"), text)
+            assertFalse(text.contains("FAKEHOSTPASS"), "host=$host")
+            assertFalse(text.contains("probe-user"), "host=$host")
         }
     }
 
@@ -199,10 +276,42 @@ class SoapConfigAuthTest {
     }
 
     @Test
-    fun `host como URL sem host e rejeitado sem ecoar o valor`() {
-        val ex = assertThrows<IllegalArgumentException> {
-            config("", "https:///sem-host").getUrl(SoapConfig.WORKFLOW_ADDRESS)
+    fun `host URL malformada ou com caractere invalido e rejeitada sem ecoar o valor nem guardar a causa`() {
+        listOf(
+            "https:///FAKEHOSTPASS",
+            "https://probe-user:FAKEHOSTPASS@se.example.com/invalid path",
+            "https://probe-user:FAKEHOSTPASS@se_example",
+            "https://[FAKEHOSTPASS",
+            "probe-user:FAKEHOSTPASS@se.example.com",
+            "FAKEHOSTPASS invalido",
+        ).forEach { host ->
+            val ex = assertThrows<IllegalArgumentException>("host=$host") {
+                config("", host).getUrl(SoapConfig.WORKFLOW_ADDRESS)
+            }
+            assertNull(ex.cause, "host=$host")
+            assertFalse(rendered(ex).contains("FAKEHOSTPASS"), "host=$host")
         }
-        assertFalse(ex.message!!.contains("sem-host"))
+    }
+
+    @Test
+    fun `host URL valida com user e senha usa so o host`() {
+        assertEquals(URI("https://se.example.com/apigateway/se/ws/wf_ws.php"),
+            config("", "https://probe-user:FAKEHOSTPASS@se.example.com").getUrl(SoapConfig.WORKFLOW_ADDRESS))
+    }
+
+    @Test
+    fun `toString do ambiente nao mostra user e senha do host`() {
+        listOf(
+            "https://probe-user:FAKEHOSTPASS@se.example.com/x",
+            "probe-user:FAKEHOSTPASS@se.example.com",
+            " http://a:b@FAKEHOSTPASS@se.example.com",
+        ).forEach { host ->
+            val text = SoftExpertEnvrioment(host, "u", "p", "").toString()
+            assertFalse(text.contains("FAKEHOSTPASS"), text)
+            assertFalse(text.contains("probe-user"), text)
+            assertTrue(text.contains("***@se.example.com"), text)
+        }
+        assertEquals("SoftExpertEnvrioment(host=se.example.com/a@b, authMode=basic)",
+            SoftExpertEnvrioment("se.example.com/a@b", "u", "p", "").toString())
     }
 }

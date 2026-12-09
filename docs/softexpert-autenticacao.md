@@ -12,13 +12,14 @@ saem do cliente próprio `SoftExpertSoapClient` (`RestClient` + `HttpClient` do 
 | --- | --- | --- |
 | `softexpert.api.authorization` | `SOFTEXPERT_API_AUTHORIZATION` | API key do API Gateway do SE (JWT gerado na interface do SE). |
 | `soft.expert.user` / `soft.expert.password` | `SOFT_EXPERT_USER` / `SOFT_EXPERT_PASSWORD` | HTTP Basic (legado). |
-| `soft.expert.host` | `SOFT_EXPERT_HOST` | Troca o host do endereço do WSDL (opcional). Aceita `rovema.softexpert.app` ou `https://rovema.softexpert.app`: só host (e porta explícita) são usados; `https` e o path `/apigateway/se/ws/...` vêm do WSDL. |
+| `soft.expert.host` | `SOFT_EXPERT_HOST` | Troca o host do endereço do WSDL (opcional). Aceita `rovema.softexpert.app` ou `https://rovema.softexpert.app`: só host (e porta explícita) são usados; `https` e o path `/apigateway/se/ws/...` vêm do WSDL; user:senha numa URL é ignorado. Valor inválido impede a subida sem ser exibido. |
 
 - **Com `softexpert.api.authorization` preenchida** (modo recomendado; obrigatório desde que o SE
   ativou MFA): o valor vai **cru** no header `Authorization: <valor>`, **sem** `Bearer`, em toda
   requisição SOAP (workflow e documento). User/password não são usados — a requisição tem um único
-  header `Authorization`. Espaços/quebras de linha nas pontas são removidos; quebra de linha no meio
-  do valor impede a aplicação de subir.
+  header `Authorization`. Espaços/quebras de linha nas pontas são removidos. No meio do valor só
+  são aceitos ASCII visível e espaço: quebra de linha, TAB, outros caracteres de controle ou
+  não-ASCII impedem a aplicação de subir (a mensagem não mostra o valor).
 - **Vazia ou ausente**: comportamento anterior, HTTP Basic com `soft.expert.user`/`password`.
 
 Na inicialização a aplicação loga qual modo está ativo (`autenticacao por API key` ou
@@ -27,10 +28,14 @@ Na inicialização a aplicação loga qual modo está ativo (`autenticacao por A
 ### Logs
 
 O Apache Axis (que logava a requisição inteira em `DEBUG`, com o header `Authorization`) foi
-removido. O `RestClient` do Spring não loga requisições e o `HttpClient` do JDK só loga headers
-com as system properties de diagnóstico `jdk.httpclient.HttpClient.log` /
-`jdk.internal.httpclient.debug` (não usar em produção). Não há interceptor de
-log no `RestClient` do SoftExpert; ao adicionar um, ele não pode registrar headers.
+removido. O `RestClient` do Spring não loga requisições e não há interceptor de log no
+`RestClient` do SoftExpert (ao adicionar um, ele não pode registrar headers).
+
+O `HttpClient` do JDK escreve os headers (inclusive `Authorization`) quando um diagnóstico está
+ligado por system property: `jdk.httpclient.HttpClient.log`, `jdk.internal.httpclient.debug` ou
+`jdk.internal.httpclient.hpack.debug`. Se qualquer um estiver definido (valor diferente de vazio
+ou `false`), **a aplicação não sobe** (`JdkHttpClientDiagnostics`); a mensagem cita só o nome da
+propriedade.
 
 ## Deploy
 

@@ -17,5 +17,12 @@ class SoftExpertEnvrioment(
     @Value("\${softexpert.api.authorization:}") val authorization : String) {
 
     override fun toString(): String =
-        "SoftExpertEnvrioment(host=$host, authMode=${if (authorization.isBlank()) "basic" else "api-key"})"
+        "SoftExpertEnvrioment(host=${redactUserInfo(host)}, authMode=${if (authorization.isBlank()) "basic" else "api-key"})"
+
+    companion object {
+        /** Antes do host (`[esquema://]user:senha@host`): tudo ate o ultimo `@` vira `***`. */
+        private val USER_INFO = Regex("""^(\s*[A-Za-z][A-Za-z0-9+.-]*://)?[^/?#]*@""")
+
+        fun redactUserInfo(host: String): String = USER_INFO.replace(host, "$1***@")
+    }
 }

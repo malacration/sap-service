@@ -32,13 +32,17 @@ class SoapConfig(val envrioment : SoftExpertEnvrioment) {
     private val logger = LoggerFactory.getLogger(SoapConfig::class.java)
 
     private val apiKey: String? = envrioment.authorization.trim().ifEmpty { null }?.also {
-        // Rejeita cedo (na subida) em vez de falhar em cada chamada; a mensagem nao ecoa o valor.
-        require(it.none { c -> c == '\r' || c == '\n' }) {
-            "softexpert.api.authorization contem quebra de linha; valor rejeitado (nao exibido)."
+        // Valida o valor inteiro na subida: um caractere invalido so estouraria na chamada, e o JDK
+        // poe o valor completo do header na mensagem da excecao (que vai para log e Telegram).
+        // A mensagem daqui nao ecoa o valor nem a posicao.
+        require(it.all(::isHeaderValueChar)) {
+            "softexpert.api.authorization contem caractere invalido para header HTTP; valor rejeitado (nao exibido)."
         }
     }
 
     init {
+        // Antes de criar o HttpClient: os diagnosticos do JDK logariam o header Authorization.
+        JdkHttpClientDiagnostics.requireDisabled()
         if (apiKey != null)
             logger.info("SoftExpert SOAP: autenticacao por API key (softexpert.api.authorization) no header Authorization.")
         else
@@ -74,23 +78,36 @@ class SoapConfig(val envrioment : SoftExpertEnvrioment) {
      * usa so host e porta explicita — esquema (https) e path `/apigateway/...` vem sempre do WSDL.
      */
     fun getUrl(initialUri : String): URI {
-        val builder = UriComponentsBuilder.fromUriString(initialUri)
-        if(envrioment.host != "windson") {
+        if (envrioment.host == "windson")
+            return UriComponentsBuilder.fromUriString(initialUri).build(true).toUri()
+        // soft.expert.host pode trazer user:senha (https://user:senha@host). As excecoes de parse
+        // (URISyntaxException, "Invalid character ... for HOST in <valor>") ecoam o valor inteiro:
+        // sao descartadas, sem virar causa, e a mensagem nao exibe o valor.
+        val uri = try {
+            val builder = UriComponentsBuilder.fromUriString(initialUri)
             val host = envrioment.host.trim()
             if (host.contains("://")) {
-                val uri = URI(host)
-                // Nao ecoa o valor: uma URL pode trazer user:senha.
-                requireNotNull(uri.host) { "soft.expert.host invalido: URL sem host." }
-                builder.host(uri.host)
-                if (uri.port != -1) builder.port(uri.port)
+                val parsed = URI(host)
+                builder.host(parsed.host ?: throw IllegalArgumentException())
+                if (parsed.port != -1) builder.port(parsed.port)
             } else {
                 builder.host(host)
             }
+            builder.build(true).toUri()
+        } catch (e: Exception) {
+            null
         }
-        return builder.build(true).toUri()
+        return requireNotNull(uri) { "soft.expert.host invalido (valor nao exibido): use um host ou https://host[:porta]." }
     }
 
     companion object {
+        /**
+         * Caractere permitido no valor do header `Authorization`: ASCII visivel ou espaco
+         * (field-vchar / SP da RFC 9110). Exclui CR/LF (injecao de header), TAB (alterado no
+         * transporte), os demais controles e nao-ASCII, que o HttpClient do JDK rejeitaria na chamada.
+         */
+        fun isHeaderValueChar(c: Char): Boolean = c in '\u0021'..'\u007e' || c == ' '
+
         /** soap:address dos WSDLs em src/main/resources/wsdl. */
         const val WORKFLOW_ADDRESS = "https://se.gruporovema.com.br/apigateway/se/ws/wf_ws.php"
         const val DOCUMENT_ADDRESS = "https://se.gruporovema.com.br/apigateway/se/ws/dc_ws.php"
