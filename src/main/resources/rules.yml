@@ -211,11 +211,12 @@ roles:
       actions: ["get"]
     - url: "/reprocessamento/**"
       actions: ["*"]
-    # Menu Producao > Ordens de Producao (listagem e detalhe, somente leitura).
+    # Menu Producao > Ordens de Producao (listagem e detalhe). O patch e so o lote e a validade
+    # digitados no detalhe (o controller recusa qualquer outro campo).
     - url: "/ordens-producao"
       actions: ["get"]
     - url: "/ordens-producao/*"
-      actions: ["get"]
+      actions: ["get", "patch"]
     # Rastreio de lote: destino (OPs que consumiram, vendas com o cliente). O "*" acima nao passa da barra.
     - url: "/ordens-producao/rastreio-lote/destino"
       actions: ["get"]
