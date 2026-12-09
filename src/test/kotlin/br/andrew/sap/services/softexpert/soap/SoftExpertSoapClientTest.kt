@@ -29,7 +29,7 @@ import java.util.Base64
 /** Nenhuma requisicao sai da JVM: o MockRestServiceServer substitui o request factory. */
 class SoftExpertSoapClientTest {
 
-    private val env = SoftExpertEnvrioment("windson", "usuario.se", "s3nh@!")
+    private val env = SoftExpertEnvrioment("windson", "usuario.se", "s3nh@!", "")
     private val config = SoapConfig(env)
     private val builder = config.configure(RestClient.builder())
     private val server = MockRestServiceServer.bindTo(builder).build()
@@ -187,7 +187,7 @@ class SoftExpertSoapClientTest {
 
     @Test
     fun `host trocado por soft_expert_host, exceto windson`() {
-        val outro = SoapConfig(SoftExpertEnvrioment("se-hmg.gruporovema.com.br", "u", "p"))
+        val outro = SoapConfig(SoftExpertEnvrioment("se-hmg.gruporovema.com.br", "u", "p", ""))
         assertEquals(URI("https://se-hmg.gruporovema.com.br/apigateway/se/ws/wf_ws.php"),
             outro.getUrl(SoapConfig.WORKFLOW_ADDRESS))
         assertEquals(URI(SoapConfig.DOCUMENT_ADDRESS), config.getUrl(SoapConfig.DOCUMENT_ADDRESS))
