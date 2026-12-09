@@ -542,6 +542,18 @@ class CarregamentoService(val batchService: BatchService, val pedidoVendaService
             return PedidoUpdate(order.DocEntry.toString(), abertas.map { PedidoUpdateLine(it.DocEntry!!, it.LineNum!!, ordem) }, order.docNum)
         }
 
+        /**
+         * A NF e montada como um OrderSales novo, e Document.U_entrega_vf e Int nao nulo (padrao 0): o POST mandava 0 e
+         * sobrescrevia o 1 do pedido de entrega de venda futura, que a reclassificacao, a conciliacao e a
+         * SBO_SP_VALIDACAO_VENDA_FUTURA exigem. U_venda_futura (nulo, omitido) tambem e copiado quando o pedido tem contrato,
+         * para nao depender de o Service Layer herdar do pedido. Uma NF por pedido: nunca mistura contratos.
+         * U_conciliar_automatico nao esta no modelo e o UDF da OINV tem padrao "1".
+         */
+        fun copiarVendaFutura(pedido: br.andrew.sap.model.sap.documents.base.Document, nota: br.andrew.sap.model.sap.documents.base.Document) {
+            nota.U_entrega_vf = pedido.U_entrega_vf
+            if ((pedido.U_venda_futura ?: 0) > 0) nota.U_venda_futura = pedido.U_venda_futura
+        }
+
         /** Linhas do pedido que esta ordem fatura: vinculadas a ela e ainda abertas (linha fechada nao serve de base de nota). */
         fun linhasParaFaturar(pedido: OrderSales, ordem: Int) =
             pedido.DocumentLines.filter { it.U_ORD_CARREGAMENTO == ordem && it.LineStatus != DocumentStatus.bost_Close.typeName }

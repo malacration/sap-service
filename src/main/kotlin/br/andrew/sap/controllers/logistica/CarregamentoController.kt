@@ -393,6 +393,7 @@ class CarregamentoController(val carregamentoServico: CarregamentoService,
             documento.getOrCreateTaxExtension().Carrier = carregamento.U_transportadora
             documento.ClosingRemarks = "Motorista: ${carregamento.U_motorista}. Ordem: ${carregamento.DocEntry}"
             documento.U_faturadoOrdemCarregamento = docEntry
+            CarregamentoService.copiarVendaFutura(pedido, documento)
             pixPagos[pedido.DocEntry?.toIntOrNull()]?.let { pix -> documento.downPaymentsToDraw = pix.map { CarregamentoService.abatimentoDoPix(it) } }
             //Com Comments preenchido o SAP nao acrescenta o "Based On ..." que poria sozinho.
             documento.comments = CarregamentoService.observacaoComOrdem(docEntry, pedido.comments,
