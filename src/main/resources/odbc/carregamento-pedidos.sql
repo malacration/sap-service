@@ -72,6 +72,7 @@ SELECT * FROM (
             AND (c."SlpCode" = :vendedor OR c."SlpCode" > :vendedorDisable)
             AND c."DocStatus" = 'O'
             AND d."LineStatus" = 'O'
+            AND IFNULL(d."TargetType", -1) = -1
             AND SIGN(IFNULL(c."TotalExpns", 0)) IN (:sinaisFrete)
             AND (x."U_Status" = 'Cancelado' OR x."U_Status" IS NULL)
             AND d."U_ORD_CARREGAMENTO" IS NULL

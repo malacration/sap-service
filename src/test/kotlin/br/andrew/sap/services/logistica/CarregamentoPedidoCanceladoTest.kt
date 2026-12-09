@@ -11,7 +11,10 @@ import org.springframework.core.io.ClassPathResource
 
 class CarregamentoPedidoCanceladoTest {
 
-    private fun view(nome: String) = ClassPathResource("views/carregamento/$nome").inputStream.bufferedReader().readText()
+    //Consultas da ordem de carregamento: as de leitura da ordem moraram em views/ (SQLQueries) e hoje estao em odbc/ (sap-odbc).
+    private fun view(nome: String) =
+        if (ClassPathResource("odbc/$nome").exists()) br.andrew.sap.services.odbc.SqlResource.carregar("odbc/$nome")
+        else ClassPathResource("views/carregamento/$nome").inputStream.bufferedReader().readText()
 
     private fun pedido(cancelado: Cancelled?) = OrderSales("C1", "2026-12-01", listOf(Product("ITEM1", "10", "1").also { it.DocEntry = 1; it.LineNum = 0 })).also {
         it.DocEntry = "1"
@@ -20,29 +23,29 @@ class CarregamentoPedidoCanceladoTest {
 
     @Test
     fun `pedido cancelado nao gera PATCH de liberacao`() {
-        assertNull(CarregamentoService.liberacaoDoPedido(pedido(Cancelled.tYES)))
+        assertNull(CarregamentoService.liberacaoDoPedido(pedido(Cancelled.tYES), emptySet()))
     }
 
     @Test
     fun `pedido nao cancelado limpa a ordem em todas as linhas`() {
-        val upd = CarregamentoService.liberacaoDoPedido(pedido(Cancelled.tNO))!!
+        val upd = CarregamentoService.liberacaoDoPedido(pedido(Cancelled.tNO), emptySet())!!
         assertEquals(1, upd.DocumentLines.size)
         assertNull(upd.DocumentLines[0].U_ORD_CARREGAMENTO)
     }
 
     @Test
     fun `pedido cancelado nao e vinculado a ordem`() {
-        assertNull(CarregamentoService.vinculoDoPedido(pedido(Cancelled.tYES), "44"))
-        assertEquals("44", CarregamentoService.vinculoDoPedido(pedido(Cancelled.tNO), "44")!!.DocumentLines[0].U_ORD_CARREGAMENTO)
+        assertNull(CarregamentoService.vinculoDoPedido(pedido(Cancelled.tYES), "44", emptySet()))
+        assertEquals("44", CarregamentoService.vinculoDoPedido(pedido(Cancelled.tNO), "44", emptySet())!!.DocumentLines[0].U_ORD_CARREGAMENTO)
     }
 
     @Test
     fun `pedido fechado nao e vinculado nem liberado, aberto sim`() {
         fun p(st: DocumentStatus) = pedido(Cancelled.tNO).also { it.DocumentStatus = st }
-        assertNull(CarregamentoService.vinculoDoPedido(p(DocumentStatus.bost_Close), "44"))
-        assertNull(CarregamentoService.liberacaoDoPedido(p(DocumentStatus.bost_Close)))
-        assertNotNull(CarregamentoService.vinculoDoPedido(p(DocumentStatus.bost_Open), "44"))
-        assertNull(CarregamentoService.vinculoDoPedido(pedido(Cancelled.tYES).also { it.DocumentStatus = DocumentStatus.bost_Open }, "44"))
+        assertNull(CarregamentoService.vinculoDoPedido(p(DocumentStatus.bost_Close), "44", emptySet()))
+        assertNull(CarregamentoService.liberacaoDoPedido(p(DocumentStatus.bost_Close), emptySet()))
+        assertNotNull(CarregamentoService.vinculoDoPedido(p(DocumentStatus.bost_Open), "44", emptySet()))
+        assertNull(CarregamentoService.vinculoDoPedido(pedido(Cancelled.tYES).also { it.DocumentStatus = DocumentStatus.bost_Open }, "44", emptySet()))
     }
 
     @Test
@@ -50,11 +53,11 @@ class CarregamentoPedidoCanceladoTest {
         fun linha(n: Int, st: String) = Product("ITEM$n", "10", "1").also { it.DocEntry = 1; it.LineNum = n; it.LineStatus = st }
         fun p(vararg l: DocumentLines) = OrderSales("C1", "2026-12-01", l.toList()).also { it.DocEntry = "1"; it.Cancelled = Cancelled.tNO; it.DocumentStatus = DocumentStatus.bost_Open }
         val misto = p(linha(0, "bost_Close"), linha(1, "bost_Open"), linha(2, "bost_Open"))
-        listOf(CarregamentoService.vinculoDoPedido(misto, "44"), CarregamentoService.liberacaoDoPedido(misto)).forEach {
+        listOf(CarregamentoService.vinculoDoPedido(misto, "44", emptySet()), CarregamentoService.liberacaoDoPedido(misto, emptySet())).forEach {
             assertEquals(listOf(1, 2), it!!.DocumentLines.map { l -> l.LineNum })
         }
-        assertNull(CarregamentoService.vinculoDoPedido(p(linha(0, "bost_Close"), linha(1, "bost_Close")), "44"))
-        assertNull(CarregamentoService.liberacaoDoPedido(p(linha(0, "bost_Close"))))
+        assertNull(CarregamentoService.vinculoDoPedido(p(linha(0, "bost_Close"), linha(1, "bost_Close")), "44", emptySet()))
+        assertNull(CarregamentoService.liberacaoDoPedido(p(linha(0, "bost_Close")), emptySet()))
     }
 
     @Test
@@ -287,13 +290,13 @@ class CarregamentoPedidoCanceladoTest {
     fun `itens de liberacao levam Pedido X na descricao e pulam fechado`() {
         val aberto = pedido(Cancelled.tNO).also { it.DocumentStatus = DocumentStatus.bost_Open; it.docNum = "80772" }
         val fechado = pedido(Cancelled.tNO).also { it.DocumentStatus = DocumentStatus.bost_Close }
-        val itens = CarregamentoService.itensDeLiberacao(listOf(fechado, aberto), org.mockito.Mockito.mock(br.andrew.sap.services.documents.OrdersService::class.java))
+        val itens = CarregamentoService.itensDeLiberacao(listOf(fechado, aberto), org.mockito.Mockito.mock(br.andrew.sap.services.documents.OrdersService::class.java), emptySet())
         assertEquals(listOf("Pedido 80772"), itens.map { it.descricao })
     }
 
     private fun sql(nome: String) = view(nome).replace(Regex("\\s+"), " ")
 
-    private fun semAlvo(a: String) = "AND NOT ($a.\"LineStatus\" = 'C' AND IFNULL($a.\"TargetType\", -1) = -1 AND IFNULL($a.\"TrgetEntry\", -1) = -1)"
+    private fun semAlvo(a: String) = "AND NOT ($a.\"LineStatus\" = 'C' AND IFNULL($a.\"TargetType\", -1) = -1)"
 
     @Test
     fun `views que listam pedidos da ordem filtram cancelado e linha fechada sem documento`() {
@@ -316,7 +319,7 @@ class CarregamentoPedidoCanceladoTest {
     fun `peso da ordem exclui cancelado e linha fechada sem documento e mantem o OR entre parenteses`() {
         val texto = sql("peso-ordem-carregamento.sql")
         assertTrue(texto.contains("WHERE \"DocEntry\" NOT IN (SELECT \"DocEntry\" FROM ORDR WHERE \"CANCELED\" = 'Y') " +
-            "AND NOT (\"LineStatus\" = 'C' AND IFNULL(\"TargetType\", -1) = -1 AND IFNULL(\"TrgetEntry\", -1) = -1) " +
+            "AND NOT (\"LineStatus\" = 'C' AND IFNULL(\"TargetType\", -1) = -1) " +
             "AND (\"U_ORD_CARREGAMENTO\" = :p1 OR"), texto)
         assertTrue(texto.contains("OR \"U_ORD_CARREGAMENTO\" = :p20) GROUP BY"), texto)
         assertEquals(1, Regex("CANCELED").findAll(texto).count())
@@ -329,5 +332,91 @@ class CarregamentoPedidoCanceladoTest {
         val views = java.nio.file.Files.walk(java.nio.file.Paths.get("src/main/resources/views")).use { it.filter { p -> p.toString().endsWith(".sql") }.toList() }
         assertTrue(views.isNotEmpty())
         views.forEach { assertFalse(java.nio.file.Files.readString(it).contains("OUSG"), it.toString()) }
+    }
+
+    @Test
+    fun `linha aberta com documento de destino fica fora do PATCH e as outras vinculam`() {
+        fun linha(n: Int) = Product("ITEM$n", "10", "1").also { it.DocEntry = 1; it.LineNum = n; it.LineStatus = "bost_Open" }
+        fun p(vararg l: DocumentLines) = OrderSales("C1", "2026-12-01", l.toList()).also { it.DocEntry = "1"; it.Cancelled = Cancelled.tNO; it.DocumentStatus = DocumentStatus.bost_Open }
+        val comDestino = setOf(1 to 0, 2 to 5)
+        val misto = p(linha(0), linha(1), linha(2))
+        listOf(CarregamentoService.vinculoDoPedido(misto, "44", comDestino), CarregamentoService.liberacaoDoPedido(misto, comDestino)).forEach {
+            assertEquals(listOf(1, 2), it!!.DocumentLines.map { l -> l.LineNum })
+        }
+        assertNull(CarregamentoService.vinculoDoPedido(p(linha(0)), "44", comDestino))
+        assertNull(CarregamentoService.liberacaoDoPedido(p(linha(0)), comDestino))
+        assertEquals(listOf(0), CarregamentoService.vinculoDoPedido(p(linha(0)), "44", emptySet())!!.DocumentLines.map { it.LineNum })
+    }
+
+    @Test
+    fun `linhasComDestino consulta uma vez, le DocEntry e LineNum e falha com mensagem clara`() {
+        val odbc = org.mockito.Mockito.mock(br.andrew.sap.services.odbc.OdbcClient::class.java)
+        val service = CarregamentoService(
+            org.mockito.Mockito.mock(br.andrew.sap.services.batch.BatchService::class.java),
+            org.mockito.Mockito.mock(br.andrew.sap.services.documents.OrdersService::class.java),
+            org.mockito.Mockito.mock(br.andrew.sap.services.abstracts.SqlQueriesService::class.java),
+            odbc,
+            org.mockito.Mockito.mock(br.andrew.sap.services.fiscal.TaxNfeService::class.java),
+            org.mockito.Mockito.mock(br.andrew.sap.model.sistema.SapEnvrioment::class.java),
+            org.mockito.Mockito.mock(org.springframework.web.client.RestTemplate::class.java),
+            org.mockito.Mockito.mock(br.andrew.sap.services.security.AuthService::class.java),
+            CarregamentoUtilizacoes(listOf(9)),
+        )
+        assertEquals(emptySet<Pair<Int, Int>>(), service.linhasComDestino(listOf()))
+        org.mockito.Mockito.verifyNoInteractions(odbc)
+
+        val params = org.mockito.kotlin.argumentCaptor<Map<String, Any?>>()
+        val limite = org.mockito.kotlin.argumentCaptor<Int>()
+        org.mockito.kotlin.whenever(odbc.consultar(org.mockito.kotlin.any(), params.capture(), limite.capture()))
+            .thenReturn(br.andrew.sap.services.odbc.QueryResponse(rows = listOf(mapOf("DocEntry" to 10, "LineNum" to "0"), mapOf("DocEntry" to 11.0, "LineNum" to 2))))
+        assertEquals(setOf(10 to 0, 11 to 2), service.linhasComDestino(listOf(10, 11, 12)))
+        assertEquals(listOf(10, 11, 12), params.firstValue["pedidos"])
+        assertEquals(10000, limite.firstValue)
+
+        org.mockito.kotlin.whenever(odbc.consultar(org.mockito.kotlin.any(), org.mockito.kotlin.any(), org.mockito.kotlin.any())).thenThrow(RuntimeException("fora"))
+        val erro = assertThrows(Exception::class.java) { service.linhasComDestino(listOf(10)) }
+        assertTrue(erro.message!!.contains("sap-odbc indisponivel"), erro.message)
+    }
+
+    @Test
+    fun `lista de pedidos esconde linha com documento de destino`() {
+        val sql = ClassPathResource("odbc/carregamento-pedidos.sql").inputStream.bufferedReader().readText()
+        assertTrue(sql.contains("AND IFNULL(d.\"TargetType\", -1) = -1"))
+        assertTrue(sql.contains("d.\"LineStatus\" = 'O'"))
+    }
+
+    @Test
+    fun `consulta de linhas com destino le linha aberta ou fechada com TargetType da RDR1`() {
+        val sql = br.andrew.sap.services.odbc.SqlResource.carregar("odbc/linhas-com-destino.sql")
+        assertTrue(sql.contains("FROM \"RDR1\"") && sql.contains("\"DocEntry\" IN (:pedidos)"))
+        assertFalse(sql.contains("LineStatus"))
+        assertTrue(sql.contains("IFNULL(\"TargetType\", -1) <> -1"))
+        assertFalse(sql.contains("--"))
+    }
+
+    private fun pedidoComLinha(docEntry: Int, ordem: Int?, status: String = "bost_Open") = OrderSales("C1", "2026-12-01", listOf(
+        Product("I", "1", "1").also { it.DocEntry = docEntry; it.LineNum = 0; it.LineStatus = status; it.U_ORD_CARREGAMENTO = ordem })).also {
+        it.DocEntry = docEntry.toString(); it.docNum = "8$docEntry"; it.Cancelled = Cancelled.tNO; it.DocumentStatus = DocumentStatus.bost_Open }
+
+    @Test
+    fun `liberacao em lote (cancelar) pula linha com destino`() {
+        val svc = org.mockito.Mockito.mock(br.andrew.sap.services.documents.OrdersService::class.java)
+        val p = pedidoComLinha(7, 5)
+        assertEquals(1, CarregamentoService.itensDeLiberacao(listOf(p), svc, emptySet()).size)
+        assertEquals(0, CarregamentoService.itensDeLiberacao(listOf(p), svc, setOf(7 to 0)).size)
+    }
+
+    @Test
+    fun `pedido so nao pode sair da ordem se linha vinculada a ela, aberta ou fechada pelo destino, tem destino`() {
+        val destino = setOf(7 to 0)
+        assertEquals(listOf("87"), CarregamentoService.pedidosNaoLiberaveis(listOf(pedidoComLinha(7, 5)), 5, destino).map { it.docNum })
+        assertEquals(0, CarregamentoService.pedidosNaoLiberaveis(listOf(pedidoComLinha(7, 5)), 5, emptySet()).size)
+        assertEquals(0, CarregamentoService.pedidosNaoLiberaveis(listOf(pedidoComLinha(7, 9)), 5, destino).size)
+        //Linha fechada por faturamento/entrega (tem destino) tambem recusa; fechada sem destino nao.
+        assertEquals(listOf("87"), CarregamentoService.pedidosNaoLiberaveis(listOf(pedidoComLinha(7, 5, "bost_Close")), 5, destino).map { it.docNum })
+        assertEquals(0, CarregamentoService.pedidosNaoLiberaveis(listOf(pedidoComLinha(7, 5, "bost_Close")), 5, emptySet()).size)
+        //O PATCH continua so com linha aberta e sem destino: linha fechada com destino no conjunto nao muda cancelar/devolver.
+        assertNull(CarregamentoService.liberacaoDoPedido(pedidoComLinha(7, 5, "bost_Close"), destino))
+        assertEquals(0, CarregamentoService.pedidosNaoLiberaveis(listOf(pedidoComLinha(7, 5).also { it.Cancelled = Cancelled.tYES }), 5, destino).size)
     }
 }

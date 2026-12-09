@@ -6,7 +6,7 @@ FROM
 	RDR1
 WHERE
     "DocEntry" NOT IN (SELECT "DocEntry" FROM ORDR WHERE "CANCELED" = 'Y')
-    AND NOT ("LineStatus" = 'C' AND IFNULL("TargetType", -1) = -1 AND IFNULL("TrgetEntry", -1) = -1)
+    AND NOT ("LineStatus" = 'C' AND IFNULL("TargetType", -1) = -1)
     AND ("U_ORD_CARREGAMENTO" = :p1
     OR "U_ORD_CARREGAMENTO" = :p2
     OR "U_ORD_CARREGAMENTO" = :p3

@@ -63,10 +63,10 @@ open abstract class EntitiesService<T>(protected val env: SapEnvrioment,
     }
 
     /** Le o registro e o ETag do Service Layer (null se o SAP nao mandar o header). */
-    fun getByIdComEtag(id: Int): Pair<OData, String?> {
+    fun getByIdComEtag(id: Int, select: String? = null): Pair<OData, String?> {
         val resposta = exchangeWithValidSession(OData::class.java) { session ->
             RequestEntity
-                .get(env.host+this.path()+"($id)")
+                .get(env.host+this.path()+"($id)"+(select?.let { "?\$select=$it" } ?: ""))
                 .header("cookie", session.cookieHeader())
                 .build()
         }

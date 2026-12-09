@@ -31,4 +31,4 @@ FROM RDR1 "T1"
     LEFT JOIN "OCRD" k ON k."CardCode" = "T0"."CardCode"
     WHERE "T1"."U_ORD_CARREGAMENTO" = :U_ORD_CARREGAMENTO
     AND "T0"."CANCELED" = 'N'
-    AND NOT ("T1"."LineStatus" = 'C' AND IFNULL("T1"."TargetType", -1) = -1 AND IFNULL("T1"."TrgetEntry", -1) = -1)
+    AND NOT ("T1"."LineStatus" = 'C' AND IFNULL("T1"."TargetType", -1) = -1)

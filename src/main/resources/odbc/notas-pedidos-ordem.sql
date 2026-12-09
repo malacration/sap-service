@@ -1,3 +1,4 @@
+-- Lida pelo sap-odbc (nao pelo SQLQueries do Service Layer: la cada pagina de ~20 linhas reexecutava a consulta). :U_ORD_CARREGAMENTO = id da ordem.
 SELECT
     13 AS "Tipo",
     i."DocEntry",

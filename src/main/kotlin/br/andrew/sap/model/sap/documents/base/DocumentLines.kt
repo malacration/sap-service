@@ -79,6 +79,7 @@ abstract class DocumentLines(
     @get:JsonIgnore
     var LineStatus : String? = null
 
+
     @JsonIgnore
     var valorDesonerado : BigDecimal = BigDecimal(0)
 

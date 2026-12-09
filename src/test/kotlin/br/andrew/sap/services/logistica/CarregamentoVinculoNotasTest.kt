@@ -37,7 +37,10 @@ class CarregamentoVinculoNotasTest {
 
     private fun nota(doc: Int, pedido: Int, linha: Int, qtd: Double, ordem: Int? = 0) = NotaPedido(doc, pedido, linha, qtd, ordem)
     private fun linha(pedido: Int, n: Int, qtd: Double) = LinhaPedido(pedido, n, qtd)
-    private fun view(nome: String) = ClassPathResource("views/carregamento/$nome").inputStream.bufferedReader().readText()
+    //Consultas da ordem de carregamento: as de leitura da ordem moraram em views/ (SQLQueries) e hoje estao em odbc/ (sap-odbc).
+    private fun view(nome: String) =
+        if (ClassPathResource("odbc/$nome").exists()) br.andrew.sap.services.odbc.SqlResource.carregar("odbc/$nome")
+        else ClassPathResource("views/carregamento/$nome").inputStream.bufferedReader().readText()
     private val mapper = ObjectMapper().registerModule(KotlinModule.Builder().build())
 
     private val etagLido = "W/\"1\""
@@ -278,7 +281,10 @@ class CarregamentoVinculoNotasTest {
 
         val sql = mock(SqlQueriesService::class.java)
         whenever(sql.execute(any<String>(), any<List<Parameter>>())).thenReturn(vazio())
-        val servico = servicoComSpy(sql)
+        //Linhas e notas da ordem agora vem do sap-odbc: ordem sem nada.
+        val odbc = mock(OdbcClient::class.java)
+        whenever(odbc.consultar(any(), any(), any())).thenReturn(br.andrew.sap.services.odbc.QueryResponse())
+        val servico = servicoComSpy(sql, odbc = odbc)
         doReturn(OData(linkedMapOf("DocEntry" to 5, "U_Status" to "Fechado")) to "W/\"3\"").whenever(servico).getByIdComEtag(5)
         // Ordem ja Fechada: recusa sem consultar pedidos nem entregas.
         val fechada = servico.validarFechamento(5)
@@ -403,7 +409,7 @@ class CarregamentoVinculoNotasTest {
         assertEquals(listOf(10), CarregamentoService.pedidosSemNota(7, linhas, listOf(nota(500, 10, 0, 5.0, ordem = 99)), somenteVinculadas = true))
         // O membro usado por validarFechamento e pela geracao pede somenteVinculadas.
         val servico = java.io.File("src/main/kotlin/br/andrew/sap/services/logistica/CarregamentoService.kt").readText()
-        assertTrue(servico.contains("notasDosPedidos(idOrdem), somenteVinculadas = true)"))
+        assertTrue(servico.contains("pedidosSemNota(idOrdem, linhas, notas, somenteVinculadas = true)"))
     }
 
     // F4
