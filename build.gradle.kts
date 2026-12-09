@@ -53,8 +53,14 @@ dependencies {
 	implementation("org.springframework.boot:spring-boot-starter-restclient")
 
 	// springdoc 3.x e a linha compativel com Boot 4.
-	// springdoc-openapi-ui 1.x (Boot 2) removido: nao era usado e duplicava swagger-ui.
-	implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:3.2.1")
+	// Producao serve so o /v3/api-docs (starter -api): o swagger-ui 5.x embute DOMPurify < 3.5.1
+	// (CVE-2026-144292) e nao ha release corrigido. A UI entra apenas no bootRun local com
+	// -PswaggerUi=true; fica fora do bootJar e das configuracoes que o dependency-check analisa
+	// (developmentOnly tambem e analisado, por isso o controle por propriedade).
+	implementation("org.springdoc:springdoc-openapi-starter-webmvc-api:3.2.1")
+	if (findProperty("swaggerUi")?.toString()?.toBoolean() == true) {
+		developmentOnly("org.springdoc:springdoc-openapi-starter-webmvc-ui:3.2.1")
+	}
 
 	implementation("io.jsonwebtoken:jjwt-api:0.12.7")
 	implementation("io.jsonwebtoken:jjwt-impl:0.12.7")

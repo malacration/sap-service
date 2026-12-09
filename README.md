@@ -43,6 +43,21 @@ Para building e execução é necessario:
 ./gradlew bootRun
 ```
 
+### Swagger UI (somente local)
+
+O artefato de produção (bootJar/Docker, inclusive homologação) serve apenas o OpenAPI em JSON:
+`/v3/api-docs` e `/v3/api-docs/mock-chat-bot`, ambos exigindo JWT com permissão. O Swagger UI saiu do
+artefato porque todo swagger-ui 5.x publicado até 2026-12-09 embute DOMPurify < 3.5.1 (CVE-2026-144292).
+Para usar a UI na sua máquina:
+
+```shell
+./gradlew bootRun -PswaggerUi=true
+# http://localhost:8080/swagger-ui.html (some o prefixo de context-path, se configurado)
+```
+
+A dependência entra só como `developmentOnly` e só com essa propriedade, então não vai para o bootJar nem
+para o dependency-check do CI.
+
 Teste local do Nota Agil sem a service account do Keycloak: `SAP_ROVEMA_SECURITY_DISABLED=true`
 libera somente `POST /contas-pagar/pagamento-parcela/consulta`. **Somente teste local/homologacao;
 a aplicacao recusa subir com profile de producao.** Ver

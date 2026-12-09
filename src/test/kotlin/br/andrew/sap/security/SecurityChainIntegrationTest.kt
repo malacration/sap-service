@@ -112,6 +112,19 @@ class SecurityChainIntegrationTest {
         assertDoesNotThrow { inbound.send(frame(StompCommand.SUBSCRIBE, "/user/queue/test", principal = principal)) }
         assertThrows(Exception::class.java) { inbound.send(frame(StompCommand.SUBSCRIBE, "/queue/other", principal = principal)) }
     }
+    @Test fun `api docs stay protected and swagger ui is not shipped`() {
+        // Producao serve so o /v3/api-docs (springdoc -api); o swagger-ui (CVE-2026-144292) nao vai no artefato.
+        for (path in listOf("/v3/api-docs", "/v3/api-docs/mock-chat-bot")) {
+            assertTrue(request(path) in listOf(401, 403), "$path anonymous")
+            assertEquals(403, request(path, token("vendedor")), "$path vendedor")
+        }
+        val docs = mvc.perform(get("/v7/v3/api-docs/mock-chat-bot").contextPath("/v7").header("Authorization", token("admin"))).andReturn().response
+        assertEquals(200, docs.status)
+        assertTrue(docs.contentAsString.contains("\"openapi\""), docs.contentAsString.take(200))
+        assertFalse(org.springframework.util.ClassUtils.isPresent("org.springdoc.webmvc.ui.SwaggerConfig", javaClass.classLoader))
+        assertNull(javaClass.classLoader.getResource("META-INF/resources/webjars/swagger-ui"))
+        assertNotEquals(200, request("/swagger-ui/index.html", token("admin")))
+    }
     @Configuration class ProbeConfig {
         @org.springframework.context.annotation.Bean fun securityProbe() = Probe()
     }
