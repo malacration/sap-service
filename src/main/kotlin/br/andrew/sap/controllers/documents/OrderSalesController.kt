@@ -26,6 +26,7 @@ import br.andrew.sap.services.documents.DownPaymentService
 import br.andrew.sap.services.documents.OrdersService
 import br.andrew.sap.services.documents.PedidoTesteService
 import br.andrew.sap.services.cadastro.BusinessPartnersService
+import br.andrew.sap.services.logistica.CarregamentoService
 import br.andrew.sap.services.logistica.LocalidadeService
 import br.andrew.sap.services.logistica.RegiaoService
 import br.andrew.sap.services.pricing.ComissaoService
@@ -197,14 +198,8 @@ class OrderSalesController(val ordersService: OrdersService,
     fun devolver(@PathVariable docEntry : Int, @PathVariable order2 : Int) {
         val order = ordersService.getById(docEntry).tryGetValue<OrderSales>()
 
-        val lines = order.DocumentLines.map {
-            "{ \"DocEntry\": ${it.DocEntry}, \"LineNum\": ${it.LineNum},  \"U_ORD_CARREGAMENTO\" : \"${order2}\" }"
-        }
-        val json = "{\"DocumentLines\": [" +
-                lines.joinToString(",") +
-                "]}"
-
-        ordersService.update(json,docEntry.toString())
+        //Mesma guarda do carregamento: pedido cancelado/fechado ou sem linha aberta nao leva PATCH.
+        CarregamentoService.vinculoDoPedido(order, order2.toString(), carregamentoService.linhasComDestino(listOf(docEntry)))?.let { ordersService.update(it, docEntry.toString()) }
     }
 
 
@@ -212,13 +207,13 @@ class OrderSalesController(val ordersService: OrdersService,
     fun findLoadOrders(@RequestParam("U_Ordem_Carregamento") U_Ordem_Carregamento: String): NextLink<OrderSales> {
         val result = ordersService.FindLoadOrders(U_Ordem_Carregamento) ?: NextLink(emptyList(), "")
         //Linhas de fatura de reserva vem so na 1a pagina; o front junta todas as paginas.
-        return NextLink(result.content + carregamentoService.faturasDaOrdem(U_Ordem_Carregamento), result.nextLink)
+        return NextLink(CarregamentoService.padronizarDocDate(carregamentoService.preencherUsageName(result.content + carregamentoService.faturasDaOrdem(U_Ordem_Carregamento))), result.nextLink)
     }
 
     @PostMapping("/findAllLoadOrders")
     fun findAllLoadOrders(@RequestBody nextLink: String): NextLink<OrderSales> {
         val result = sqlQueriesService.nextLink(nextLink)!!.tryGetNextValues<OrderSales>()
-        return result ?: NextLink(emptyList(), "")
+        return NextLink(CarregamentoService.padronizarDocDate(carregamentoService.preencherUsageName(result.content)), result.nextLink)
     }
 
     @GetMapping("/searchLocality")

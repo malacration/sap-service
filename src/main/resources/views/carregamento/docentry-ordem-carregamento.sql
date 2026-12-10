@@ -1,3 +1,6 @@
 SELECT DISTINCT
-"DocEntry" FROM "RDR1"
-WHERE "U_ORD_CARREGAMENTO" = :U_ORD_CARREGAMENTO
+r."DocEntry" FROM "RDR1" r
+JOIN "ORDR" o ON o."DocEntry" = r."DocEntry"
+WHERE r."U_ORD_CARREGAMENTO" = :U_ORD_CARREGAMENTO
+AND o."CANCELED" = 'N'
+AND NOT (r."LineStatus" = 'C' AND IFNULL(r."TargetType", -1) = -1)
