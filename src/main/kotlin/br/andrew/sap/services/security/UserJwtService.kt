@@ -4,7 +4,7 @@ import org.springframework.security.core.userdetails.UserDetailsService
 
 class UserJwtService : UserDetailsService {
 
-    override fun loadUserByUsername(username: String?): UserDetails {
+    override fun loadUserByUsername(username: String): UserDetails {
         TODO("Not yet implemented")
     }
 }

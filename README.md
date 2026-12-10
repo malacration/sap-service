@@ -43,13 +43,36 @@ Para building e execução é necessario:
 ./gradlew bootRun
 ```
 
+### Swagger UI (somente local)
+
+O artefato de produção (bootJar/Docker, inclusive homologação) serve apenas o OpenAPI em JSON:
+`/v3/api-docs` e `/v3/api-docs/mock-chat-bot`, ambos exigindo JWT com permissão. O Swagger UI saiu do
+artefato porque todo swagger-ui 5.x publicado até 2026-12-09 embute DOMPurify < 3.5.1 (CVE-2026-144292).
+Para usar a UI na sua máquina:
+
+```shell
+./gradlew bootRun -PswaggerUi=true
+# http://localhost:8080/swagger-ui.html (some o prefixo de context-path, se configurado)
+```
+
+A dependência entra só como `developmentOnly` e só com essa propriedade, então não vai para o bootJar nem
+para o dependency-check do CI.
+
 Teste local do Nota Agil sem a service account do Keycloak: `SAP_ROVEMA_SECURITY_DISABLED=true`
 libera somente `POST /contas-pagar/pagamento-parcela/consulta`. **Somente teste local/homologacao;
 a aplicacao recusa subir com profile de producao.** Ver
 [docs/seguranca-desativada-local.md](docs/seguranca-desativada-local.md).
 
+## SoftExpert
+
+As chamadas SOAP ao SoftExpert autenticam pela API key do API Gateway quando
+`SOFTEXPERT_API_AUTHORIZATION` (`softexpert.api.authorization`) está definida; sem ela, usam o HTTP Basic
+legado. Ver [docs/softexpert-autenticacao.md](docs/softexpert-autenticacao.md).
+
 ## Compatibilidade da atualização
 
-Spring Boot permanece em 3.5.16 para preservar os contratos Jackson 2 e a integração SOAP Axis/SoftExpert. A migração para Boot 4 exige uma revisão separada dessas integrações; a linha 3.5 já encerrou o suporte comunitário. Bibliotecas legadas dessa integração permanecem como exceção conhecida.
+Spring Boot permanece em 3.5.16 para preservar os contratos Jackson 2. A migração para Boot 4 exige uma revisão separada; a linha 3.5 já encerrou o suporte comunitário.
+
+A integração SOAP com o SoftExpert (`newWorkflowEditData`, `newAssocDocument`, `newDocument2`) não usa mais Apache Axis 1.4: é um cliente próprio em `services/softexpert/soap` (`RestClient` + envelope via StAX + parser XML com DOCTYPE desabilitado). Os WSDLs em `src/main/resources/wsdl` ficam só como referência do contrato; nada é gerado no build.
 
 A validação local da atualização executou 1.354 testes sem falhas e gerou o JAR com Java 25. Operações em SAP e SoftExpert reais precisam de homologação com esses serviços.

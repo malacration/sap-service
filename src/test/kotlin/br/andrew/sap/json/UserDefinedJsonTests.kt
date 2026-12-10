@@ -1,11 +1,10 @@
 package br.andrew.sap.json
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.infrastructure.odata.OData
 import br.andrew.sap.model.entity.UserDefinedObject
 import br.andrew.sap.model.sap.partner.BPBranchAssignment
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.KotlinModule
-import com.fasterxml.jackson.module.kotlin.jacksonTypeRef
+import tools.jackson.module.kotlin.jacksonTypeRef
 import org.junit.jupiter.api.Assertions
 import org.junit.jupiter.api.Test
 
@@ -13,7 +12,7 @@ class UserDefinedJsonTests  {
 
     @Test
     fun test(){
-        val mapper = ObjectMapper().registerModule(KotlinModule.Builder().build())
+        val mapper = JacksonMappers.kotlin()
         val obj = mapper.readValue(json, jacksonTypeRef<OData>()).tryGetValues<UserDefinedObject>()
     }
     val json = "{\n" +

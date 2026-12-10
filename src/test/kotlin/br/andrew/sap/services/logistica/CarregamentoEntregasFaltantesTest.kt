@@ -12,9 +12,7 @@ import br.andrew.sap.services.fiscal.TaxNfeService
 import br.andrew.sap.services.odbc.OdbcClient
 import br.andrew.sap.services.odbc.QueryResponse
 import br.andrew.sap.services.security.AuthService
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.KotlinModule
-import com.fasterxml.jackson.module.kotlin.readValue
+import tools.jackson.module.kotlin.readValue
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.mock
@@ -44,7 +42,7 @@ class CarregamentoEntregasFaltantesTest {
         whenever(odbc.consultar(any(), any(), any())).thenReturn(
             QueryResponse(rows = listOf(linhaDaFatura(0, "PAC0"), linhaDaFatura(1, "PAC1"))))
         whenever(sql.execute(any<String>(), any<List<Parameter>>())).thenReturn(
-            ObjectMapper().registerModule(KotlinModule.Builder().build()).readValue<OData>("""{"value":[{"SeqCode":88}]}"""))
+            br.andrew.sap.infrastructure.json.JacksonMappers.kotlin().readValue<OData>("""{"value":[{"SeqCode":88}]}"""))
 
         val retiradas = listOf(
             CarregamentoLinha(U_docEntryFatura = 60, U_baseLine = 0, U_qtdRetirada = 10.0, U_itemCode = "PAC0"),

@@ -1,5 +1,6 @@
 package br.andrew.sap.services.logistica
 import br.andrew.sap.model.enums.Cancelled
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.infrastructure.odata.*
 import br.andrew.sap.model.sistema.SapEnvrioment
 import br.andrew.sap.model.logistica.Carregamento
@@ -31,7 +32,6 @@ import br.andrew.sap.model.sap.documents.Delivery
 import br.andrew.sap.model.sap.documents.base.Product
 import br.andrew.sap.services.odbc.OdbcClient
 import br.andrew.sap.services.odbc.SqlResource
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import br.andrew.sap.model.sap.documents.DocumentTypes
 import br.andrew.sap.services.fiscal.TaxNfeService
 import org.slf4j.LoggerFactory
@@ -42,8 +42,8 @@ import java.time.temporal.ChronoUnit
 import kotlin.math.abs
 import java.math.BigDecimal
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
-import com.fasterxml.jackson.databind.PropertyNamingStrategies
-import com.fasterxml.jackson.databind.annotation.JsonNaming
+import tools.jackson.databind.PropertyNamingStrategies
+import tools.jackson.databind.annotation.JsonNaming
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import java.math.RoundingMode
@@ -239,7 +239,7 @@ class CarregamentoService(val batchService: BatchService, val pedidoVendaService
     /** Cada entrega com o DocNum da NF de venda futura de origem (para o erro dizer qual foi). */
     fun entregasDaOrdem(carregamento: Carregamento, retiradas: List<CarregamentoLinha> = carregamento.retiradasDeFatura(),
                         lotes: (Int, Product) -> List<BatchStock>): List<Pair<Delivery, Int?>> {
-        val mapper = jacksonObjectMapper()
+        val mapper = JacksonMappers.kotlin()
         return retiradas
             .groupBy { it.U_docEntryFatura ?: throw Exception("Retirada sem NF de venda futura na ordem ${carregamento.DocEntry}") }
             .map { (docEntryFatura, retiradas) ->

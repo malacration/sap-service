@@ -66,7 +66,7 @@ class CarregamentoPedidoCanceladoTest {
         val pedido = OrderSales("C1", "2026-12-01", listOf(linha(0, "bost_Close", 7), linha(1, "bost_Open", 7), linha(2, "bost_Open", 8)))
         val linhas = CarregamentoService.linhasParaFaturar(pedido, 7)
         assertEquals(listOf(1), linhas.map { it.LineNum })
-        val payload = com.fasterxml.jackson.module.kotlin.jacksonObjectMapper()
+        val payload = br.andrew.sap.infrastructure.json.JacksonMappers.kotlin()
             .writeValueAsString(OrderSales("C1", "2026-12-01", linhas, "1").also { it.docObjectCode = br.andrew.sap.model.sap.documents.DocumentTypes.oOrders }.toDocument(br.andrew.sap.model.sap.documents.DocumentTypes.oInvoices, 1))
         assertTrue(payload.contains("ITEM1"))
         assertFalse(payload.contains("ITEM0") || payload.contains("ITEM2"), payload)
@@ -250,7 +250,7 @@ class CarregamentoPedidoCanceladoTest {
     @Test
     fun `primeira geracao - a view manda BaseLine igual a LineNum e o lote casa por linha`() {
         assertTrue(sql("ord-carregamento.sql").contains("\"T1\".\"LineNum\" AS \"BaseLine\""))
-        val linha = com.fasterxml.jackson.module.kotlin.jacksonObjectMapper().readValue(
+        val linha = br.andrew.sap.infrastructure.json.JacksonMappers.kotlin().readValue(
             """{"CardCode":"C1","DocumentLines":[],"DocEntry":"5","ItemCode":"X","Quantity":1,"BaseLine":1}""", OrderSales::class.java)
         assertEquals(1, linha.BaseLine?.toInt())
         fun lote(l: Int, n: String) = br.andrew.sap.model.sap.BatchesGroupByItemCode().also { it.DocEntry = 5; it.ItemCode = "X"; it.BaseLine = l
@@ -262,7 +262,7 @@ class CarregamentoPedidoCanceladoTest {
 
     @Test
     fun `linha de entrega sem pedido desta ordem vira NaOrdem 0 e -1 no Kotlin`() {
-        val m = com.fasterxml.jackson.module.kotlin.jacksonObjectMapper()
+        val m = br.andrew.sap.infrastructure.json.JacksonMappers.kotlin()
         val dentro = m.readValue("""{"Tipo":15,"DocEntry":900,"U_faturadoOrdemCarregamento":0,"OrdemPedidoDocEntry":5,"OrdemPedidoLinha":1,"Quantidade":2.5}""", LinhaEntregaPedido::class.java).comoNotaPedido()
         assertEquals(listOf(900, 5, 1, 1, 15), listOf(dentro.DocEntry, dentro.PedidoDocEntry, dentro.PedidoLinha, dentro.NaOrdem, dentro.Tipo))
         val fora = m.readValue("""{"DocEntry":900,"OrdemPedidoDocEntry":null,"OrdemPedidoLinha":null,"Quantidade":1}""", LinhaEntregaPedido::class.java).comoNotaPedido()
@@ -280,7 +280,7 @@ class CarregamentoPedidoCanceladoTest {
 
     @Test
     fun `LineStatus vem do SAP mas nao volta no payload`() {
-        val m = com.fasterxml.jackson.module.kotlin.jacksonObjectMapper()
+        val m = br.andrew.sap.infrastructure.json.JacksonMappers.kotlin()
         val l = m.readValue("""{"ItemCode":"I","Quantity":"1","UnitPrice":"1","LineStatus":"bost_Close"}""", br.andrew.sap.model.sap.documents.base.Product::class.java)
         assertEquals("bost_Close", l.LineStatus)
         assertFalse(m.writeValueAsString(l).contains("LineStatus"))

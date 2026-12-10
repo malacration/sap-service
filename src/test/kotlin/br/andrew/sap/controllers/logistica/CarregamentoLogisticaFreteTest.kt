@@ -55,7 +55,7 @@ class CarregamentoLogisticaFreteTest {
 
     @Test
     fun `custo ausente no JSON nao e enviado, null explicito limpa`() {
-        val m = com.fasterxml.jackson.module.kotlin.jacksonObjectMapper()
+        val m = br.andrew.sap.infrastructure.json.JacksonMappers.kotlin()
         val base = """"U_placa":"ABC1D23","U_motorista":null,"U_capacidadeCaminhao":null,"U_transportadora":null"""
         val ausente = m.readValue("{$base}", LogisticaPayload::class.java)
         val nulo = m.readValue("{$base,\"U_custoFrete\":null}", LogisticaPayload::class.java)
@@ -72,8 +72,7 @@ class CarregamentoLogisticaFreteTest {
     fun `salvar ordem ignora U_custoFrete`() {
         val o = br.andrew.sap.model.logistica.Carregamento(null, null, null, U_filial = null, U_placa = null, U_motorista = null, U_capacidadeCaminhao = null, U_transportadora = null).also { it.U_custoFrete = 99.0 }
         o.ignorarCustoFrete()
-        val json = com.fasterxml.jackson.module.kotlin.jacksonObjectMapper()
-            .setSerializationInclusion(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL).writeValueAsString(o)
+        val json = br.andrew.sap.infrastructure.json.JacksonMappers.kotlin().rebuild().changeDefaultPropertyInclusion { it.withValueInclusion(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) }.build().writeValueAsString(o)
         assertEquals(false, json.contains("U_custoFrete"))
     }
 
@@ -85,8 +84,7 @@ class CarregamentoLogisticaFreteTest {
         c.saveCarregamento(o)
         val cap = argumentCaptor<br.andrew.sap.model.logistica.Carregamento>()
         verify(s).save(cap.capture())
-        val json = com.fasterxml.jackson.module.kotlin.jacksonObjectMapper()
-            .setSerializationInclusion(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL).writeValueAsString(cap.firstValue)
+        val json = br.andrew.sap.infrastructure.json.JacksonMappers.kotlin().rebuild().changeDefaultPropertyInclusion { it.withValueInclusion(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) }.build().writeValueAsString(cap.firstValue)
         assertEquals(false, json.contains("U_custoFrete"))
     }
 }

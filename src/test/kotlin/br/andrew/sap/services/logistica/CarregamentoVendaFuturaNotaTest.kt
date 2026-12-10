@@ -4,7 +4,6 @@ import br.andrew.sap.model.sap.documents.OrderSales
 import br.andrew.sap.model.sap.documents.DocumentTypes
 import br.andrew.sap.model.sap.documents.base.Product
 import com.fasterxml.jackson.annotation.JsonInclude
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -20,7 +19,7 @@ class CarregamentoVendaFuturaNotaTest {
     private fun nota(p: OrderSales) = OrderSales(p.CardCode, p.DocDueDate, p.DocumentLines, "1").also {
         it.docObjectCode = p.docObjectCode }.toDocument(DocumentTypes.oInvoices, 1)
 
-    private fun json(n: OrderSales) = jacksonObjectMapper().setSerializationInclusion(JsonInclude.Include.NON_NULL).writeValueAsString(n)
+    private fun json(n: OrderSales) = br.andrew.sap.infrastructure.json.JacksonMappers.kotlin().rebuild().changeDefaultPropertyInclusion { it.withValueInclusion(JsonInclude.Include.NON_NULL) }.build().writeValueAsString(n)
 
     @Test
     fun `pedido de contrato leva os campos de venda futura para a NF`() {

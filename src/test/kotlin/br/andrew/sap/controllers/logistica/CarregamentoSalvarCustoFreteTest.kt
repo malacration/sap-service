@@ -10,7 +10,6 @@ import br.andrew.sap.services.documents.DeliveryService
 import br.andrew.sap.services.documents.InvoiceService
 import br.andrew.sap.services.logistica.CarregamentoService
 import com.fasterxml.jackson.annotation.JsonInclude
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.mockito.kotlin.any
@@ -51,7 +50,7 @@ class CarregamentoSalvarCustoFreteTest {
                 .allValues.filterIsInstance<Carregamento>()
             assertEquals(1, enviados.size)
             assertEquals(123.45, enviados[0].U_custoFrete)
-            val json = jacksonObjectMapper().setSerializationInclusion(JsonInclude.Include.NON_NULL).writeValueAsString(enviados[0])
+            val json = br.andrew.sap.infrastructure.json.JacksonMappers.kotlin().rebuild().changeDefaultPropertyInclusion { it.withValueInclusion(JsonInclude.Include.NON_NULL) }.build().writeValueAsString(enviados[0])
             assertEquals(true, json.contains("\"U_custoFrete\":123.45"), json)
         }
     }

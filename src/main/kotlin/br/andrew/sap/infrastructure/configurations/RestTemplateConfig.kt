@@ -1,7 +1,6 @@
 package br.andrew.sap.infrastructure.configurations
 
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.databind.PropertyNamingStrategies.UPPER_CAMEL_CASE
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import org.apache.hc.client5.http.impl.classic.HttpClients
 import org.apache.hc.client5.http.impl.io.BasicHttpClientConnectionManager
 import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManager
@@ -47,7 +46,8 @@ class RestTemplateConfig {
 
         val requestFactory = HttpComponentsClientHttpRequestFactory()
         requestFactory.httpClient = httpClient
-        return RestTemplate(requestFactory).also {
+        return RestTemplate(JacksonMappers.restTemplateConverters()).also {
+            it.requestFactory = requestFactory
             it.interceptors.add(LogRequisicaoComFalhaInterceptor())
         }
     }

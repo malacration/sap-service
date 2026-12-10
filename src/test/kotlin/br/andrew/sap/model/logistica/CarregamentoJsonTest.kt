@@ -1,7 +1,6 @@
 package br.andrew.sap.model.logistica
 
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.KotlinModule
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import org.junit.jupiter.api.Assertions
 import org.junit.jupiter.api.Test
 
@@ -11,7 +10,7 @@ import org.junit.jupiter.api.Test
  */
 class CarregamentoJsonTest {
 
-    private val mapper = ObjectMapper().registerModule(KotlinModule.Builder().build())
+    private val mapper = JacksonMappers.kotlin()
 
     private val doSap = """
         {"DocEntry":9,"U_nameOrdem":"x","U_Status":"Aberto","U_filial":2,"U_placa":null,"U_motorista":null,

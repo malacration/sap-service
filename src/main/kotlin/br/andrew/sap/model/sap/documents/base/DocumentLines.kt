@@ -1,4 +1,8 @@
 package br.andrew.sap.model.sap.documents.base
+
+import br.andrew.sap.infrastructure.json.asDoubleJackson2
+import br.andrew.sap.infrastructure.json.asIntJackson2
+import br.andrew.sap.infrastructure.json.asTextJackson2
 import br.andrew.sap.model.sistema.Comissao
 import br.andrew.sap.model.producao.BatchStock
 import br.andrew.sap.model.sap.documents.DocumentTypes
@@ -7,8 +11,8 @@ import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
-import com.fasterxml.jackson.databind.*
-import com.fasterxml.jackson.databind.annotation.JsonDeserialize
+import tools.jackson.databind.*
+import tools.jackson.databind.annotation.JsonDeserialize
 import java.math.BigDecimal
 import java.math.RoundingMode
 import kotlin.reflect.KMutableProperty
@@ -166,14 +170,14 @@ abstract class DocumentLines(
         //setAll Properties
         val fields = this::class.memberProperties
         fields.forEach {
-            if(node.get(it.name) != null && it is KMutableProperty<*> && node.get(it.name)?.asText() ?: "" != "null"){
+            if(node.get(it.name) != null && it is KMutableProperty<*> && node.get(it.name)?.asTextJackson2() ?: "" != "null"){
                 if(it.returnType == Int::class || it.returnType == Integer::class.java || it.javaField!!.type == Integer::class.javaObjectType || it.javaField!!.type == Integer::class.javaPrimitiveType)
-                    it.setter.call(this, node.get(it.name).asInt())
+                    it.setter.call(this, node.get(it.name).asIntJackson2())
                 else if(it.returnType == Double::class.javaPrimitiveType || it.javaField!!.type == Double::class.javaObjectType || it.javaField!!.type == Double::class.javaPrimitiveType)
-                    it.setter.call(this, node.get(it.name).asDouble())
+                    it.setter.call(this, node.get(it.name).asDoubleJackson2())
                 else if(it.returnType == String::class || it.javaField!!.type == String::class.java)
-                    it.setter.call(this, node.get(it.name).asText())
-            }else if(node.get(it.name)?.asText() ?: "" == "null" && it is KMutableProperty<*>) {
+                    it.setter.call(this, node.get(it.name).asTextJackson2())
+            }else if(node.get(it.name)?.asTextJackson2() ?: "" == "null" && it is KMutableProperty<*>) {
                 try {
                     it.setter.call(this, null)
                 } catch (e: Exception) {

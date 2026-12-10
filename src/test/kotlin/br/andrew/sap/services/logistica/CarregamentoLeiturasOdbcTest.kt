@@ -153,7 +153,7 @@ class CarregamentoLeiturasOdbcTest {
         }
         servidor.start()
         try {
-            val real = OdbcClient(org.springframework.boot.web.client.RestTemplateBuilder(), "http://localhost:${servidor.address.port}", "k", 30)
+            val real = OdbcClient(org.springframework.boot.restclient.RestTemplateBuilder(), "http://localhost:${servidor.address.port}", "k", 30)
             val svc = CarregamentoService(mock(br.andrew.sap.services.batch.BatchService::class.java),
                 mock(br.andrew.sap.services.documents.OrdersService::class.java),
                 mock(br.andrew.sap.services.abstracts.SqlQueriesService::class.java), real,

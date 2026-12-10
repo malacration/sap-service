@@ -1,8 +1,8 @@
 package br.andrew.sap.offline
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.model.authentication.User
 import br.andrew.sap.model.authentication.UserOriginEnum
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Test
@@ -15,7 +15,7 @@ class OfflineCatalogStoreTest {
     private val store = OfflineCatalogStore(
         mock<StringRedisTemplate>(),
         mock<RedisTemplate<String, ByteArray>>(),
-        jacksonObjectMapper(),
+        JacksonMappers.kotlin(),
         ttlHours = 72,
         maxConcurrency = 1,
         leaseMinutes = 60

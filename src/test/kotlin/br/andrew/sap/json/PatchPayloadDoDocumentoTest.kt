@@ -3,11 +3,11 @@ package br.andrew.sap.json
 import br.andrew.sap.model.sap.documents.DocumentStatus
 import br.andrew.sap.model.sap.documents.DocumentTypes
 import br.andrew.sap.model.sap.documents.base.*
-import com.fasterxml.jackson.databind.JsonNode
+import tools.jackson.databind.JsonNode
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter
+import br.andrew.sap.infrastructure.json.JacksonMappers
 
 /**
  * O Service Layer responde "Internal error (-5002)" quando o corpo do PATCH traz propriedade que
@@ -20,7 +20,7 @@ import org.springframework.http.converter.json.MappingJackson2HttpMessageConvert
  */
 class PatchPayloadDoDocumentoTest {
 
-    private val mapper = MappingJackson2HttpMessageConverter().objectMapper
+    private val mapper = JacksonMappers.springHttpConverter().mapper
 
     private fun pedido(): Document {
         val linha = Product("PAC0000069", "1.0", "124.2236", 9).also {
@@ -48,7 +48,7 @@ class PatchPayloadDoDocumentoTest {
         }
     }
 
-    private fun campos(node: JsonNode) = node.fieldNames().asSequence().toList()
+    private fun campos(node: JsonNode) = node.propertyNames().toList()
 
     /** getOrCreateTaxExtension() e um getter: sem @JsonIgnore o Jackson publica esse campo. */
     @Test

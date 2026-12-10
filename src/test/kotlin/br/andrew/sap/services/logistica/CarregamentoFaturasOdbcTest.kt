@@ -11,7 +11,6 @@ import br.andrew.sap.services.odbc.SqlResource
 import br.andrew.sap.services.security.AuthService
 import br.andrew.sap.infrastructure.odata.OData
 import br.andrew.sap.model.sap.documents.OrderSales
-import com.fasterxml.jackson.databind.ObjectMapper
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -72,7 +71,7 @@ class CarregamentoFaturasOdbcTest {
         }
         val pedido = OData(linkedMapOf<String, Any?>("CardCode" to "CLI1", "DocEntry" to 1, "Usage" to 9, "UsageName" to "Venda")).tryGetValue<OrderSales>()
         assertEquals("Venda", pedido.UsageName)
-        assertEquals("Venda", ObjectMapper().readTree(ObjectMapper().findAndRegisterModules().writeValueAsString(pedido))["UsageName"].asText())
+        assertEquals("Venda", br.andrew.sap.infrastructure.json.JacksonMappers.plain().readTree(br.andrew.sap.infrastructure.json.JacksonMappers.kotlin().writeValueAsString(pedido))["UsageName"].asText())
     }
 
     private fun servicoCom(odbc: OdbcClient) = CarregamentoService(mock(BatchService::class.java), mock(OrdersService::class.java), mock(SqlQueriesService::class.java),

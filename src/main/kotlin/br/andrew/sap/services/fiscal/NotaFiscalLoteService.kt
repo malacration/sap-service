@@ -17,7 +17,7 @@ import org.springframework.data.domain.PageImpl
 import org.springframework.data.domain.PageRequest
 import org.springframework.data.domain.Pageable
 import org.springframework.stereotype.Service
-import com.fasterxml.jackson.core.JsonProcessingException
+import tools.jackson.core.JacksonException
 import org.springframework.web.client.HttpStatusCodeException
 import org.springframework.web.client.ResourceAccessException
 import java.io.BufferedOutputStream
@@ -557,7 +557,7 @@ class NotaFiscalLoteService(
 fun motivoFalha(t: Throwable): String = when {
     t.javaClass == Exception::class.java -> t.message ?: "erro sem mensagem"
     t is HttpStatusCodeException -> "HTTP ${t.statusCode.value()}"
-    t is JsonProcessingException -> "resposta em formato inesperado"
+    t is JacksonException -> "resposta em formato inesperado"
     t is ResourceAccessException || t is IOException -> "sem resposta do servico"
     else -> "erro interno (${t.javaClass.simpleName})"
 }

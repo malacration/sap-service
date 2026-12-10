@@ -1,12 +1,13 @@
 package br.andrew.sap.services.cadastro
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.infrastructure.odata.Parameter
 import br.andrew.sap.services.abstracts.EntitiesService
 import br.andrew.sap.services.abstracts.SqlQueriesService
 import br.andrew.sap.services.logistica.LocalidadeService
 import br.andrew.sap.services.stock.ItemsService
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
-import com.fasterxml.jackson.databind.ObjectMapper
+import tools.jackson.databind.ObjectMapper
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Service
@@ -32,7 +33,7 @@ class NormalizacaoCadastroService(
     @Value("\${normalizacao.item.prefixo:PAC}") val prefixoItem: String) {
 
     val logger = LoggerFactory.getLogger(NormalizacaoCadastroService::class.java)
-    private val mapper = ObjectMapper()
+    private val mapper = JacksonMappers.plain()
 
     companion object {
         const val ITEM = "item"

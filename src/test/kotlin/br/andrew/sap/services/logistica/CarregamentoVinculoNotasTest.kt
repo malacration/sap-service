@@ -26,9 +26,7 @@ import org.mockito.kotlin.whenever
 import org.springframework.web.client.RestTemplate
 import br.andrew.sap.model.sap.documents.OrderSales
 import br.andrew.sap.services.odbc.SqlResource
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.KotlinModule
-import com.fasterxml.jackson.module.kotlin.readValue
+import tools.jackson.module.kotlin.readValue
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.springframework.core.io.ClassPathResource
@@ -41,7 +39,7 @@ class CarregamentoVinculoNotasTest {
     private fun view(nome: String) =
         if (ClassPathResource("odbc/$nome").exists()) br.andrew.sap.services.odbc.SqlResource.carregar("odbc/$nome")
         else ClassPathResource("views/carregamento/$nome").inputStream.bufferedReader().readText()
-    private val mapper = ObjectMapper().registerModule(KotlinModule.Builder().build())
+    private val mapper = br.andrew.sap.infrastructure.json.JacksonMappers.kotlin()
 
     private val etagLido = "W/\"1\""
 

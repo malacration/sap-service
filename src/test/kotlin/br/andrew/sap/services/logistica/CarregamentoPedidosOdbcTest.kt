@@ -62,7 +62,7 @@ class CarregamentoPedidosOdbcTest {
     fun `data de lancamento da edicao sai no mesmo formato da busca`() {
         fun pedido(docDate: Any?) = OData(linkedMapOf<String, Any?>("DocEntry" to 1, "DocNum" to 80563, "CardCode" to "C1", "DocDate" to docDate,
             "BaseLine" to 0, "ItemCode" to "I", "Quantity" to "1")).tryGetValue<OrderSales>()
-        val m = com.fasterxml.jackson.module.kotlin.jacksonObjectMapper()
+        val m = br.andrew.sap.infrastructure.json.JacksonMappers.kotlin()
         val lista = CarregamentoService.padronizarDocDate(listOf(pedido("20260929"), pedido("2026-09-29T00:00"), pedido("2026-09-29T00:00:00Z"), pedido(null)))
         assertEquals(listOf("2026-09-29T00:00", "2026-09-29T00:00", "2026-09-29T00:00:00Z", null), lista.map { it.docDate })
         assertTrue(m.writeValueAsString(lista[0]).contains("\"DocDate\":\"2026-09-29T00:00\""), m.writeValueAsString(lista[0]))
