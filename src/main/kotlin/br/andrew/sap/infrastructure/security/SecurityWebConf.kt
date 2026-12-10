@@ -135,13 +135,12 @@ class SecurityWebConf(
         }
     }
 
-    fun passwordEncoder(): PasswordEncoder? {
+    fun passwordEncoder(): PasswordEncoder {
         return BCryptPasswordEncoder()
     }
 
     fun authenticationProvider(): AuthenticationProvider {
-        val authProvider = DaoAuthenticationProvider()
-        authProvider.setUserDetailsService(userService)
+        val authProvider = DaoAuthenticationProvider(userService)
         authProvider.setPasswordEncoder(passwordEncoder())
         return authProvider
     }

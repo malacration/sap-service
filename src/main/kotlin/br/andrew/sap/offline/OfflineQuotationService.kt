@@ -17,7 +17,7 @@ import br.andrew.sap.services.documents.QuotationsService
 import br.andrew.sap.services.logistica.LocalidadeService
 import br.andrew.sap.services.logistica.RegiaoService
 import br.andrew.sap.services.stock.ItemsService
-import com.fasterxml.jackson.databind.ObjectMapper
+import tools.jackson.databind.ObjectMapper
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.data.redis.core.StringRedisTemplate

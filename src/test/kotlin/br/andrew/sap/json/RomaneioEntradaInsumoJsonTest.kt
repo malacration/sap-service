@@ -1,17 +1,15 @@
 package br.andrew.sap.json
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.model.romaneio.RomaneioEntradaInsumo
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.KotlinFeature
-import com.fasterxml.jackson.module.kotlin.KotlinModule
-import com.fasterxml.jackson.module.kotlin.jacksonTypeRef
+import tools.jackson.module.kotlin.jacksonTypeRef
 import org.junit.jupiter.api.Test
 
 class RomaneioEntradaInsumoJsonTest {
 
     @Test
     fun test(){
-        val mapper = ObjectMapper().registerModule(KotlinModule.Builder().build())
+        val mapper = JacksonMappers.kotlin()
         val obj = mapper.readValue(json, jacksonTypeRef<List<RomaneioEntradaInsumo>>())
     }
 

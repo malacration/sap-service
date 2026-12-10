@@ -1,6 +1,7 @@
 package br.andrew.sap.infrastructure.security.keycloak
 
-import com.fasterxml.jackson.databind.ObjectMapper
+import br.andrew.sap.infrastructure.json.asTextJackson2
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import io.jsonwebtoken.Claims
 import io.jsonwebtoken.JwsHeader
 import io.jsonwebtoken.Jwts
@@ -25,7 +26,7 @@ class KeycloakJwtService(private val properties: KeycloakProperties) {
 
     private val log = LoggerFactory.getLogger(KeycloakJwtService::class.java)
     private val httpClient = OkHttpClient()
-    private val mapper = ObjectMapper()
+    private val mapper = JacksonMappers.plain()
 
     @Volatile
     private var keys: Map<String, Key> = emptyMap()
@@ -42,7 +43,7 @@ class KeycloakJwtService(private val properties: KeycloakProperties) {
             val parts = token.split(".")
             if (parts.size < 2) return false
             val header = String(Base64.getUrlDecoder().decode(parts[0]))
-            val alg = mapper.readTree(header).get("alg")?.asText() ?: return false
+            val alg = mapper.readTree(header).get("alg")?.asTextJackson2() ?: return false
             !alg.uppercase().startsWith("HS")
         } catch (e: Exception) {
             false

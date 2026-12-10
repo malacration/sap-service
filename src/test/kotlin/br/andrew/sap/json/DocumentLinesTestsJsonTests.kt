@@ -1,11 +1,9 @@
 package br.andrew.sap.json
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.infrastructure.odata.OData
 import br.andrew.sap.model.sap.documents.Invoice
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.KotlinFeature
-import com.fasterxml.jackson.module.kotlin.KotlinModule
-import com.fasterxml.jackson.module.kotlin.jacksonTypeRef
+import tools.jackson.module.kotlin.jacksonTypeRef
 import org.junit.jupiter.api.Assertions
 import org.junit.jupiter.api.Test
 
@@ -13,7 +11,7 @@ class DocumentLinesTestsJsonTests {
 
     @Test
     fun tryJsonWithProduct(){
-        val mapper = ObjectMapper().registerModule(KotlinModule.Builder().build())
+        val mapper = JacksonMappers.kotlin()
         val obj = mapper.readValue(jsonProduct, jacksonTypeRef<OData>())
         val data = obj.tryGetValue<Invoice>()
         Assertions.assertEquals(666,data.docEntry)
@@ -41,7 +39,7 @@ class DocumentLinesTestsJsonTests {
 
     @Test
     fun tryJsonWithService(){
-        val mapper = ObjectMapper().registerModule(KotlinModule.Builder().build())
+        val mapper = JacksonMappers.kotlin()
         val obj = mapper.readValue(jsonService, jacksonTypeRef<OData>())
         val data = obj.tryGetValue<Invoice>()
         Assertions.assertEquals(333,data.docEntry)

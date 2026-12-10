@@ -59,7 +59,7 @@ class UserPasswordService(
 
     fun changePassword(user: User, rawNewPassword : String): OData? {
         val passwordEncoder = BCryptPasswordEncoder()
-        val hashedPassword = passwordEncoder.encode(rawNewPassword)
+        val hashedPassword = checkNotNull(passwordEncoder.encode(rawNewPassword)) { "BCrypt nao gerou o hash da senha" }
         val isChangePassword = user.password == rawNewPassword
 
         val service : UserSourceService = if(user.origin == UserOriginEnum.SalePerson){

@@ -3,8 +3,8 @@ package br.andrew.sap.model.fiscal
 import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonInclude
-import com.fasterxml.jackson.databind.PropertyNamingStrategies
-import com.fasterxml.jackson.databind.annotation.JsonNaming
+import tools.jackson.databind.PropertyNamingStrategies
+import tools.jackson.databind.annotation.JsonNaming
 import org.springframework.http.HttpStatus
 
 class CessionariaRequest(val nome: String? = null, val cnpj: String? = null, val telefone: String? = null, val nomePdf: String? = null)

@@ -1,4 +1,6 @@
 package br.andrew.sap.controllers.logistica
+
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.model.logistica.LogisticaPayload
 import br.andrew.sap.infrastructure.odata.*
 import br.andrew.sap.model.authentication.User
@@ -26,8 +28,6 @@ import br.andrew.sap.services.documents.OrdersService
 import br.andrew.sap.services.pricing.ComissaoService
 import br.andrew.sap.services.stock.ItemsService
 import org.springframework.beans.factory.annotation.Value
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.KotlinModule
 import org.slf4j.LoggerFactory
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.data.domain.Page
@@ -72,7 +72,7 @@ class CarregamentoController(val carregamentoServico: CarregamentoService,
      * (conferido no HOMOLOG2 em 2026-10-27).
      */
     private val SEM_ANEXO = -1
-    val objectMapper = ObjectMapper().registerModule(KotlinModule.Builder().build())
+    val objectMapper = JacksonMappers.kotlin()
 
 
 

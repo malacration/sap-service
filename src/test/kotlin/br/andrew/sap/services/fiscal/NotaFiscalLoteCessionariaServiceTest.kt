@@ -1,5 +1,6 @@
 package br.andrew.sap.services.fiscal
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.model.fiscal.CessionariaEditRequest
 import br.andrew.sap.model.fiscal.CessionariaInvalidaException
 import br.andrew.sap.model.fiscal.CessionariaRequest
@@ -140,7 +141,7 @@ class NotaFiscalLoteCessionariaServiceTest {
 
     @Test
     fun `corpo JSON distingue nomePdf ausente, null e texto`() {
-        val mapper = com.fasterxml.jackson.module.kotlin.jacksonObjectMapper()
+        val mapper = JacksonMappers.kotlin()
         fun le(json: String) = mapper.readValue(json, CessionariaEditRequest::class.java)
         assertFalse(le("""{"nome":"Novo"}""").nomePdfInformado)
         assertTrue(le("""{"nome":"Novo","nomePdf":null}""").nomePdfInformado)

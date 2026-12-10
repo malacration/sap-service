@@ -3,8 +3,8 @@ package br.andrew.sap.model.transaction
 import br.andrew.sap.services.batch.BatchId
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonInclude
-import com.fasterxml.jackson.databind.PropertyNamingStrategies
-import com.fasterxml.jackson.databind.annotation.JsonNaming
+import tools.jackson.databind.PropertyNamingStrategies
+import tools.jackson.databind.annotation.JsonNaming
 
 enum class TransactionCodeTypes(val description : String) {
     VFET("Entrega Venda futura"),

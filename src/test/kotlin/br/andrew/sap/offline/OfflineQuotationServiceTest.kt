@@ -1,5 +1,6 @@
 package br.andrew.sap.offline
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.model.authentication.User
 import br.andrew.sap.model.authentication.UserOriginEnum
 import br.andrew.sap.model.sap.documents.Quotation
@@ -10,7 +11,6 @@ import br.andrew.sap.services.documents.QuotationsService
 import br.andrew.sap.services.logistica.LocalidadeService
 import br.andrew.sap.services.logistica.RegiaoService
 import br.andrew.sap.services.stock.ItemsService
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -31,7 +31,7 @@ class OfflineQuotationServiceTest {
     private val localities = mock<LocalidadeService>()
     private val rules = mock<RegraAutorizacaoService>()
     private val authorizations = mock<AutorizacaoService>()
-    private val mapper = jacksonObjectMapper().findAndRegisterModules()
+    private val mapper = JacksonMappers.kotlin()
     private val service = OfflineQuotationService(
         redis,
         mapper,

@@ -1,12 +1,10 @@
 package br.andrew.sap.json
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.model.forca.Cliente
 import br.andrew.sap.model.sap.partner.BusinessPartner
 import br.andrew.sap.model.sap.partner.BusinessPartnerType
 import br.andrew.sap.model.sap.partner.CpfCnpj
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.KotlinFeature
-import com.fasterxml.jackson.module.kotlin.KotlinModule
 import org.junit.jupiter.api.Assertions
 import org.junit.jupiter.api.Test
 
@@ -32,14 +30,14 @@ class AddressJson {
 
     @Test
     fun testJsonCliente(){
-        val mapper = ObjectMapper().registerModule(KotlinModule.Builder().build())
+        val mapper = JacksonMappers.kotlin()
         val obj = mapper.readValue(json, Cliente::class.java)
         val addrs = obj.endereco!!.getAddresse(localidade = 123)
     }
 
     @Test
     fun getBussinesPartnerAndAddrs(){
-        val mapper = ObjectMapper().registerModule(KotlinModule.Builder().build())
+        val mapper = JacksonMappers.kotlin()
         val obj = mapper.readValue(json, Cliente::class.java)
         val bussinesParte = obj.getBusinessPartner()
         val addrs1 = bussinesParte.getAddresses().get(0)
@@ -58,7 +56,7 @@ class AddressJson {
 
     @Test
     fun test(){
-        val mapper = ObjectMapper().registerModule(KotlinModule.Builder().build())
+        val mapper = JacksonMappers.kotlin()
         val saida = mapper.writeValueAsString(
             BusinessPartner().also { it.attachmentEntry = 666 })
         println(saida)

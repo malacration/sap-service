@@ -1,8 +1,8 @@
 package br.andrew.sap.model.producao
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
-import com.fasterxml.jackson.databind.PropertyNamingStrategies
-import com.fasterxml.jackson.databind.annotation.JsonNaming
+import tools.jackson.databind.PropertyNamingStrategies
+import tools.jackson.databind.annotation.JsonNaming
 
 /**
  * Status da ordem de producao (ProductionOrderStatus do Service Layer). A listagem so aceita
