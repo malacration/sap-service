@@ -58,12 +58,12 @@ jobs:
           queries: security-extended
 
       # The Kotlin extractor only sees what is compiled during tracing: no daemon, no build cache,
-      # in-process Kotlin compiler, and every compile task forced to run.
+      # in-process Kotlin compiler (hence the larger heap), and every compile task forced to run.
       - name: Build (traced)
         if: ${{ matrix.build-mode == 'manual' }}
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon --no-build-cache --rerun-tasks \
+          ./gradlew --no-daemon --no-build-cache --rerun-tasks -Dorg.gradle.jvmargs=-Xmx4g \
             -Pkotlin.compiler.execution.strategy=in-process -Pkotlin.incremental=false \
             testClasses
 

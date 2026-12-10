@@ -5,6 +5,7 @@ import org.jetbrains.kotlin.gradle.plugin.getKotlinPluginVersion
 // into the application jar.
 buildscript {
 	dependencies {
+		classpath(platform("com.fasterxml.jackson:jackson-bom:2.22.4"))
 		constraints {
 			classpath("com.google.guava:guava:33.8.0-jre")
 			classpath("org.jsoup:jsoup:1.24.1")
