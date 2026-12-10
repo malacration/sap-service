@@ -5,6 +5,7 @@ import br.andrew.sap.infrastructure.odata.Filter
 import br.andrew.sap.infrastructure.odata.Predicate
 import br.andrew.sap.model.relatorio.CatalogoRelatorio
 import br.andrew.sap.model.relatorio.CatalogoResposta
+import br.andrew.sap.model.relatorio.ColunaCalculada
 import br.andrew.sap.model.relatorio.ColunaLayout
 import br.andrew.sap.model.relatorio.LayoutVisao
 import br.andrew.sap.model.relatorio.RelatorioVisao
@@ -88,8 +89,8 @@ class RelatorioVisaoService(
     fun salvar(relatorio: String, dono: String, donoNome: String?, layout: LayoutVisao): VisaoResposta {
         val catalogo = catalogo(relatorio)
         exigirAtivo()
-        validar(catalogo, layout)
-        val config = mapper.writeValueAsString(layout.copy(v = 1, calculadas = listOf()))
+        val calculadas = validar(catalogo, layout)
+        val config = mapper.writeValueAsString(layout.copy(v = 1, calculadas = calculadas))
         if (config.toByteArray().size > MAX_CONFIG_BYTES) invalido("A configuracao da visao e grande demais (maximo 64 KB).")
 
         val code = code(relatorio, dono)
@@ -138,16 +139,22 @@ class RelatorioVisaoService(
 
     private fun invalido(mensagem: String): Nothing = throw RelatorioVisaoException(HttpStatus.BAD_REQUEST, "visao_invalida", mensagem)
 
-    private fun validar(catalogo: CatalogoRelatorio, layout: LayoutVisao) {
+    private fun validar(catalogo: CatalogoRelatorio, layout: LayoutVisao): List<ColunaCalculada> {
         if (layout.v != 1) invalido("Versao de layout nao suportada: ${layout.v}.")
-        if (layout.calculadas.isNotEmpty()) invalido("Colunas calculadas ainda nao sao suportadas.")
-        val conhecidos = catalogo.campos.map { it.id }.toSet()
+        val calculadas = try {
+            ColunasCalculadasValidador.validar(layout.calculadas, catalogo)
+        } catch (e: CalculadaInvalidaException) {
+            invalido(e.message)
+        }
+        val conhecidos = catalogo.campos.map { it.id }.toSet() + calculadas.map { it.id }
         val vistos = mutableSetOf<String>()
         for (coluna in layout.colunas) {
-            if (coluna.id !in conhecidos) invalido("Coluna desconhecida: '${coluna.id}'.")
-            if (!vistos.add(coluna.id)) invalido("Coluna repetida: '${coluna.id}'.")
-            if (coluna.cor != null && !COR.matches(coluna.cor)) invalido("Cor invalida na coluna '${coluna.id}': use #RRGGBB.")
+            if (coluna.id !in conhecidos) invalido("Coluna desconhecida: '${coluna.id.take(40)}'.")
+            if (!vistos.add(coluna.id)) invalido("Coluna repetida: '${coluna.id.take(40)}'.")
+            if (coluna.cor != null && !COR.matches(coluna.cor)) invalido("Cor invalida na coluna '${coluna.id.take(40)}': use #RRGGBB.")
         }
+        calculadas.firstOrNull { it.id !in vistos }?.let { invalido("A coluna calculada '${it.nome}' precisa aparecer em colunas.") }
+        return calculadas
     }
 
     private fun lerConfig(json: String): LayoutVisao? = try {
@@ -159,10 +166,11 @@ class RelatorioVisaoService(
 
     /** Descarta colunas que sairam do catalogo e acrescenta, visiveis, as que entraram depois do salvamento. */
     private fun mesclar(catalogo: CatalogoRelatorio, salvo: LayoutVisao): LayoutVisao {
-        val conhecidos = catalogo.campos.map { it.id }.toSet()
+        val calculadas = salvo.calculadas.distinctBy { it.id }
+        val conhecidos = catalogo.campos.map { it.id }.toSet() + calculadas.map { it.id }
         val mantidas = salvo.colunas.filter { it.id in conhecidos }.distinctBy { it.id }
-        val novas = catalogo.campos.filter { campo -> mantidas.none { it.id == campo.id } }.map { ColunaLayout(it.id) }
-        return LayoutVisao(1, mantidas + novas)
+        val novas = (catalogo.campos.map { it.id } + calculadas.map { it.id }).filter { id -> mantidas.none { it.id == id } }.map { ColunaLayout(it) }
+        return LayoutVisao(1, mantidas + novas, calculadas)
     }
 
     private fun padrao(catalogo: CatalogoRelatorio) = LayoutVisao(1, catalogo.campos.map { ColunaLayout(it.id) })

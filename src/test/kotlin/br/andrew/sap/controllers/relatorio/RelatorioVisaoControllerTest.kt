@@ -12,6 +12,8 @@ import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.verifyNoInteractions
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.springframework.http.MediaType
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
@@ -64,5 +66,48 @@ class RelatorioVisaoControllerTest {
             put("/relatorios/necessidade-producao/visoes/minha").principal(usuario).contentType(MediaType.APPLICATION_JSON)
                 .content("""{"colunas":[{"id":"xyz"}]}""")
         ).andExpect(status().isBadRequest).andExpect(jsonPath("$.erro").value("visao_invalida"))
+    }
+
+    private fun grava(json: String) = mvc.perform(
+        put("/relatorios/necessidade-producao/visoes/minha").principal(usuario).contentType(MediaType.APPLICATION_JSON).content(json)
+    )
+
+    private val calc = """{"id":"c_abcd1234","nome":"Saldo","formula":"{estoque} - {pedido}"%s}"""
+    private fun comCasas(valor: String?) = calc.format(if (valor == null) "" else ",\"casas\":$valor")
+    private val col = """[{"id":"estoque"},{"id":"c_abcd1234"}]"""
+
+    @Test
+    fun `elemento nulo em calculadas ou colunas e 400 visao_invalida, nunca 500`() {
+        grava("""{"colunas":$col,"calculadas":[null]}""").andExpect(status().isBadRequest).andExpect(jsonPath("$.erro").value("visao_invalida"))
+            .andExpect(jsonPath("$.mensagem").value(org.hamcrest.Matchers.containsString("calculadas[0]")))
+        grava("""{"colunas":[null,{"id":"estoque"}],"calculadas":[]}""").andExpect(status().isBadRequest).andExpect(jsonPath("$.erro").value("visao_invalida"))
+            .andExpect(jsonPath("$.mensagem").value(org.hamcrest.Matchers.containsString("colunas[0]")))
+        grava("""{"colunas":null,"calculadas":[]}""").andExpect(status().isBadRequest).andExpect(jsonPath("$.erro").value("visao_invalida"))
+        verifyNoInteractions(repo)
+    }
+
+    @Test
+    fun `casas so aceita inteiro 0 a 4 - fracao, texto, booleano e nulo sao 400 e ausente vale 2`() {
+        for (ruim in listOf("4.9", "2.0", "\"3\"", "true", "null", "5", "-1", "99999999999")) {
+            grava("""{"colunas":$col,"calculadas":[${comCasas(ruim)}]}""").andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.erro").value("visao_invalida"))
+        }
+        verifyNoInteractions(repo)
+
+        for (corpo in listOf(comCasas(null), comCasas("4"))) {
+            val resposta = grava("""{"colunas":$col,"calculadas":[$corpo]}""").andReturn().response
+            assertEquals(200, resposta.status, resposta.contentAsString)
+        }
+        val captor = argumentCaptor<RelatorioVisao>()
+        verify(repo, org.mockito.kotlin.times(2)).gravar(captor.capture(), eq(false))
+        assertEquals(2, com.fasterxml.jackson.databind.ObjectMapper().readTree(captor.firstValue.U_Config)["calculadas"][0]["casas"].asInt())
+        assertEquals(4, com.fasterxml.jackson.databind.ObjectMapper().readTree(captor.secondValue.U_Config)["calculadas"][0]["casas"].asInt())
+    }
+
+    @Test
+    fun `id e nome enormes nao voltam na mensagem`() {
+        val enorme = "x".repeat(5000)
+        val r = grava("""{"colunas":[],"calculadas":[{"id":"$enorme","nome":"$enorme","formula":"1"}]}""").andExpect(status().isBadRequest).andReturn()
+        assertTrue(r.response.contentAsString.length < 400, r.response.contentAsString.length.toString())
     }
 }

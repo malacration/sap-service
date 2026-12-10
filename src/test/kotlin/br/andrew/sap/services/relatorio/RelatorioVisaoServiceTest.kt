@@ -1,5 +1,6 @@
 package br.andrew.sap.services.relatorio
 
+import br.andrew.sap.model.relatorio.ColunaCalculada
 import br.andrew.sap.model.relatorio.ColunaLayout
 import br.andrew.sap.model.relatorio.LayoutVisao
 import br.andrew.sap.model.relatorio.RelatorioVisao
@@ -122,8 +123,69 @@ class RelatorioVisaoServiceTest {
         recusa(LayoutVisao(1, listOf(ColunaLayout("estoque", true, "vermelho"))), "Cor invalida")
         recusa(LayoutVisao(1, listOf(ColunaLayout("estoque", true, "#12345"))), "Cor invalida")
         recusa(LayoutVisao(1, listOf(ColunaLayout("estoque", true, "#12345G"))), "Cor invalida")
-        recusa(LayoutVisao(1, listOf(), listOf("x")), "calculadas")
         recusa(LayoutVisao(2, listOf()), "Versao")
+    }
+
+    private val saldo = ColunaCalculada("c_abcd1234", " Saldo ", "{estoque} - {pedido}", "#112233", 0)
+
+    @Test
+    fun `salva calculada com nome sem espacos e a coluna dela no layout`() {
+        val repo = mock<RelatorioVisaoRepositorio>()
+        service(repo).salvar(
+            relatorio, dono, null,
+            LayoutVisao(1, listOf(ColunaLayout("estoque"), ColunaLayout("c_abcd1234", false, "#AABBCC")), listOf(saldo)),
+        )
+
+        val captor = argumentCaptor<RelatorioVisao>()
+        verify(repo).gravar(captor.capture(), eq(false))
+        val config = mapper.readTree(captor.firstValue.U_Config)
+        assertEquals("Saldo", config["calculadas"][0]["nome"].asText())
+        assertEquals("{estoque} - {pedido}", config["calculadas"][0]["formula"].asText())
+        assertEquals(0, config["calculadas"][0]["casas"].asInt())
+        assertEquals("c_abcd1234", config["colunas"][1]["id"].asText())
+    }
+
+    @Test
+    fun `calculada precisa aparecer uma vez em colunas e formula ruim e recusada com o nome da coluna`() {
+        recusa(LayoutVisao(1, listOf(ColunaLayout("estoque")), listOf(saldo)), "precisa aparecer")
+        recusa(LayoutVisao(1, listOf(ColunaLayout("c_abcd1234"), ColunaLayout("c_abcd1234")), listOf(saldo)), "repetida")
+        recusa(LayoutVisao(1, listOf(ColunaLayout("c_outro123")), listOf()), "desconhecida")
+        recusa(LayoutVisao(1, listOf(ColunaLayout("c_abcd1234")), listOf(saldo.copy(formula = "{estoque} /"))), "Coluna calculada 'Saldo'")
+        recusa(LayoutVisao(1, listOf(ColunaLayout("c_abcd1234")), listOf(saldo.copy(formula = "{estoque} / 0"))), "divisão por zero")
+    }
+
+    @Test
+    fun `leitura devolve as calculadas, acrescenta a que faltar em colunas e descarta coluna de calculada removida`() {
+        val json = """{"v":1,"colunas":[{"id":"c_velha000","visivel":true},{"id":"pedido","visivel":false}],
+            "calculadas":[{"id":"c_abcd1234","nome":"Saldo","formula":"{estoque} - {pedido}","cor":null,"casas":2}]}"""
+
+        val resposta = service(salvo(json)).obter(relatorio, dono)
+
+        assertEquals(listOf("pedido") + ids.filter { it != "pedido" } + "c_abcd1234", resposta.layout.colunas.map { it.id })
+        assertTrue(resposta.layout.colunas.last().visivel)
+        assertEquals("Saldo", resposta.layout.calculadas.single().nome)
+    }
+
+    @Test
+    fun `config salva com elemento nulo ou casas invalida nao derruba a leitura - volta ao padrao`() {
+        val calc = """{"id":"c_abcd1234","nome":"Saldo","formula":"{estoque}","casas":%s}"""
+        for (json in listOf(
+            """{"v":1,"colunas":[null,{"id":"estoque"}],"calculadas":[]}""",
+            """{"v":1,"colunas":[],"calculadas":[null]}""",
+            """{"v":1,"colunas":[],"calculadas":[${calc.format("4.9")}]}""",
+            """{"v":1,"colunas":[],"calculadas":[${calc.format("null")}]}""",
+        )) {
+            val resposta = service(salvo(json)).obter(relatorio, dono)
+            assertFalse(resposta.salvo, json)
+            assertEquals(ids, resposta.layout.colunas.map { it.id })
+        }
+    }
+
+    @Test
+    fun `config da fase 1 sem calculadas continua legivel`() {
+        val resposta = service(salvo("""{"v":1,"colunas":[{"id":"estoque","visivel":false}],"calculadas":[]}""")).obter(relatorio, dono)
+        assertTrue(resposta.layout.calculadas.isEmpty())
+        assertFalse(resposta.layout.colunas.first().visivel)
     }
 
     @Test

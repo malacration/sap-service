@@ -1,6 +1,15 @@
 package br.andrew.sap.model.relatorio
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import com.fasterxml.jackson.annotation.JsonSetter
+import com.fasterxml.jackson.annotation.Nulls
+import com.fasterxml.jackson.core.JsonParser
+import com.fasterxml.jackson.core.JsonToken
+import com.fasterxml.jackson.core.exc.StreamReadException
+import com.fasterxml.jackson.databind.DeserializationContext
+import com.fasterxml.jackson.databind.JsonDeserializer
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize
+import com.fasterxml.jackson.databind.exc.MismatchedInputException
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.databind.PropertyNamingStrategies
 import com.fasterxml.jackson.databind.annotation.JsonNaming
@@ -45,11 +54,40 @@ interface CatalogoRelatorio {
 
 data class ColunaLayout(val id: String, val visivel: Boolean = true, val cor: String? = null)
 
-/** Config v1 como vai no U_Config. `calculadas` fica reservado para a fase de colunas calculadas. */
+/**
+ * Coluna calculada pelo usuario. A formula usa {idDaColuna} para referenciar campos QUANTIDADE do catalogo ou
+ * outras calculadas da mesma visao; o backend so valida, quem calcula e o front. Decimal da formula e sempre '.'.
+ */
+/** `casas` so aceita literal inteiro do JSON (4.9, "4", true e null nao viram 4/0); ausente = 2. */
+class CasasDeserializer : JsonDeserializer<Int>() {
+    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Int {
+        if (p.currentToken() != JsonToken.VALUE_NUMBER_INT) throw MismatchedInputException.from(p, Int::class.java, "casas deve ser um inteiro de 0 a 4")
+        return try { p.intValue } catch (e: StreamReadException) { throw MismatchedInputException.from(p, Int::class.java, "casas deve ser um inteiro de 0 a 4") }
+    }
+
+    /** Campo ausente (diferente de null explicito) vale o padrao. */
+    override fun getAbsentValue(ctxt: DeserializationContext): Int = 2
+
+    override fun getNullValue(ctxt: DeserializationContext): Int =
+        throw MismatchedInputException.from(ctxt.parser, Int::class.java, "casas nao pode ser nulo")
+}
+
+data class ColunaCalculada(
+    val id: String,
+    val nome: String,
+    val formula: String,
+    val cor: String? = null,
+    @param:JsonDeserialize(using = CasasDeserializer::class)
+    val casas: Int = 2,
+)
+
+/** Config v1 como vai no U_Config. Cada id de `calculadas` tambem aparece uma vez em `colunas` (ordem e visibilidade). */
 data class LayoutVisao(
     val v: Int = 1,
+    @param:JsonSetter(contentNulls = Nulls.FAIL)
     val colunas: List<ColunaLayout> = listOf(),
-    val calculadas: List<Any> = listOf(),
+    @param:JsonSetter(contentNulls = Nulls.FAIL)
+    val calculadas: List<ColunaCalculada> = listOf(),
 )
 
 data class CatalogoResposta(val id: String, val campos: List<CampoCatalogo>)
