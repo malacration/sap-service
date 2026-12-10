@@ -232,6 +232,22 @@ roles:
       actions: ["*"]
     - url: "/locais/search"
       actions: ["*"]
+    # Tela Relatorios > Necessidade de Producao: consulta, depositos, detalhe e o layout de colunas de cada usuario.
+    - url: "/relatorios/necessidade-producao"
+      actions: ["get"]
+    - url: "/relatorios/necessidade-producao/*"
+      actions: ["get"]
+    - url: "/relatorios/necessidade-producao/visoes/minha"
+      actions: ["get", "put", "delete"]
+
+  producao:
+    # Tela Relatorios > Necessidade de Producao: consulta, depositos, detalhe e o layout de colunas de cada usuario.
+    - url: "/relatorios/necessidade-producao"
+      actions: ["get"]
+    - url: "/relatorios/necessidade-producao/*"
+      actions: ["get"]
+    - url: "/relatorios/necessidade-producao/visoes/minha"
+      actions: ["get", "put", "delete"]
 
   logistica:
     # Tela Relatorios > Analise Pedidos. Permissao so de tela: nenhum endpoint atende esta URL.

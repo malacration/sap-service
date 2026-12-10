@@ -1,6 +1,6 @@
 package br.andrew.sap.model.logistica
 
-import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.annotation.JsonIgnore
 import java.math.BigDecimal
 
 /** Deposito que a tela oferece no filtro, ja agrupavel pela filial. */
@@ -15,9 +15,10 @@ data class DepositoNecessidade(
 /**
  * Uma linha da necessidade de producao. Todas as quantidades na unidade de estoque do item.
  *
- * aFabricar = estoque - pedido: negativo e o que falta produzir para atender o que ja foi pedido.
- * semPrevisao = vendido sem data de entrega: saldo de contrato de venda futura que ainda nao virou
- * pedido + o que falta entregar das notas de simples faturamento.
+ * semPrevisao = o que falta entregar das notas de simples faturamento; o saldo de contrato de venda
+ * futura e a coluna propria contratoVendaFutura. emProducao = ordens planejadas e liberadas;
+ * emCarregamento = pedido + nota de venda futura em ordem de carregamento Aberta (ja contados em
+ * pedido e semPrevisao: e uma fatia deles, nao se soma).
  */
 data class NecessidadeProducaoLinha(
     val itemCode: String,
@@ -33,14 +34,13 @@ data class NecessidadeProducaoLinha(
     val estoque: BigDecimal,
     val pedido: BigDecimal,
     val contratoVendaFutura: BigDecimal,
-    val simplesFaturamento: BigDecimal,
+    val semPrevisao: BigDecimal,
+    val emProducao: BigDecimal,
+    val emCarregamento: BigDecimal,
 ) {
-    // Nome fixo: pelo getter (getAFabricar) o Jackson serializaria "afabricar".
-    @get:JsonProperty("aFabricar")
-    val aFabricar: BigDecimal get() = estoque - pedido
-
-    @get:JsonProperty("semPrevisao")
-    val semPrevisao: BigDecimal get() = contratoVendaFutura + simplesFaturamento
+    /** Ordenacao padrao da tela (o menor primeiro e o que mais falta); fora do JSON. */
+    @get:JsonIgnore
+    val saldoParaPedido: BigDecimal get() = estoque - pedido
 }
 
 data class NecessidadeProducao(
@@ -54,11 +54,11 @@ data class NecessidadeProducao(
     val utilizacoesSimplesFaturamento: List<Int>,
 )
 
-/** O que se abre ao clicar numa coluna: a coluna Pedido ou a Sem previsao. */
-enum class DetalheNecessidade { PEDIDO, SEM_PREVISAO }
+/** O que se abre ao clicar numa coluna. */
+enum class DetalheNecessidade { PEDIDO, CONTRATO, SEM_PREVISAO, EM_PRODUCAO, EM_CARREGAMENTO }
 
 /** Origem de um documento do detalhe. */
-enum class TipoDocumentoNecessidade { PEDIDO, VENDA_FUTURA, SIMPLES_FATURAMENTO }
+enum class TipoDocumentoNecessidade { PEDIDO, VENDA_FUTURA, SIMPLES_FATURAMENTO, ORDEM_PRODUCAO }
 
 /**
  * Um documento por tras de uma celula da necessidade de producao, na unidade de estoque.
@@ -79,6 +79,8 @@ data class DocumentoNecessidade(
     val deposito: String?,
     val vendedor: String?,
     val contratoVendaFutura: Int?,
+    /** DocEntry da ordem de carregamento (so no detalhe de Em carregamento). */
+    val ordemCarregamento: Int? = null,
     val quantidade: BigDecimal,
     val entregue: BigDecimal,
     val emPedido: BigDecimal,
