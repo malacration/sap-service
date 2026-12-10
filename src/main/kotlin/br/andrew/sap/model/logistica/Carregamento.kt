@@ -1,5 +1,7 @@
 package br.andrew.sap.model.logistica
 
+import com.fasterxml.jackson.annotation.JsonAnyGetter
+import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
@@ -27,6 +29,22 @@ class Carregamento(
         //Quem fez e o que fez na ultima gravacao (cada versao fica no log do UDO).
         var U_usuario : String? = null
         var U_acao : String? = null
+        //Valor pago a transportadoras terceiras (diferente do frete faturado); base do relatorio de custo.
+        //null enviado de proposito limpa o campo no SAP; campo ausente nao mexe nele (ver limparCamposEnviadosComoNulo).
+        var U_custoFrete : Double? = null
+                set(valor) { field = valor; custoFreteEnviado = true }
+
+        @get:JsonIgnore
+        var custoFreteEnviado : Boolean = false
+                private set
+
+        //O custo so muda por /logistica: o salvar da ordem descarta o que o chamador mandou.
+        fun ignorarCustoFrete() { U_custoFrete = null; custoFreteEnviado = false }
+
+        //O PATCH omite null (NON_NULL): so este campo, quando o chamador mandou null de proposito, vai como null.
+        @get:JsonAnyGetter
+        val limparCamposEnviadosComoNulo : Map<String, Any?>
+                get() = if (custoFreteEnviado && U_custoFrete == null) mapOf("U_custoFrete" to null) else emptyMap()
 
         //Mesmo cuidado do CFOPCode em DocumentLines: nome fixado nos dois acessores, senao o
         //UpperCamelCase gera uma segunda propriedade ("Ord_CRG_LINHACollection").

@@ -79,6 +79,11 @@ abstract class DocumentLines(
     var LineTaxJurisdictions : List<LineTaxJurisdiction> = listOf()
 
 
+    //bost_Open/bost_Close, so leitura (setJson); nunca volta para o SAP: o mesmo cuidado de LineTaxJurisdictions.
+    @get:JsonIgnore
+    var LineStatus : String? = null
+
+
     @JsonIgnore
     var valorDesonerado : BigDecimal = BigDecimal(0)
 

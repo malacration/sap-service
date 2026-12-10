@@ -6,6 +6,7 @@ import br.andrew.sap.services.odbc.SqlResource
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /** Linha como o sap-odbc devolve (decimal vem como texto, data com hora) virando OrderSales da busca. */
@@ -32,6 +33,11 @@ class CarregamentoPedidosOdbcTest {
     private val sql = SqlResource.carregar("odbc/carregamento-pedidos.sql")
 
     @Test
+    fun `busca so oferece linha aberta de pedido aberto`() {
+        assertTrue(Regex("""AND c\."DocStatus" = 'O'\s+AND d\."LineStatus" = 'O'""").containsMatchIn(sql))
+    }
+
+    @Test
     fun `frete e filtro da tela, nao fixo em com frete`() {
         assertFalse(Regex("""TotalExpns"\s*>\s*0""").containsMatchIn(sql))
         assertEquals(listOf(1), CarregamentoService.sinaisFrete("com"))
@@ -50,5 +56,15 @@ class CarregamentoPedidosOdbcTest {
                 listOf(9), CarregamentoService.sinaisFrete(frete)!!)
             assertEquals(noSql, mapa.keys, frete)
         }
+    }
+
+    @Test
+    fun `data de lancamento da edicao sai no mesmo formato da busca`() {
+        fun pedido(docDate: Any?) = OData(linkedMapOf<String, Any?>("DocEntry" to 1, "DocNum" to 80563, "CardCode" to "C1", "DocDate" to docDate,
+            "BaseLine" to 0, "ItemCode" to "I", "Quantity" to "1")).tryGetValue<OrderSales>()
+        val m = br.andrew.sap.infrastructure.json.JacksonMappers.kotlin()
+        val lista = CarregamentoService.padronizarDocDate(listOf(pedido("20260929"), pedido("2026-09-29T00:00"), pedido("2026-09-29T00:00:00Z"), pedido(null)))
+        assertEquals(listOf("2026-09-29T00:00", "2026-09-29T00:00", "2026-09-29T00:00:00Z", null), lista.map { it.docDate })
+        assertTrue(m.writeValueAsString(lista[0]).contains("\"DocDate\":\"2026-09-29T00:00\""), m.writeValueAsString(lista[0]))
     }
 }
