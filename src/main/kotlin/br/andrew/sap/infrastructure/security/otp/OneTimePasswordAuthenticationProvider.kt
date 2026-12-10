@@ -12,7 +12,7 @@ class OneTimePasswordAuthenticationProvider : AuthenticationProvider {
         return authentication
     }
 
-    override fun supports(authentication: Class<*>?): Boolean {
+    override fun supports(authentication: Class<*>): Boolean {
         return true
     }
 }

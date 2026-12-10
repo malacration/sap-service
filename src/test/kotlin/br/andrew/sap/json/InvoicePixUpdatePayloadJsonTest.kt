@@ -1,10 +1,9 @@
 package br.andrew.sap.json
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.model.dto.InvoicePixUpdatePayload
 import br.andrew.sap.model.sap.documents.DocumentStatus
 import br.andrew.sap.model.sap.documents.base.Installment
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.KotlinModule
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -29,8 +28,7 @@ class InvoicePixUpdatePayloadJsonTest {
         }
         val payload = InvoicePixUpdatePayload.from(listOf(installment))
 
-        val json = ObjectMapper()
-            .registerModule(KotlinModule.Builder().build())
+        val json = JacksonMappers.kotlin()
             .writeValueAsString(payload)
 
         assertEquals(1, payload.DocumentInstallments.size)

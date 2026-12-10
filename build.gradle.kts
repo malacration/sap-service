@@ -1,9 +1,24 @@
-import javax.inject.Inject
+import org.jetbrains.kotlin.gradle.plugin.getKotlinPluginVersion
+
+// Build-time only: the dependency-check plugin classpath still pulls vulnerable releases of these
+// libraries (GitHub advisories, HIGH/MEDIUM). Raise them to the patched versions; nothing here goes
+// into the application jar.
+buildscript {
+	dependencies {
+		classpath(platform("com.fasterxml.jackson:jackson-bom:2.22.4"))
+		constraints {
+			classpath("com.google.guava:guava:33.8.0-jre")
+			classpath("org.jsoup:jsoup:1.24.1")
+			classpath("org.json:json:20260814")
+		}
+	}
+}
 
 plugins {
 	id("jacoco")
-	id("org.springframework.boot") version "3.5.16"
+	id("org.springframework.boot") version "4.2.0"
 	id("io.spring.dependency-management") version "1.1.7"
+	id("org.owasp.dependencycheck") version "13.0.0"
 	kotlin("jvm") version "2.4.21"
 	kotlin("plugin.spring") version "2.4.21"
 }
@@ -22,11 +37,23 @@ repositories {
 	mavenCentral()
 }
 
+dependencyCheck {
+	failBuildOnCVSS = 7.0f
+	failOnError = true
+	// CI runs dependencyCheckUpdate separately and analyzes with -PnvdAutoUpdate=false.
+	autoUpdate = findProperty("nvdAutoUpdate")?.toString()?.toBoolean() ?: true
+	skipTestGroups = false
+	formats = listOf("HTML", "JSON")
+	// So falsos positivos de CPE, cada um justificado no proprio arquivo.
+	suppressionFile = "config/dependency-check-suppressions.xml"
+	System.getenv("NVD_API_KEY")?.takeIf { it.isNotBlank() }?.let { nvd.apiKey = it }
+}
+
 dependencies {
 	implementation("com.aventrix.jnanoid:jnanoid:2.0.0")
 
 	implementation("org.springframework.boot:spring-boot-starter")
-	implementation("org.springframework.boot:spring-boot-starter-web"){
+	implementation("org.springframework.boot:spring-boot-starter-webmvc"){
 		exclude("commons-logging")
 	}
     implementation("org.springframework.boot:spring-boot-starter-websocket")
@@ -36,10 +63,18 @@ dependencies {
 	implementation("org.springframework.boot:spring-boot-starter-data-redis")
 	implementation("org.springframework.boot:spring-boot-starter-mail")
 	implementation("org.springframework.boot:spring-boot-starter-thymeleaf")
+	// Boot 4: RestTemplateBuilder/RestClient auto-config moved to its own module.
+	implementation("org.springframework.boot:spring-boot-starter-restclient")
 
-	// springdoc 2.8.x e a linha compativel com Boot 3.5 (3.x exige Boot 4).
-	// springdoc-openapi-ui 1.x (Boot 2) removido: nao era usado e duplicava swagger-ui.
-	implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:2.8.17")
+	// springdoc 3.x e a linha compativel com Boot 4.
+	// Producao serve so o /v3/api-docs (starter -api): o swagger-ui 5.x embute DOMPurify < 3.5.1
+	// (CVE-2026-144292) e nao ha release corrigido. A UI entra apenas no bootRun local com
+	// -PswaggerUi=true; fica fora do bootJar e das configuracoes que o dependency-check analisa
+	// (developmentOnly tambem e analisado, por isso o controle por propriedade).
+	implementation("org.springdoc:springdoc-openapi-starter-webmvc-api:3.2.1")
+	if (findProperty("swaggerUi")?.toString()?.toBoolean() == true) {
+		developmentOnly("org.springdoc:springdoc-openapi-starter-webmvc-ui:3.2.1")
+	}
 
 	implementation("io.jsonwebtoken:jjwt-api:0.12.7")
 	implementation("io.jsonwebtoken:jjwt-impl:0.12.7")
@@ -52,29 +87,22 @@ dependencies {
 	//implementation("org.springframework.boot:spring-boot-starter-log4j2")
 	implementation("biz.paluch.logging:logstash-gelf:1.15.1")
 
+	// Boot 4: a auto-config do tracing saiu do actuator para um modulo proprio (cria o brave.Tracer).
+	implementation("org.springframework.boot:spring-boot-micrometer-tracing-brave")
 	implementation("io.micrometer:micrometer-tracing-bridge-brave")
 	implementation("com.github.ben-manes.caffeine:caffeine")
 
 
-	// Versoes do Jackson 2 gerenciadas pelo BOM do Boot (antes fixadas em 2.16/2.18 misturadas).
-	implementation("com.fasterxml.jackson.module:jackson-module-kotlin")
-	implementation("com.fasterxml.jackson.datatype:jackson-datatype-jsr310")
-	implementation("com.fasterxml.jackson.core:jackson-databind")
+	// Jackson 3 (tools.jackson.*), versoes gerenciadas pelo BOM do Boot 4. java.time ja vem no databind 3.
+	// As anotacoes continuam em com.fasterxml.jackson.annotation (jackson-annotations 2.x compartilhado).
+	implementation("tools.jackson.core:jackson-databind")
+	implementation("tools.jackson.module:jackson-module-kotlin")
+	implementation("tools.jackson.dataformat:jackson-dataformat-yaml")
 	implementation("org.jetbrains.kotlin:kotlin-reflect")
 
 	implementation("org.jetbrains.kotlin:kotlin-stdlib")
 
 	developmentOnly("org.springframework.boot:spring-boot-devtools")
-
-	//** - SOAP
-	implementation("org.apache.axis:axis:1.7.9")
-	implementation("org.apache.axis:axis-jaxrpc:1.4")
-	implementation("org.apache.axis:axis-saaj:1.4")
-	implementation("axis:axis-wsdl4j:1.5.1")
-	implementation("javax.xml:jaxrpc-api:1.1")
-	implementation("commons-discovery:commons-discovery:0.5"){
-		exclude("commons-logging")
-	}
 
 	implementation("org.apache.commons:commons-lang3:3.20.0")
 	implementation("org.apache.commons:commons-text:1.15.0")
@@ -96,40 +124,25 @@ dependencies {
 }
 
 
-val wsdlDir = "$projectDir/src/generated/java"
-
-// Gradle 9 removeu Project.javaexec; ExecOperations e o substituto oficial.
-interface InjectedExecOps {
-	@get:Inject
-	val execOps: ExecOperations
-}
-
-tasks.register("import-ws") {
-	val packgePrefix = "br.andrew.sap"
-	val injected = project.objects.newInstance<InjectedExecOps>()
-	fileTree("src/main/resources/wsdl").forEach{ file ->
-		doLast {
-			injected.execOps.javaexec {
-				mainClass.set("org.apache.axis.wsdl.WSDL2Java")
-//				configurations.implementation.get().isCanBeResolved = true
-				classpath = files(
-					configurations.runtimeClasspath.get().files,
-//					configurations.implementation.get().files,
-					configurations.annotationProcessor.get().files
-				)
-				args = listOf("-o","$wsdlDir", "-p","$packgePrefix.${file.name}", file.absolutePath,)
-			}
+// O plugin Kotlin cria a kotlinAbiValidationCompatClasspath (validacao de ABI, nao usada aqui) com
+// kotlin-build-tools-impl "strictly 2.4.0", versao com CVE-2026-53914 (corrigida na 2.4.20). Nao vai
+// para o jar, mas o dependency-check analisa a configuracao; alinhamos com o compilador do projeto.
+configurations.matching { it.name == "kotlinAbiValidationCompatClasspath" }.configureEach {
+	resolutionStrategy.dependencySubstitution {
+		listOf("kotlin-build-tools-impl", "kotlin-build-tools-cri-impl", "kotlin-compiler-runner").forEach {
+			substitute(module("org.jetbrains.kotlin:$it"))
+				.using(module("org.jetbrains.kotlin:$it:${getKotlinPluginVersion()}"))
+				.because("CVE-2026-53914: build tools < 2.4.20")
 		}
 	}
 }
 
 tasks.withType<Test> {
-	dependsOn(tasks.named("import-ws"))
 	useJUnitPlatform()
 }
 
 tasks.named("jacocoTestReport", JacocoReport::class) {
-	dependsOn(tasks.named("import-ws"),tasks.withType<Test>())
+	dependsOn(tasks.withType<Test>())
 	group = "Reporting"
 	reports {
 		html.required.set(true)
@@ -153,18 +166,6 @@ tasks.named("jacocoTestReport", JacocoReport::class) {
 }
 
 
-tasks.named("assemble") {
-	dependsOn(tasks.named("import-ws"))
-}
-
-tasks.named("compileKotlin") {
-	dependsOn(tasks.named("import-ws"))
-}
-
-tasks.buildDependents {
-	dependsOn(tasks.named("import-ws"))
-}
-
 kotlin {
 	compilerOptions {
 		freeCompilerArgs.addAll("-Xjsr305=strict")
@@ -172,20 +173,3 @@ kotlin {
 }
 
 
-configurations.all {
-	resolutionStrategy {
-		eachDependency {
-			if (requested.group == "org.apache.axis") {
-				useVersion("1.4")
-			}
-		}
-	}
-}
-
-sourceSets {
-	main {
-		java {
-			srcDirs(wsdlDir)
-		}
-	}
-}

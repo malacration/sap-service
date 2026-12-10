@@ -1,5 +1,7 @@
 package br.andrew.sap.services.fiscal
 
+import br.andrew.sap.infrastructure.json.asTextJackson2
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.model.fiscal.CategoriaDocumentoLote
 import br.andrew.sap.model.fiscal.FormaPagamentoLote
 import br.andrew.sap.model.fiscal.StatusSapNota
@@ -13,7 +15,6 @@ import br.andrew.sap.services.documents.DownPaymentService
 import br.andrew.sap.services.documents.InvoiceService
 import br.andrew.sap.services.odbc.OdbcClient
 import br.andrew.sap.services.odbc.SqlResource
-import com.fasterxml.jackson.databind.ObjectMapper
 import jakarta.annotation.PreDestroy
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
@@ -64,7 +65,7 @@ class NotaFiscalLoteFormaPagamentoService(
 ) {
 
     private val logger = LoggerFactory.getLogger(NotaFiscalLoteFormaPagamentoService::class.java)
-    private val json = ObjectMapper()
+    private val json = JacksonMappers.plain()
 
     // Um pool so para todas as trocas, nao um por requisicao: o prazo devolve a resposta mas nao
     // corta um PATCH pendurado (sem timeout de leitura no Service Layer), e com pool por requisicao
@@ -375,7 +376,7 @@ class NotaFiscalLoteFormaPagamentoService(
     private fun mensagemSap(t: Throwable): String? {
         val http = t as? HttpStatusCodeException ?: return null
         return runCatching {
-            json.readTree(http.responseBodyAsString).path("error").path("message").path("value").asText()
+            json.readTree(http.responseBodyAsString).path("error").path("message").path("value").asTextJackson2()
         }.getOrNull()?.takeIf { it.isNotBlank() }
     }
 

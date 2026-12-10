@@ -11,7 +11,7 @@ import br.andrew.sap.model.relatorio.TipoCampo
 import br.andrew.sap.model.relatorio.Visibilidade
 import br.andrew.sap.model.relatorio.Visibilidade.PRIVADA
 import br.andrew.sap.model.relatorio.Visibilidade.PUBLICA
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -23,7 +23,7 @@ import org.junit.jupiter.api.assertThrows
 import org.springframework.http.HttpStatus
 
 class RelatorioVisaoServiceTest {
-    private val mapper = jacksonObjectMapper()
+    private val mapper = JacksonMappers.kotlin()
     private val rel = "necessidade-producao"
     private val repo = RepositorioEmMemoria()
     private val padroes = PadroesEmMemoria()

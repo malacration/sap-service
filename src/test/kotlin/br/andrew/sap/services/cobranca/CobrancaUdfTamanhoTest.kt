@@ -1,17 +1,16 @@
 package br.andrew.sap.services.cobranca
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.infrastructure.create.udo.CobrancaConfiguration
 import br.andrew.sap.model.entity.DbType
 import br.andrew.sap.model.entity.FieldMd
-import com.fasterxml.jackson.databind.json.JsonMapper
-import com.fasterxml.jackson.module.kotlin.kotlinModule
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class CobrancaUdfTamanhoTest {
 
-    private val mapper = JsonMapper.builder().addModule(kotlinModule()).build()
+    private val mapper = JacksonMappers.kotlin()
 
     @Test
     fun `db_Numeric sem size nao manda Size pro SAP - foi essa omissao que criou o SMALLINT`() {

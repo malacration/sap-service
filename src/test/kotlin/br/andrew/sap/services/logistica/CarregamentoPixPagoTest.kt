@@ -1,8 +1,8 @@
 package br.andrew.sap.services.logistica
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.services.odbc.OdbcClient
 import br.andrew.sap.services.odbc.QueryResponse
-import com.fasterxml.jackson.databind.ObjectMapper
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -72,7 +72,7 @@ class CarregamentoPixPagoTest {
 
     @Test
     fun `abatimento vai para o SAP com DocEntry e valor bruto`() {
-        val json = ObjectMapper().writeValueAsString(CarregamentoService.abatimentoDoPix(PixPagoDoPedido(6450, 6450, BigDecimal("3240.00"))))
+        val json = JacksonMappers.plain().writeValueAsString(CarregamentoService.abatimentoDoPix(PixPagoDoPedido(6450, 6450, BigDecimal("3240.00"))))
 
         assertTrue(json.contains("\"DocEntry\":6450"), json)
         assertTrue(json.contains("\"GrossAmountToDraw\":3240.00"), json)

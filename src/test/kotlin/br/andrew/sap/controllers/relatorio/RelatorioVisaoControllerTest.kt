@@ -6,8 +6,7 @@ import br.andrew.sap.services.relatorio.NecessidadeProducaoCatalogo
 import br.andrew.sap.services.relatorio.PadroesEmMemoria
 import br.andrew.sap.services.relatorio.RelatorioVisaoService
 import br.andrew.sap.services.relatorio.RepositorioEmMemoria
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import org.hamcrest.Matchers.containsString
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -27,7 +26,7 @@ class RelatorioVisaoControllerTest {
     private val repo = RepositorioEmMemoria()
     private val padroes = PadroesEmMemoria()
     private fun mvc(ativo: Boolean = true) = MockMvcBuilders.standaloneSetup(
-        RelatorioVisaoController(RelatorioVisaoService(repo, padroes, listOf(NecessidadeProducaoCatalogo()), jacksonObjectMapper(), ativo))
+        RelatorioVisaoController(RelatorioVisaoService(repo, padroes, listOf(NecessidadeProducaoCatalogo()), JacksonMappers.kotlin(), ativo))
     ).build()
 
     private val mvc = mvc()
@@ -35,7 +34,7 @@ class RelatorioVisaoControllerTest {
     private val joao = User("8", "Joao", UserOriginEnum.EmployeesInfo, "joao", bussinesPlace = listOf())
     private val admin = User("9", "Admin", UserOriginEnum.EmployeesInfo, "admin", bussinesPlace = listOf(), roles = listOf("admin"))
     private val base = "/relatorios/necessidade-producao/visoes"
-    private val json = ObjectMapper()
+    private val json = JacksonMappers.plain()
 
     private fun ResultActions.corpo() = json.readTree(andReturn().response.contentAsString)
 
@@ -229,7 +228,7 @@ class RelatorioVisaoControllerTest {
     @Test
     fun `CORS - o header X-Visoes-Truncada e exposto para a origem permitida`() {
         val cors = br.andrew.sap.infrastructure.security.CorsConfig(listOf("https://app.exemplo.com.br"))
-        val comCors = MockMvcBuilders.standaloneSetup(RelatorioVisaoController(RelatorioVisaoService(repo, padroes, listOf(NecessidadeProducaoCatalogo()), jacksonObjectMapper(), true)))
+        val comCors = MockMvcBuilders.standaloneSetup(RelatorioVisaoController(RelatorioVisaoService(repo, padroes, listOf(NecessidadeProducaoCatalogo()), JacksonMappers.kotlin(), true)))
             .addFilters<org.springframework.test.web.servlet.setup.StandaloneMockMvcBuilder>(
                 org.springframework.web.filter.CorsFilter(
                     org.springframework.web.cors.UrlBasedCorsConfigurationSource().also { it.registerCorsConfiguration("/**", cors.getCorsConfig()) }

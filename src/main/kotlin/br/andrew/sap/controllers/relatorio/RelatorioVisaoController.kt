@@ -12,8 +12,8 @@ import br.andrew.sap.model.relatorio.VisaoResposta
 import br.andrew.sap.services.relatorio.Ator
 import br.andrew.sap.services.relatorio.RelatorioVisaoException
 import br.andrew.sap.services.relatorio.RelatorioVisaoService
-import com.fasterxml.jackson.databind.JsonMappingException
-import com.fasterxml.jackson.databind.exc.MismatchedInputException
+import tools.jackson.databind.DatabindException
+import tools.jackson.databind.exc.MismatchedInputException
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.http.converter.HttpMessageNotReadableException
@@ -91,8 +91,8 @@ class RelatorioVisaoController(private val service: RelatorioVisaoService) {
     /** JSON que nao vira o corpo esperado (elemento nulo, casas nao inteiro, enum desconhecido...): mesmo corpo de erro, apontando o campo. */
     @ExceptionHandler(HttpMessageNotReadableException::class)
     fun onCorpoInvalido(ex: HttpMessageNotReadableException): ResponseEntity<Map<String, String?>> {
-        val causa = ex.cause as? JsonMappingException
-        val onde = causa?.path?.joinToString("") { if (it.fieldName != null) "." + it.fieldName else "[" + it.index + "]" }?.removePrefix(".")
+        val causa = ex.cause as? DatabindException
+        val onde = causa?.path?.joinToString("") { if (it.propertyName != null) "." + it.propertyName else "[" + it.index + "]" }?.removePrefix(".")
         val detalhe = (causa as? MismatchedInputException)?.originalMessage?.takeIf { it.length <= 120 }
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(
             mapOf("erro" to "visao_invalida", "mensagem" to "Visao invalida" + (onde?.let { " em $it" } ?: "") + (detalhe?.let { ": $it" } ?: ".")),

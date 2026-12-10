@@ -1,13 +1,12 @@
 package br.andrew.sap.model.imposto
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.model.sap.tax.SalesTaxAuthorities
 import br.andrew.sap.model.forca.PedidoVenda
 import br.andrew.sap.model.impostos.PrecoUnitarioComDesoneracao
 import br.andrew.sap.services.ComissaoServiceMock
 import br.andrew.sap.services.stock.ItemsService
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.KotlinModule
-import com.fasterxml.jackson.module.kotlin.jacksonTypeRef
+import tools.jackson.module.kotlin.jacksonTypeRef
 import org.junit.jupiter.api.Assertions
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.mock
@@ -110,7 +109,7 @@ class PrecoUnitarioComDesoneracaoTest {
     val json = "{\"dataEntraga\":\"2023-05-08\",\"observacao\":\"CLIENTE RETIRA.\",\"idCliente\":\"CLI0000297\",\"desconto\":0,\"produtos\":[{\"precoUnitario\":77.83,\"idProduto\":\"PAC0000069\",\"desconto\":8.0023641,\"valorTabela\":84.6,\"quantidade\":6},{\"precoUnitario\":93.53,\"idProduto\":\"PAC0000138\",\"desconto\":7.0093458,\"valorTabela\":100.58,\"quantidade\":10}],\"idCondicaoPagamento\":-2,\"frete\":0,\"idEmpresa\":11,\"tipoPedido\":9,\"codVendedor\":55,\"idPedido\":234,\"idFormaPagamento\":\"AVISTA\"}"
     @Test
     fun pedidoDesonerado(){
-        val mapper = ObjectMapper().registerModule(KotlinModule.Builder().build())
+        val mapper = JacksonMappers.kotlin()
         val pedidoBase = mapper.readValue(json, jacksonTypeRef<PedidoVenda>()).also { it.produtos.forEach { it.listapreco = 5 } }
         val orderBase = pedidoBase.getOrder(mock(ItemsService::class.java), ComissaoServiceMock.get())
 

@@ -1,5 +1,6 @@
 package br.andrew.sap.services.logistica
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.model.logistica.DetalheNecessidade
 import br.andrew.sap.model.logistica.TipoDocumentoNecessidade
 import br.andrew.sap.services.odbc.OdbcClient
@@ -586,7 +587,7 @@ class NecessidadeProducaoServiceTest {
 class NecessidadeProducaoJsonTest {
     @Test
     fun `json da linha traz as colunas novas e nao tem a fabricar`() {
-        val json = com.fasterxml.jackson.module.kotlin.jacksonObjectMapper().writeValueAsString(
+        val json = JacksonMappers.kotlin().writeValueAsString(
             br.andrew.sap.model.logistica.NecessidadeProducaoLinha(
                 "PAC1", "P", null, null, null, null, null, BigDecimal("10"), BigDecimal("15"), BigDecimal("1"),
                 BigDecimal("2"), BigDecimal("3"), BigDecimal("4"),

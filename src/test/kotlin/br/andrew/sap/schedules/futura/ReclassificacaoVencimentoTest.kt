@@ -1,10 +1,10 @@
 package br.andrew.sap.schedules.futura
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import JournalEntry
 import br.andrew.sap.infrastructure.odata.OData
 import br.andrew.sap.model.sap.documents.Invoice
 import br.andrew.sap.services.documents.DownPaymentService
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -43,7 +43,7 @@ class ReclassificacaoVencimentoTest {
 
         assertEquals("2027-01-16", lancamento.DueDate)
         assertTrue(lancamento.journalEntryLines.all { it.DueDate == "2027-01-16" })
-        val json = jacksonObjectMapper().writeValueAsString(lancamento)
+        val json = JacksonMappers.kotlin().writeValueAsString(lancamento)
         assertTrue(json.contains("\"DueDate\":\"2027-01-16\""), json)
     }
 
@@ -56,7 +56,7 @@ class ReclassificacaoVencimentoTest {
         assertEquals("2026-08-20", lancamento.DueDate)
         assertTrue(lancamento.journalEntryLines.isNotEmpty())
         assertTrue(lancamento.journalEntryLines.all { it.DueDate == "2026-08-20" })
-        val json = jacksonObjectMapper().writeValueAsString(lancamento)
+        val json = JacksonMappers.kotlin().writeValueAsString(lancamento)
         assertTrue(json.contains("\"DueDate\":\"2026-08-20\""), json)
     }
 
@@ -67,7 +67,7 @@ class ReclassificacaoVencimentoTest {
 
         val lancamento = OData().mapper.readValue(doSap, JournalEntry::class.java)
 
-        assertFalse(jacksonObjectMapper().writeValueAsString(lancamento).contains("DueDate"))
+        assertFalse(JacksonMappers.kotlin().writeValueAsString(lancamento).contains("DueDate"))
     }
 
     @Test
@@ -79,7 +79,7 @@ class ReclassificacaoVencimentoTest {
 
         assertEquals("2026-08-20", lancamento.DueDate)
         assertTrue(lancamento.journalEntryLines.all { it.DueDate == "2026-08-20" })
-        val json = jacksonObjectMapper().writeValueAsString(lancamento)
+        val json = JacksonMappers.kotlin().writeValueAsString(lancamento)
         assertTrue(json.contains("\"DueDate\":\"2026-08-20\""), json)
         assertFalse(json.contains("2026-06-08"), json)
     }

@@ -3,8 +3,8 @@ package br.andrew.sap.schedules.futura
 import br.andrew.sap.model.sap.documents.Invoice
 import br.andrew.sap.model.transaction.TransactionCodeTypes
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
-import com.fasterxml.jackson.databind.PropertyNamingStrategies
-import com.fasterxml.jackson.databind.annotation.JsonNaming
+import tools.jackson.databind.PropertyNamingStrategies
+import tools.jackson.databind.annotation.JsonNaming
 
 /**
  * Memo do lancamento de reclassificacao de uma entrega. Junto com o Ref1 (DocNum) e a chave que

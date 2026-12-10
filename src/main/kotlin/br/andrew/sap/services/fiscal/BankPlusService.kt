@@ -1,5 +1,6 @@
 package br.andrew.sap.services.fiscal
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.infrastructure.configurations.CacheConfig
 import br.andrew.sap.infrastructure.configurations.fiscal.BankPlusEnvrioment
 import br.andrew.sap.model.bankplus.Boleto
@@ -26,10 +27,13 @@ class BankPlusService(val envrioment: BankPlusEnvrioment, val restTemplate: Rest
     // nao tem timeout de leitura. Os outros fluxos seguem sem prazo DE PROPOSITO: a baixa de Pix
     // (AccountsReceivableService) lista os boletos para cancelar depois do pagamento e engole a
     // falha; desistir em 60s ali deixaria boleto ativo de parcela ja paga.
-    private val leitura = RestTemplate(SimpleClientHttpRequestFactory().also {
-        it.setConnectTimeout(Duration.ofSeconds(10))
-        it.setReadTimeout(Duration.ofSeconds(timeoutLeitura))
-    }).also { it.interceptors.addAll(restTemplate.interceptors) }
+    private val leitura = RestTemplate(JacksonMappers.restTemplateConverters()).also {
+        it.requestFactory = SimpleClientHttpRequestFactory().also { f ->
+            f.setConnectTimeout(Duration.ofSeconds(10))
+            f.setReadTimeout(Duration.ofSeconds(timeoutLeitura))
+        }
+        it.interceptors.addAll(restTemplate.interceptors)
+    }
 
     private val logger = LoggerFactory.getLogger(BankPlusService::class.java)
     private fun cliente(comPrazo: Boolean) = if (comPrazo) leitura else restTemplate

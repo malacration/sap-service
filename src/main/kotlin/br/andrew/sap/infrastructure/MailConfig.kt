@@ -1,12 +1,11 @@
 package br.andrew.sap.infrastructure
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.model.sap.cadastro.SalePerson
 import br.andrew.sap.services.integracao.From
 import br.andrew.sap.services.integracao.EmailAdrres
 import br.andrew.sap.services.integracao.MailService
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.KotlinModule
-import com.fasterxml.jackson.module.kotlin.jacksonTypeRef
+import tools.jackson.module.kotlin.jacksonTypeRef
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Configuration
 
@@ -17,7 +16,7 @@ class MailConfig(@Value("\${mail.list:[{ \"email\": \"windson@windson\", \"name\
 
 
     init {
-        val mapper = ObjectMapper().registerModule(KotlinModule.Builder().build())
+        val mapper = JacksonMappers.kotlin()
         val lista = mapper.readValue(mail, jacksonTypeRef<List<EmailAdrres>>())
         lista.firstOrNull()?.let { SalePerson.emailDefault = it.email }
         lista.find { it.type == From.COMERCIAL }?.let { SalePerson.emailDefault = it.email }

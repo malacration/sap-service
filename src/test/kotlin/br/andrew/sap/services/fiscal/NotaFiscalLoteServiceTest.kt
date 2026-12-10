@@ -1,5 +1,6 @@
 package br.andrew.sap.services.fiscal
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.model.bankplus.Boleto
 import br.andrew.sap.model.fiscal.NotaFiscalLoteArquivo
 import br.andrew.sap.model.fiscal.NotaFiscalLoteFiltro
@@ -640,7 +641,7 @@ class NotaFiscalLoteServiceTest {
     fun `o JSON da listagem nao leva a chave interna`() {
         // a tela tem getter `chave`; um campo `chave` no JSON quebrava o Object.assign e a lista vinha vazia
         val n = servico(odbc(nota(10, 501))).listar(NotaFiscalLoteFiltro(), PageRequest.of(0, 20)).content.single()
-        val json = com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(n)
+        val json = JacksonMappers.plain().writeValueAsString(n)
         assertFalse(json.contains("\"chave\""), json)
         assertTrue(json.contains("\"tipo\":\"NF\""), json)
     }

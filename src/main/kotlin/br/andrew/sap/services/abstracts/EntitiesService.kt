@@ -29,7 +29,7 @@ open abstract class EntitiesService<T>(protected val env: SapEnvrioment,
         return restT
     }
 
-    protected fun <R> exchangeWithValidSession(
+    protected fun <R : Any> exchangeWithValidSession(
         responseType: Class<R>,
         requestBuilder: (Session) -> RequestEntity<*>
     ) = authService.executeWithValidSession(env.getLogin()) { session ->
@@ -60,6 +60,36 @@ open abstract class EntitiesService<T>(protected val env: SapEnvrioment,
                 .header("cookie", session.cookieHeader())
                 .body(entry)
         }.body
+    }
+
+    /** Le o registro e o ETag do Service Layer (null se o SAP nao mandar o header). */
+    fun getByIdComEtag(id: Int, select: String? = null): Pair<OData, String?> {
+        val resposta = exchangeWithValidSession(OData::class.java) { session ->
+            RequestEntity
+                .get(env.host+this.path()+"($id)"+(select?.let { "?\$select=$it" } ?: ""))
+                .header("cookie", session.cookieHeader())
+                .build()
+        }
+        return (resposta.body ?: OData()) to resposta.headers.eTag
+    }
+
+    /**
+     * PATCH condicional (If-Match = ETag lido antes). false = 412: o registro mudou depois da leitura (outra
+     * instancia/usuario), nada foi gravado. Sem ETag grava sem condicao, como o update.
+     */
+    fun updateIfMatch(entry: Any, id: String, etag: String?): Boolean {
+        return try {
+            exchangeWithValidSession(OData::class.java) { session ->
+                val requisicao = RequestEntity
+                    .patch(env.host+this.path()+"($id)")
+                    .header("cookie", session.cookieHeader())
+                if (etag != null) requisicao.header("If-Match", etag)
+                requisicao.body(entry)
+            }
+            true
+        } catch (e: HttpClientErrorException) {
+            if (e.statusCode.value() == 412) false else throw e
+        }
     }
 
     /**

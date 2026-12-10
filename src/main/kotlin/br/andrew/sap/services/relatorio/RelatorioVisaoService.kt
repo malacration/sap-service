@@ -11,7 +11,6 @@ import br.andrew.sap.model.relatorio.VisaoCompleta
 import br.andrew.sap.model.relatorio.VisaoInfo
 import br.andrew.sap.model.relatorio.VisaoResposta
 import br.andrew.sap.model.relatorio.Visibilidade
-import com.fasterxml.jackson.databind.ObjectMapper
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.http.HttpStatus
@@ -22,6 +21,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import tools.jackson.databind.ObjectMapper
 
 class RelatorioVisaoException(val status: HttpStatus, val erro: String, override val message: String) : RuntimeException(message)
 

@@ -1,8 +1,8 @@
 package br.andrew.sap.services.relatorio
 
 import br.andrew.sap.model.relatorio.ColunaCalculada
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
+import br.andrew.sap.infrastructure.json.JacksonMappers
+import tools.jackson.databind.JsonNode
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DynamicTest
@@ -16,15 +16,15 @@ import org.junit.jupiter.api.assertThrows
  * os vetores entregues ao front sao coerentes com a especificacao.
  */
 class FormulaVetoresTest {
-    private val raiz: JsonNode = ObjectMapper().readTree(javaClass.getResourceAsStream("/formulas/vetores.json"))
+    private val raiz: JsonNode = JacksonMappers.plain().readTree(javaClass.getResourceAsStream("/formulas/vetores.json"))
     private val catalogo = NecessidadeProducaoCatalogo()
 
-    private fun calculadas(caso: JsonNode) = caso["calculadas"].map {
+    private fun calculadas(caso: JsonNode) = caso["calculadas"].values().map {
         ColunaCalculada(it["id"].asText(), it["nome"].asText(), it["formula"].asText())
     }
 
     @TestFactory
-    fun validacao(): List<DynamicTest> = raiz["validacao"].map { caso ->
+    fun validacao(): List<DynamicTest> = raiz["validacao"].values().map { caso ->
         dynamicTest(caso["descricao"].asText()) {
             if (caso["valido"].asBoolean()) {
                 assertEquals(caso["calculadas"].size(), ColunasCalculadasValidador.validar(calculadas(caso), catalogo).size)
@@ -38,7 +38,7 @@ class FormulaVetoresTest {
     private class ErroLinha(val codigo: String) : RuntimeException(codigo)
 
     @TestFactory
-    fun nomes(): List<DynamicTest> = raiz["nomes"].map { caso ->
+    fun nomes(): List<DynamicTest> = raiz["nomes"].values().map { caso ->
         dynamicTest(caso["descricao"].asText() + " [" + caso["nome"].asText().trim() + "]") {
             val c = listOf(ColunaCalculada("c_abcd1234", caso["nome"].asText(), "1"))
             if (caso["valido"].asBoolean()) ColunasCalculadasValidador.validar(c, catalogo)
@@ -67,7 +67,7 @@ class FormulaVetoresTest {
     }
 
     @TestFactory
-    fun avaliacao(): List<DynamicTest> = raiz["avaliacao"].map { caso ->
+    fun avaliacao(): List<DynamicTest> = raiz["avaliacao"].values().map { caso ->
         dynamicTest(caso["descricao"].asText()) {
             val colunas = calculadas(caso).associateBy { it.id }
             ColunasCalculadasValidador.validar(colunas.values.toList(), catalogo)

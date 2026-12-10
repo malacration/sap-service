@@ -3,16 +3,16 @@ package br.andrew.sap.model.relatorio
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonSetter
 import com.fasterxml.jackson.annotation.Nulls
-import com.fasterxml.jackson.core.JsonParser
-import com.fasterxml.jackson.core.JsonToken
-import com.fasterxml.jackson.core.exc.StreamReadException
-import com.fasterxml.jackson.databind.DeserializationContext
-import com.fasterxml.jackson.databind.JsonDeserializer
-import com.fasterxml.jackson.databind.annotation.JsonDeserialize
-import com.fasterxml.jackson.databind.exc.MismatchedInputException
 import com.fasterxml.jackson.annotation.JsonInclude
-import com.fasterxml.jackson.databind.PropertyNamingStrategies
-import com.fasterxml.jackson.databind.annotation.JsonNaming
+import tools.jackson.core.JsonParser
+import tools.jackson.core.JsonToken
+import tools.jackson.core.exc.StreamReadException
+import tools.jackson.databind.DeserializationContext
+import tools.jackson.databind.PropertyNamingStrategies
+import tools.jackson.databind.ValueDeserializer
+import tools.jackson.databind.annotation.JsonDeserialize
+import tools.jackson.databind.annotation.JsonNaming
+import tools.jackson.databind.exc.MismatchedInputException
 
 /**
  * Visao de um relatorio (hoje so a personal de cada usuario: colunas visiveis, ordem e cor), guardada no
@@ -55,7 +55,7 @@ interface CatalogoRelatorio {
 data class ColunaLayout(val id: String, val visivel: Boolean = true, val cor: String? = null)
 
 /** `casas` so aceita literal inteiro do JSON (4.9, "4", true e null nao viram 4/0); ausente = 2. */
-class CasasDeserializer : JsonDeserializer<Int>() {
+class CasasDeserializer : ValueDeserializer<Int>() {
     override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Int {
         if (p.currentToken() != JsonToken.VALUE_NUMBER_INT) throw MismatchedInputException.from(p, Int::class.java, "casas deve ser um inteiro de 0 a 4")
         return try { p.intValue } catch (e: StreamReadException) { throw MismatchedInputException.from(p, Int::class.java, "casas deve ser um inteiro de 0 a 4") }
