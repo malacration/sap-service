@@ -54,10 +54,6 @@ interface CatalogoRelatorio {
 
 data class ColunaLayout(val id: String, val visivel: Boolean = true, val cor: String? = null)
 
-/**
- * Coluna calculada pelo usuario. A formula usa {idDaColuna} para referenciar campos QUANTIDADE do catalogo ou
- * outras calculadas da mesma visao; o backend so valida, quem calcula e o front. Decimal da formula e sempre '.'.
- */
 /** `casas` so aceita literal inteiro do JSON (4.9, "4", true e null nao viram 4/0); ausente = 2. */
 class CasasDeserializer : JsonDeserializer<Int>() {
     override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Int {
@@ -72,6 +68,10 @@ class CasasDeserializer : JsonDeserializer<Int>() {
         throw MismatchedInputException.from(ctxt.parser, Int::class.java, "casas nao pode ser nulo")
 }
 
+/**
+ * Coluna calculada pelo usuario. A formula usa {idDaColuna} para referenciar campos QUANTIDADE do catalogo ou
+ * outras calculadas da mesma visao; o backend so valida, quem calcula e o front. Decimal da formula e sempre '.'.
+ */
 data class ColunaCalculada(
     val id: String,
     val nome: String,
@@ -92,4 +92,64 @@ data class LayoutVisao(
 
 data class CatalogoResposta(val id: String, val campos: List<CampoCatalogo>)
 
-data class VisaoResposta(val catalogo: CatalogoResposta, val layout: LayoutVisao, val salvo: Boolean)
+/**
+ * `visao` e `aviso` so vem preenchidos no GET /minha: a visao que esta valendo como padrao (nula = padrao do sistema)
+ * e, quando a visao padrao do usuario sumiu ou deixou de ser publica, o aviso de que voltou ao padrao do sistema.
+ */
+@JsonInclude(JsonInclude.Include.ALWAYS)
+data class VisaoResposta(
+    val catalogo: CatalogoResposta,
+    val layout: LayoutVisao,
+    val salvo: Boolean,
+    val visao: VisaoInfo? = null,
+    val aviso: String? = null,
+)
+
+/** Visibilidade da visao: guardada em U_Visib como P (privada, so o dono) ou U (publica). A linha da fase 1 tem P. */
+enum class Visibilidade(val sap: String) {
+    PRIVADA("P"), PUBLICA("U");
+
+    companion object {
+        fun doSap(valor: String?) = if (valor == PUBLICA.sap) PUBLICA else PRIVADA
+    }
+}
+
+/** Metadados de uma visao (sem a config). `padrao` = e a visao que esta valendo como padrao para quem pergunta. */
+data class VisaoInfo(
+    val code: String,
+    val nome: String,
+    val visibilidade: Visibilidade,
+    val dono: String,
+    val donoNome: String?,
+    val minha: Boolean,
+    val podeEditar: Boolean,
+    val padrao: Boolean,
+    val versao: Int,
+    val alterado: String?,
+    val copiaDe: String?,
+)
+
+/** Resposta de GET /visoes/{code}, POST /visoes e PUT /visoes/{code}. */
+data class VisaoCompleta(val catalogo: CatalogoResposta, val visao: VisaoInfo, val layout: LayoutVisao)
+
+data class NovaVisao(val nome: String = "", val visibilidade: Visibilidade = Visibilidade.PRIVADA, val layout: LayoutVisao = LayoutVisao())
+
+/** Todos os campos sao opcionais, menos `versao` (a que o front leu): diferente da gravada = 409. */
+data class AlteraVisao(val versao: Int? = null, val nome: String? = null, val visibilidade: Visibilidade? = null, val layout: LayoutVisao? = null)
+
+data class CopiaVisao(val nome: String = "")
+
+/** `visao` nulo = padrao do sistema (o layout do catalogo). */
+data class PadraoVisao(val visao: String? = null)
+
+/** Visao padrao do usuario num relatorio (UDO REL_VISAO_PREF): U_Visao = Code da visao ou SISTEMA. */
+@JsonNaming(PropertyNamingStrategies.UpperCamelCaseStrategy::class)
+@JsonIgnoreProperties(ignoreUnknown = true)
+@JsonInclude(JsonInclude.Include.NON_NULL)
+class RelatorioVisaoPreferencia(
+    var Code: String? = null,
+    var Name: String? = null,
+    var U_Relatorio: String? = null,
+    var U_Dono: String? = null,
+    var U_Visao: String? = null,
+)
