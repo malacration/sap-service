@@ -38,6 +38,17 @@ class OrdemProducaoJsonTest {
     }
 
     @Test
+    fun `lote e validade da ordem saem com os nomes dos UDFs`() {
+        val json: Map<String, Any?> = mapper.readValue(mapper.writeValueAsString(
+            OrdemProducao(U_lote_producao = "007654", U_validade_producao = "2027-03-27")))
+
+        assertEquals("007654", json["U_lote_producao"])
+        assertEquals("2027-03-27", json["U_validade_producao"])
+        val detalhe: OrdemProducaoDetalhe = mapper.readValue("""{"U_validade_producao":"2027-03-27T00:00:00Z"}""")
+        assertEquals("2027-03-27T00:00:00Z", detalhe.U_validade_producao)
+    }
+
+    @Test
     fun `continua lendo o JSON do Service Layer`() {
         val ordem: OrdemProducao = mapper.readValue("""{"AbsoluteEntry":5,"DocumentNumber":7,"U_LbrOne_Batelada":3,"Outro":1}""")
 

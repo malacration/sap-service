@@ -46,8 +46,10 @@ data class OrdemProducaoDetalhe(
     val U_LbrOne_Batelada: Double? = null,
     // Numero da ordem no SysFeed (preenchido na integracao).
     val U_sysfeed_numero: String? = null,
-    // Lote do produto acabado (campo criado em ProducaoFieldsConfiguration).
+    // Lote e validade do produto acabado (campos criados em ProducaoFieldsConfiguration), digitados
+    // na tela de detalhe (PATCH /ordens-producao/{id}). A validade vem no formato de data do Service Layer.
     val U_lote_producao: String? = null,
+    val U_validade_producao: String? = null,
     val ProductionOrderLines: List<OrdemProducaoLinha> = listOf(),
     // Dados do cadastro do produto acabado para os formularios; nao vem do Service Layer na ordem.
     val Produto: ProdutoDaOrdem? = null,
@@ -105,4 +107,5 @@ data class OrdemProducao(
     val U_LbrOne_Batelada: Double? = null,
     val U_sysfeed_numero: String? = null,
     val U_lote_producao: String? = null,
+    val U_validade_producao: String? = null,
 )
