@@ -56,7 +56,7 @@ Para usar a UI na sua máquina:
 ```
 
 A dependência entra só como `developmentOnly` e só com essa propriedade, então não vai para o bootJar nem
-para o dependency-check do CI.
+para o grafo de dependências enviado ao GitHub (dependency review / Dependabot).
 
 Teste local do Nota Agil sem a service account do Keycloak: `SAP_ROVEMA_SECURITY_DISABLED=true`
 libera somente `POST /contas-pagar/pagamento-parcela/consulta`. **Somente teste local/homologacao;
