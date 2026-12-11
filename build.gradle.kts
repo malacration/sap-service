@@ -1,24 +1,9 @@
 import org.jetbrains.kotlin.gradle.plugin.getKotlinPluginVersion
 
-// Build-time only: the dependency-check plugin classpath still pulls vulnerable releases of these
-// libraries (GitHub advisories, HIGH/MEDIUM). Raise them to the patched versions; nothing here goes
-// into the application jar.
-buildscript {
-	dependencies {
-		classpath(platform("com.fasterxml.jackson:jackson-bom:2.22.4"))
-		constraints {
-			classpath("com.google.guava:guava:33.8.0-jre")
-			classpath("org.jsoup:jsoup:1.24.1")
-			classpath("org.json:json:20260814")
-		}
-	}
-}
-
 plugins {
 	id("jacoco")
 	id("org.springframework.boot") version "4.2.0"
 	id("io.spring.dependency-management") version "1.1.7"
-	id("org.owasp.dependencycheck") version "13.0.0"
 	kotlin("jvm") version "2.4.21"
 	kotlin("plugin.spring") version "2.4.21"
 }
@@ -32,21 +17,8 @@ java {
 	}
 }
 
-
 repositories {
 	mavenCentral()
-}
-
-dependencyCheck {
-	failBuildOnCVSS = 7.0f
-	failOnError = true
-	// CI runs dependencyCheckUpdate separately and analyzes with -PnvdAutoUpdate=false.
-	autoUpdate = findProperty("nvdAutoUpdate")?.toString()?.toBoolean() ?: true
-	skipTestGroups = false
-	formats = listOf("HTML", "JSON")
-	// So falsos positivos de CPE, cada um justificado no proprio arquivo.
-	suppressionFile = "config/dependency-check-suppressions.xml"
-	System.getenv("NVD_API_KEY")?.takeIf { it.isNotBlank() }?.let { nvd.apiKey = it }
 }
 
 dependencies {
@@ -69,8 +41,8 @@ dependencies {
 	// springdoc 3.x e a linha compativel com Boot 4.
 	// Producao serve so o /v3/api-docs (starter -api): o swagger-ui 5.x embute DOMPurify < 3.5.1
 	// (CVE-2026-144292) e nao ha release corrigido. A UI entra apenas no bootRun local com
-	// -PswaggerUi=true; fica fora do bootJar e das configuracoes que o dependency-check analisa
-	// (developmentOnly tambem e analisado, por isso o controle por propriedade).
+	// -PswaggerUi=true; fica fora do bootJar e do grafo de dependencias enviado ao GitHub
+	// (developmentOnly tambem entraria, por isso o controle por propriedade).
 	implementation("org.springdoc:springdoc-openapi-starter-webmvc-api:3.2.1")
 	if (findProperty("swaggerUi")?.toString()?.toBoolean() == true) {
 		developmentOnly("org.springdoc:springdoc-openapi-starter-webmvc-ui:3.2.1")
@@ -92,7 +64,6 @@ dependencies {
 	implementation("io.micrometer:micrometer-tracing-bridge-brave")
 	implementation("com.github.ben-manes.caffeine:caffeine")
 
-
 	// Jackson 3 (tools.jackson.*), versoes gerenciadas pelo BOM do Boot 4. java.time ja vem no databind 3.
 	// As anotacoes continuam em com.fasterxml.jackson.annotation (jackson-annotations 2.x compartilhado).
 	implementation("tools.jackson.core:jackson-databind")
@@ -113,20 +84,16 @@ dependencies {
 	implementation("com.itextpdf:itext-core:8.0.5")
 	implementation("com.itextpdf:html2pdf:5.0.5")
 
-
-
 	testImplementation("org.springframework.boot:spring-boot-starter-test")
 
 	testImplementation("org.mockito:mockito-core")
 	testImplementation("org.mockito.kotlin:mockito-kotlin:5.4.0")
 
-
 }
-
 
 // O plugin Kotlin cria a kotlinAbiValidationCompatClasspath (validacao de ABI, nao usada aqui) com
 // kotlin-build-tools-impl "strictly 2.4.0", versao com CVE-2026-53914 (corrigida na 2.4.20). Nao vai
-// para o jar, mas o dependency-check analisa a configuracao; alinhamos com o compilador do projeto.
+// para o jar, mas entra no grafo de dependencias enviado ao GitHub; alinhamos com o compilador do projeto.
 configurations.matching { it.name == "kotlinAbiValidationCompatClasspath" }.configureEach {
 	resolutionStrategy.dependencySubstitution {
 		listOf("kotlin-build-tools-impl", "kotlin-build-tools-cri-impl", "kotlin-compiler-runner").forEach {
@@ -165,11 +132,9 @@ tasks.named("jacocoTestReport", JacocoReport::class) {
 	executionData.from(layout.buildDirectory.file("jacoco/test.exec"))
 }
 
-
 kotlin {
 	compilerOptions {
 		freeCompilerArgs.addAll("-Xjsr305=strict")
 	}
 }
-
 

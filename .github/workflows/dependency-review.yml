@@ -1,9 +1,15 @@
 name: Dependency review
 
 # Gate de dependencias pela base de vulnerabilidades do GitHub (GitHub Advisory Database).
-# O dependency graph nao le o build.gradle.kts: o snapshot do Gradle (com as transitivas e o
-# classpath dos plugins) e enviado pelo proprio job para o commit do PR. Na branch padrao o
-# snapshot vem da submissao automatica de dependencias do repositorio.
+# O dependency graph nao le o build.gradle.kts: o grafo do Gradle (transitivas + classpath dos
+# plugins) e gerado neste job.
+# - PR do proprio repositorio: o grafo e enviado para o commit do PR e o
+#   dependency-review-action compara com a branch base.
+# - PR de fork: o token e somente leitura e nao envia snapshot. O grafo so e gerado, e o
+#   .github/scripts/advisory_review.py confere as dependencias novas ou alteradas direto na API
+#   de advisories do GitHub. Ele roda em TODO PR, entao o caminho do fork e exercitado sempre.
+# Os dois reprovam HIGH/CRITICAL introduzidas pelo PR; o que ja esta na branch padrao fica como
+# alerta do Dependabot.
 on:
   pull_request:
 
@@ -12,12 +18,13 @@ permissions:
 
 jobs:
   dependency-review:
-    # PRs de fork nao recebem token com escrita, necessario para enviar o snapshot.
-    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
     permissions:
+      # Em PR de fork o GitHub reduz estas permissoes para leitura.
       contents: write
       pull-requests: write
+    env:
+      FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,11 +36,19 @@ jobs:
           distribution: 'temurin'
           java-version: '25'
 
-      - name: Submit Gradle dependency graph
+      - name: Generate and submit Gradle dependency graph
+        if: ${{ env.FORK != 'true' }}
         uses: gradle/actions/dependency-submission@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Generate Gradle dependency graph (fork, no submission)
+        if: ${{ env.FORK == 'true' }}
+        uses: gradle/actions/dependency-submission@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          dependency-graph: generate-and-upload
 
       # Bloqueia o PR que introduz dependencia com vulnerabilidade HIGH/CRITICAL.
       - name: Dependency review
+        if: ${{ github.event_name == 'pull_request' && env.FORK != 'true' }}
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: high
@@ -41,3 +56,9 @@ jobs:
           retry-on-snapshot-warnings: true
           retry-on-snapshot-warnings-timeout: 300
           comment-summary-in-pr: on-failure
+
+      - name: Advisory review (GitHub Advisory Database, read-only)
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -I .github/scripts/advisory_review.py
