@@ -44,7 +44,8 @@ class CorsConfig(@Value("\${cors.origins:http://localhost:4200}") corsAppendAllo
         "Content-Type",
         "Content-Disposition",
         "notas-com-erro",
-        "notas-sem-boleto")
+        "notas-sem-boleto",
+        "X-Visoes-Truncada")
 
     fun getCorsConfig(): CorsConfiguration {
         val configuration = CorsConfiguration()

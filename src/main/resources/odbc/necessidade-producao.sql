@@ -1,5 +1,5 @@
--- Necessidade de producao por produto: estoque, pedido em aberto e o que esta vendido sem
--- previsao de entrega. Substitui a aba DADOS da planilha PEDIDOS COMERCIAL.
+-- Necessidade de producao por produto: estoque, pedido em aberto, contrato de venda futura, o que
+-- esta em simples faturamento (sem previsao), em producao e em carregamento. Substitui a aba DADOS da planilha PEDIDOS COMERCIAL.
 --
 -- Todas as quantidades na unidade de ESTOQUE (OnHand, OpenInvQty, InvQty): pedido e nota guardam
 -- a quantidade na unidade de venda, e somar as duas misturaria saca com quilo nos itens cuja
@@ -7,7 +7,8 @@
 --
 -- Binds:
 --   :itemDe, :itemAte  faixa de ItemCode
---   :depositos         depositos escolhidos, ja sem os excluidos por configuracao - so o ESTOQUE
+--   :depositos         depositos escolhidos, ja sem os excluidos por configuracao - o ESTOQUE e as
+--                      ordens de producao (EM_PRODUCAO)
 --   :filiais           filiais escolhidas - recortam a venda: pedido, contrato de venda futura e
 --                      nota de simples faturamento, cada um pela propria filial
 --   :utilizacoes       utilizacoes de simples faturamento
@@ -116,6 +117,74 @@ SIMPLES AS (
         AND linha."Usage" IN (:utilizacoes)
         AND linha."ItemCode" BETWEEN :itemDe AND :itemAte
     GROUP BY linha."ItemCode"
+),
+-- Em producao: ordens planejadas (P) e liberadas (R), de producao ou especial. O que falta produzir
+-- e o planejado menos o produzido e o rejeitado, nunca negativo. Deposito da ordem = :depositos.
+EM_PRODUCAO AS (
+    SELECT ordem."ItemCode" AS "ItemCode", SUM(GREATEST(ordem."PlannedQty" - ordem."CmpltQty" - ordem."RjctQty", 0)) AS "Qtd"
+    FROM OWOR ordem
+    WHERE
+        ordem."Status" IN ('P', 'R')
+        AND ordem."Type" IN ('S', 'P')
+        AND ordem."Warehouse" IN (:depositos)
+        AND ordem."ItemCode" BETWEEN :itemDe AND :itemAte
+    GROUP BY ordem."ItemCode"
+),
+-- Em carregamento, parte pedido: as mesmas linhas da CTE PEDIDO, so as ligadas a uma ordem de
+-- carregamento Aberta. Linha inteira (OpenInvQty): e subconjunto de PEDIDO, nunca soma a mais.
+EM_CARREG_PEDIDO AS (
+    SELECT linha."ItemCode" AS "ItemCode", SUM(linha."OpenInvQty") AS "Qtd"
+    FROM ORDR pedido
+    INNER JOIN RDR1 linha ON linha."DocEntry" = pedido."DocEntry"
+    INNER JOIN "@ORD_CARREGAMENTO" ordem ON ordem."DocEntry" = linha."U_ORD_CARREGAMENTO"
+    WHERE
+        ordem."U_Status" = 'Aberto'
+        AND pedido."CANCELED" = 'N'
+        AND linha."LineStatus" = 'O'
+        AND pedido."BPLId" IN (:filiais)
+        AND IFNULL(linha."Usage", -1) NOT IN (:utilizacoes)
+        AND linha."ItemCode" BETWEEN :itemDe AND :itemAte
+    GROUP BY linha."ItemCode"
+),
+-- Em carregamento, parte nota de venda futura: as mesmas linhas da CTE SIMPLES com retirada numa
+-- ordem Aberta. A retirada fica na unidade de venda: U_qtdRetirada * NumPerMsr leva para a de estoque.
+RETIRADA_NOTA AS (
+    SELECT
+        nota."DocEntry"                                         AS "DocEntry",
+        linha."LineNum"                                         AS "LineNum",
+        linha."ItemCode"                                        AS "ItemCode",
+        ordem."DocEntry"                                        AS "Ordem",
+        linha."OpenInvQty"                                      AS "Aberto",
+        SUM(retirada."U_qtdRetirada" * linha."NumPerMsr")       AS "Retirado"
+    FROM OINV nota
+    INNER JOIN INV1 linha ON linha."DocEntry" = nota."DocEntry"
+    INNER JOIN "@ORD_CRG_LINHA" retirada
+        ON retirada."U_baseType" = 13
+        AND retirada."U_docEntryFatura" = nota."DocEntry"
+        AND retirada."U_baseLine" = linha."LineNum"
+    INNER JOIN "@ORD_CARREGAMENTO" ordem ON ordem."DocEntry" = retirada."DocEntry"
+    WHERE
+        ordem."U_Status" = 'Aberto'
+        AND nota."CANCELED" = 'N'
+        AND linha."LineStatus" = 'O'
+        AND nota."BPLId" IN (:filiais)
+        AND linha."Usage" IN (:utilizacoes)
+        AND linha."ItemCode" BETWEEN :itemDe AND :itemAte
+    GROUP BY nota."DocEntry", linha."LineNum", linha."ItemCode", ordem."DocEntry", linha."OpenInvQty"
+),
+-- Retiradas de ordens diferentes na mesma linha nao passam, somadas, do que falta entregar da linha:
+-- cada ordem fica com a fatia acumulada limitada ao OpenInvQty.
+ALOCADO_NOTA AS (
+    SELECT
+        "ItemCode",
+        GREATEST(
+            LEAST(SUM("Retirado") OVER (PARTITION BY "DocEntry", "LineNum" ORDER BY "Ordem"), "Aberto")
+            - LEAST(SUM("Retirado") OVER (PARTITION BY "DocEntry", "LineNum" ORDER BY "Ordem") - "Retirado", "Aberto"),
+            0) AS "Qtd"
+    FROM RETIRADA_NOTA
+),
+EM_CARREG_NOTA AS (
+    SELECT "ItemCode", SUM("Qtd") AS "Qtd" FROM ALOCADO_NOTA GROUP BY "ItemCode"
 )
 -- INNER JOIN em ESTOQUE: o produto precisa estar cadastrado em algum deposito escolhido.
 SELECT
@@ -129,7 +198,9 @@ SELECT
     IFNULL(estoque."Qtd", 0) AS "Estoque",
     IFNULL(pedido."Qtd", 0)  AS "Pedido",
     IFNULL(vf."Qtd", 0)      AS "ContratoVendaFutura",
-    IFNULL(simples."Qtd", 0) AS "SimplesFaturamento"
+    IFNULL(simples."Qtd", 0) AS "SimplesFaturamento",
+    IFNULL(em_producao."Qtd", 0) AS "EmProducao",
+    IFNULL(carreg_pedido."Qtd", 0) + IFNULL(carreg_nota."Qtd", 0) AS "EmCarregamento"
 FROM OITM item
 INNER JOIN OITB grupo ON grupo."ItmsGrpCod" = item."ItmsGrpCod"
 -- Linha de produto (OX PREMIUM, OX MEGA...): o campo guarda o codigo; o nome e a ordem vem dos
@@ -143,6 +214,9 @@ INNER JOIN ESTOQUE estoque ON estoque."ItemCode" = item."ItemCode"
 LEFT JOIN PEDIDO pedido ON pedido."ItemCode" = item."ItemCode"
 LEFT JOIN CONTRATO_VF vf ON vf."ItemCode" = item."ItemCode"
 LEFT JOIN SIMPLES simples ON simples."ItemCode" = item."ItemCode"
+LEFT JOIN EM_PRODUCAO em_producao ON em_producao."ItemCode" = item."ItemCode"
+LEFT JOIN EM_CARREG_PEDIDO carreg_pedido ON carreg_pedido."ItemCode" = item."ItemCode"
+LEFT JOIN EM_CARREG_NOTA carreg_nota ON carreg_nota."ItemCode" = item."ItemCode"
 WHERE
     item."validFor" = 'Y'
     AND item."frozenFor" = 'N'

@@ -3,6 +3,8 @@ package br.andrew.sap.services.odbc
 import br.andrew.sap.infrastructure.json.asTextJackson2
 import br.andrew.sap.infrastructure.json.JacksonMappers
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import com.fasterxml.jackson.annotation.JsonSetter
+import com.fasterxml.jackson.annotation.Nulls
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.restclient.RestTemplateBuilder
@@ -122,6 +124,9 @@ class OdbcException(
 @JsonIgnoreProperties(ignoreUnknown = true)
 data class QueryResponse(
     val columns: List<ColumnMeta> = listOf(),
+    // Celula sem valor no HANA chega como null (ex.: BPLName). O modulo Kotlin do Jackson 3 trata os elementos nao nulos da
+    // lista como "null e erro" e aplica isso tambem aos valores do mapa de dentro; SET desfaz (o null vira valor), e o Map<String, Any?> ja diz que pode.
+    @param:JsonSetter(contentNulls = Nulls.SET)
     val rows: List<Map<String, Any?>> = listOf(),
     val rowCount: Int = 0,
     val truncated: Boolean = false,

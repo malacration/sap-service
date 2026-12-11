@@ -53,6 +53,9 @@ spring.data.redis.port=6379
 
 # ----- Rotinas agendadas (substituem o antigo org.quartz.enable) -----
 # Cada rotina tem seu proprio toggle e vem DESATIVADA por padrao.
+# Chave global: false desliga TODOS os @Scheduled de uma vez (inclusive os sem toggle proprio, como venda futura,
+# desonerado e centro de custo). Use ao subir uma instancia local contra um banco real. Sem a chave, fica ligado.
+jobs.scheduling.enabled=true
 # Aprovacao automatica de rascunhos de pedido (AutoApprovalPaymentCondition) - a cada 5 min
 jobs.aprovacao-automatica.enable=false
 # Fluxo de prazo / atualizacao cadastral de parceiros (FluxoPrazoFluxo) - a cada 5 min
@@ -194,6 +197,10 @@ cadastro.parceiro.filiais=
 # Agenda do e-mail de inadimplencia dos vendedores (tela Configuracoes > E-mail de inadimplencia).
 # Fica no UDO AGENDA_RELATORIO; true cria a tabela no boot. Sem o UDO vale a agenda padrao (segunda 07:00).
 fields.agenda-relatorio=false
+
+# Layout de colunas por usuario nos relatorios (UDOs REL_VISAO e REL_VISAO_PREF, criados no boot).
+# Desligado, a tela usa o layout padrao e nao deixa salvar. Campo novo em UDO ja existente pede reiniciar o Service Layer.
+fields.relatorio-visao=false
 # So a copia PADRAO (separada por virgula), usada enquanto a tela nao tiver gravado nada. report.enable=true liga o envio.
 report.inadimplencia.cc=
 
