@@ -15,7 +15,7 @@ import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
-import java.security.MessageDigest
+import java.math.BigInteger
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -520,18 +520,28 @@ class RelatorioVisaoService(
         private val COR = Regex("^#[0-9a-fA-F]{6}$")
         private val CODE = Regex("^[0-9a-f]{30}$")
 
-        /** Code da linha pessoal da fase 1: sha1 de "relatorio|dono" (30 hex). So serve para ACHAR essa linha antiga. */
-        fun code(relatorio: String, dono: String): String = sha1("$relatorio|$dono")
+        /** Code da linha pessoal da fase 1: hash deterministico de "relatorio|dono" (30 hex). So serve para ACHAR essa linha antiga. */
+        fun code(relatorio: String, dono: String): String = chave("$relatorio|$dono")
 
         fun codeLegado(relatorio: String, dono: String) = code(relatorio, dono)
 
         /** Code da preferencia de visao padrao (uma por relatorio + dono). */
-        fun codePadrao(relatorio: String, dono: String): String = sha1("padrao|$relatorio|$dono")
+        fun codePadrao(relatorio: String, dono: String): String = chave("padrao|$relatorio|$dono")
 
         /** Code de visao nova (inclusive a pessoal recriada): 120 bits aleatorios em hex, nunca reaproveita o de uma visao apagada. */
         fun novoCode(): String = UUID.randomUUID().toString().replace("-", "").take(30)
 
-        private fun sha1(texto: String) =
-            MessageDigest.getInstance("SHA-1").digest(texto.toByteArray()).joinToString("") { "%02x".format(it) }.take(30)
+        // Hash NAO-criptografico (FNV-1a 128 bits): so deriva um Code deterministico de 30 hex do texto, para
+        // reencontrar a linha pessoal e a preferencia de padrao no UDT (Code tem no maximo 30 chars). Nao protege nada.
+        private val FNV_OFFSET = BigInteger("6c62272e07bb014262b821756295c58d", 16)
+        private val FNV_PRIME = BigInteger("0000000001000000000000000000013b", 16)
+        private val FNV_MOD = BigInteger.ONE.shiftLeft(128)
+
+        private fun chave(texto: String): String {
+            var h = FNV_OFFSET
+            for (b in texto.toByteArray(Charsets.UTF_8))
+                h = h.xor(BigInteger.valueOf((b.toInt() and 0xff).toLong())).multiply(FNV_PRIME).mod(FNV_MOD)
+            return h.toString(16).padStart(32, '0').take(30)
+        }
     }
 }

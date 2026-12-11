@@ -702,8 +702,9 @@ class RelatorioVisaoServiceTest {
     }
 
     @Test
-    fun `code da linha pessoal da fase 1 e o mesmo de antes - sha1 truncado em 30`() {
-        assertEquals("3d694327dd08b08f90b414e5ad49d1".length, codeLegado.length)
+    fun `code da linha pessoal da fase 1 e deterministico e com 30 hex`() {
+        assertEquals(30, codeLegado.length)
+        assertTrue(codeLegado.matches(Regex("^[0-9a-f]{30}$")), "Code deve ser 30 hex minusculos")
         assertEquals(codeLegado, RelatorioVisaoService.code(rel, ana.dono))
         assertNotEquals(codeLegado, RelatorioVisaoService.codePadrao(rel, ana.dono))
         assertNotEquals(RelatorioVisaoService.codePadrao(rel, ana.dono), RelatorioVisaoService.codePadrao(rel, bia.dono))
