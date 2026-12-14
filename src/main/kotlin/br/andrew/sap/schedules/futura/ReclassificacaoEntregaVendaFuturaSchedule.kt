@@ -173,7 +173,10 @@ class ReclassificacaoEntregaVendaFuturaSchedule(
                     it.Usage == utilizacaoBaixa ||
                     it.ItemCode == this.itemConciliacaoVendaFutura}
                 ) {
-                    estornoService.estornar(devolucao, estornoService.baseInvoiceEntriesFromDevolucao(devolucao))
+                    val bases = estornoService.baseInvoiceEntriesFromDevolucao(devolucao)
+                    estornoService.validarAntesDeEstornar(devolucao, bases)
+                    val estornado = estornoService.estornarComDecisao(devolucao, bases)
+                    if (!estornado.apropriado) estornoService.conciliarDevolucao(devolucao, estornado.vfdv, bases)
                 }
                 creditnotesservice.update("{ \"U_conciliar_automatico\" : \"0\"}",devolucao.docEntry.toString())
             } catch (e: Exception) {

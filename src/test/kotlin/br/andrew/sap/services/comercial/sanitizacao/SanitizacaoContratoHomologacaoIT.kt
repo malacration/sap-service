@@ -4,7 +4,7 @@ import br.andrew.sap.services.odbc.OdbcClient
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
-import org.springframework.boot.web.client.RestTemplateBuilder
+import org.springframework.boot.restclient.RestTemplateBuilder
 import java.io.FileInputStream
 import java.util.Properties
 

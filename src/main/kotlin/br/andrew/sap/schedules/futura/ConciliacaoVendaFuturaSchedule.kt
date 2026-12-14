@@ -32,7 +32,8 @@ class ConciliacaoVendaFuturaSchedule(
     val journalEntriesService : JournalEntriesService,
     val inoviceService : InvoiceService,
     val apropriacaoVendaFuturaService: ApropriacaoVendaFuturaService,
-    @Value("\${venda-futura.filiais:-2}") val filiais : List<Int>) {
+    @Value("\${venda-futura.filiais:-2}") val filiais : List<Int>,
+    @Value("\${venda-futura.conta-controle:}") val contaControle : String) {
 
     val logger: Logger = LoggerFactory.getLogger(ConciliacaoVendaFuturaSchedule::class.java)
 
@@ -62,9 +63,21 @@ class ConciliacaoVendaFuturaSchedule(
                         .filter { memoReclassificacaoEntrega(it) == journalReclassificado.memo }
                         .forEach { invoice ->
                         val adiantamentos = adiantamentoService.adiantamentosAbertos(invoice)
-                        val adiantamentosDisponiveis = ApropriacaoAdiantamento(invoice, adiantamentos).get()
+                        if (adiantamentos.isEmpty()) return@forEach
+                        val lancamentos = apropriacaoVendaFuturaService.lancamentosAbertos(
+                            invoice.docEntry ?: throw Exception("Nota de entrega sem DocEntry"))
+                        val jdtNum = journalReclassificado.JdtNum ?: throw Exception("Lancamento sem JdtNum")
+                        val bloqueio = ConciliacaoDevolucaoVf.bloqueioApropriacao(lancamentos, contaControle, jdtNum)
+                        if (bloqueio != null) {
+                            logger.info("NF {} do contrato [{}]: apropriacao adiada, {}", invoice.docNum, invoice.U_venda_futura, bloqueio)
+                            return@forEach
+                        }
+                        val saldo = ConciliacaoDevolucaoVf.saldoVfet(lancamentos, contaControle, jdtNum)
+                        val adiantamentosDisponiveis = ApropriacaoAdiantamento(invoice, adiantamentos, saldo).get()
                         if (adiantamentosDisponiveis.isNotEmpty()) {
-                            apropriacaoVendaFuturaService.conciliar(invoice, journalReclassificado, adiantamentosDisponiveis)
+                            apropriacaoVendaFuturaService.conciliar(
+                                invoice, journalReclassificado, adiantamentosDisponiveis,
+                                saldoPorLinha = ConciliacaoDevolucaoVf.saldoPorLinha(lancamentos, contaControle, jdtNum))
                         }
                     }
                 }catch (e : EntregaJaApropriadaException){

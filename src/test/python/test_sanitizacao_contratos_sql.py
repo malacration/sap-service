@@ -108,6 +108,19 @@ class SanitizacaoSqlTest(unittest.TestCase):
         self.assertEqual([10,70], [r['TransId'] for r in rows])
         self.assertEqual(1, rows[0]['TransRowId'])
 
+    def test_botao_devolucao_so_cancela_reconciliacao_vfec_da_nota(self):
+        self.db.executescript('''
+            INSERT INTO OITR (ReconNum,Canceled,ReconType) VALUES (9,'N',0),(10,'N',0),(11,'N',16);
+            INSERT INTO ITR1 (ReconNum,TransId,TransRowId,SrcObjTyp,SrcObjAbs) VALUES
+                (9,100,0,13,20),(9,10,1,30,10),
+                (10,100,0,13,20),(10,90,1,24,90),
+                (11,100,0,13,20),(11,10,1,30,10);
+        ''')
+        sql = (pathlib.Path(__file__).resolve().parents[2] /
+               'main/resources/views/venda-futura/reconciliacoes-vfec-nota.sql').read_text()
+        rows = self.db.execute(sql, {'docEntry': 20}).fetchall()
+        self.assertEqual([9], [r['ReconNum'] for r in rows])
+
     def test_apropriacao_cancelada_continua_visivel_sem_documento_cancelador(self):
         self.db.executescript('''INSERT INTO OINV (DocEntry,SeqCode,U_TX_DocEntryRef,CANCELED) VALUES
             (50,7,20,'N'),(51,7,20,'Y'),(52,7,20,'C'),(53,8,20,'N'),(54,7,21,'N');''')

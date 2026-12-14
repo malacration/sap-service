@@ -10,6 +10,8 @@ import br.andrew.sap.model.sap.documents.DownPayment
 import br.andrew.sap.model.sap.documents.Invoice
 import br.andrew.sap.model.sap.documents.base.Product
 import br.andrew.sap.model.transaction.TransactionCodeTypes
+import br.andrew.sap.schedules.futura.ConciliacaoDevolucaoVf
+import java.math.BigDecimal
 import br.andrew.sap.services.financeiro.InternalReconciliationsService
 import br.andrew.sap.services.documents.CreditNotesService
 import br.andrew.sap.services.documents.DownPaymentService
@@ -40,6 +42,7 @@ class EstornoReclassificacaoVendaFuturaService(
     val inoviceService: InvoiceService,
     val creditnotesservice: CreditNotesService,
     val adiantamentoService: DownPaymentService,
+    val apropriacaoVendaFuturaService: ApropriacaoVendaFuturaService,
     @Value("\${venda-futura.sequencia_adiantamento:-1}") val sequenceCode: Int,
     @Value("\${venda-futura.conta-adiantamento:none}") val contaAdiantamento: String,
     @Value("\${venda-futura.adiantamento-item:none}") val vfItemAdiantamento: String,
@@ -81,7 +84,73 @@ class EstornoReclassificacaoVendaFuturaService(
         }
     }
 
-    fun estornar(devolucao: Invoice, baseInvoiceEntries: List<Int>): JournalEntry {
+    fun memoVfdv(devolucao: Invoice) =
+        "Reclassificação Devolução venda futura [${devolucao.U_venda_futura}]. NF Num ${devolucao.docNum}"
+
+    /**
+     * Concilia o que sobrou da NF devolvida (entrega VFET): NF/VFDV x VFET no cliente e VFET x VFDV na
+     * conta-controle. Na duvida lanca excecao e nao grava: o schedule deixa a devolucao pendente
+     * (U_conciliar_automatico = 1) e a apropriacao do adiantamento espera.
+     */
+    fun conciliarDevolucao(devolucao: Invoice, vfdv: JournalEntry, bases: List<Int>): Int {
+        val baseInvoiceEntries = bases.distinct()
+        if (baseInvoiceEntries.isEmpty()) return 0
+        if (baseInvoiceEntries.size > 1)
+            throw Exception("Devolucao NF ${devolucao.docNum} copiada de mais de uma nota ($baseInvoiceEntries): conciliacao automatica nao suportada, acerto manual")
+        // saveOrRecouverReference acha o VFDV so por DocNum + codigo: confere que e o desta devolucao.
+        val filial = devolucao.getBPL_IDAssignedToInvoice().toIntOrNull()
+        if (vfdv.memo != memoVfdv(devolucao) || vfdv.journalEntryLines.any { it.getBPLID() != filial })
+            throw Exception("VFDV ${vfdv.JdtNum} recuperado nao pertence a devolucao NF ${devolucao.docNum} do contrato [${devolucao.U_venda_futura}]")
+        // So o VFDV desta devolucao entra; mais de um VFET aberto e ambiguo.
+        val linhas = apropriacaoVendaFuturaService.lancamentosAbertos(baseInvoiceEntries.single())
+            .filter { it.Origem != "VFDV" || it.TransId == vfdv.JdtNum }
+        if (ConciliacaoDevolucaoVf.notaAmbigua(linhas))
+            throw Exception("Mais de uma NF ativa com o mesmo DocNum, contrato e filial da entrega da devolucao NF ${devolucao.docNum}: acerto manual")
+        if (linhas.filter { it.Origem == "VFET" }.map { it.TransId }.distinct().size > 1)
+            throw Exception("Mais de um VFET aberto na entrega da devolucao NF ${devolucao.docNum}: acerto manual")
+        val reconciliacoes = ConciliacaoDevolucaoVf.montar(linhas, contaControleRedutoraPassivo)
+        // Cada linha aberta deste VFDV tem de ficar totalmente coberta (cobre tambem o VFET ainda inexistente);
+        // senao nada e gravado e a devolucao fica pendente. Retry com so um ramo restante, coberto, passa.
+        val reconciliado = reconciliacoes.flatMap { it.internalReconciliationOpenTransRows ?: listOf() }
+            .groupBy { it.transId to it.transRowId }
+            .mapValues { (_, v) -> v.sumOf { BigDecimal.valueOf(it.reconcileAmount ?: 0.0) }.setScale(2, java.math.RoundingMode.HALF_UP) }
+        val descobertas = linhas.filter { it.Origem == "VFDV" }.filter {
+            val aberto = (if (it.BalDueDeb.signum() > 0) it.BalDueDeb else it.BalDueCred).setScale(2)
+            reconciliado[it.TransId to it.LineId] != aberto
+        }
+        if (descobertas.isNotEmpty())
+            throw Exception("VFDV ${vfdv.JdtNum} ficaria com linhas abertas ${descobertas.map { it.LineId }} (devolucao NF ${devolucao.docNum}): acerto manual ou tenta de novo na proxima rodada")
+        return reconciliacoes.onEach { internalReconciliationsService.save(it) }.size
+    }
+
+    /** [vfdv] lancado/recuperado e [apropriado] = a entrega ja teve adiantamento apropriado (VFEC); senao VFET. */
+    data class EstornoResultado(val vfdv: JournalEntry, val apropriado: Boolean)
+
+    fun estornar(devolucao: Invoice, baseInvoiceEntries: List<Int>): JournalEntry =
+        estornarComDecisao(devolucao, baseInvoiceEntries).vfdv
+
+    /**
+     * Guarda do fluxo automatico (schedule), chamada antes de estornar: nada e lancado nem recuperado
+     * se a devolucao for ambigua. Fora do estornar() para o fluxo do controller nao mudar.
+     */
+    fun validarAntesDeEstornar(devolucao: Invoice, baseInvoiceEntries: List<Int>) {
+        // Antes de lancar qualquer coisa: devolucao copiada de mais de uma nota fica pendente.
+        if (baseInvoiceEntries.distinct().size > 1)
+            throw Exception("Devolucao NF ${devolucao.docNum} copiada de mais de uma nota ($baseInvoiceEntries): acerto manual")
+        // saveOrRecouverReference acha o VFDV por DocNum + codigo. A unica colisao que passa na validacao
+        // de memo e filial e a de mesmo DocNum, mesmo contrato e mesma filial (series diferentes).
+        // DocNum repetido em outra filial ou contrato e normal e segue. Ambiguo => nao lanca nem recupera nada.
+        val docNum = devolucao.docNum?.toIntOrNull() ?: throw Exception("Devolucao sem DocNum valido")
+        val mesmoNumero = creditnotesservice.get(Filter(
+            Predicate("DocNum", docNum, Condicao.EQUAL),
+            Predicate("U_venda_futura", devolucao.U_venda_futura ?: throw Exception("Devolucao sem contrato de venda futura"), Condicao.EQUAL),
+            Predicate("BPL_IDAssignedToInvoice", devolucao.getBPL_IDAssignedToInvoice().toIntOrNull() ?: throw Exception("Devolucao sem filial"), Condicao.EQUAL),
+        )).tryGetValues<Map<String, Any?>>()
+        if (mesmoNumero.size > 1)
+            throw Exception("Mais de uma devolucao (inclusive cancelada) com o DocNum $docNum, mesmo contrato e mesma filial (series diferentes): acerto manual")
+    }
+
+    fun estornarComDecisao(devolucao: Invoice, baseInvoiceEntries: List<Int>): EstornoResultado {
         val apropriacoes = apropriacoes(baseInvoiceEntries)
 
         val filial = devolucao.getBPL_IDAssignedToInvoice()
@@ -115,7 +184,7 @@ class EstornoReclassificacaoVendaFuturaService(
             .saveOrRecouverReference(
                 JournalEntry(
                     listOf(cred, deb),
-                    "Reclassificação Devolução venda futura [${devolucao.U_venda_futura}]. NF Num ${devolucao.docNum}"
+                    memoVfdv(devolucao)
                 ).also {
                     it.TransactionCode = TransactionCodeTypes.VFDV.toString()
                     it.Reference = devolucao.docNum
@@ -174,6 +243,6 @@ class EstornoReclassificacaoVendaFuturaService(
                 ).build()
             )
         }
-        return vfdv
+        return EstornoResultado(vfdv, apropriacoes.isNotEmpty())
     }
 }
