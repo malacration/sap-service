@@ -31,8 +31,8 @@ import br.andrew.sap.services.journal.JournalEntriesService
 import br.andrew.sap.model.transaction.TransactionCodeTypes
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonInclude
-import com.fasterxml.jackson.databind.PropertyNamingStrategies
-import com.fasterxml.jackson.databind.annotation.JsonNaming
+import tools.jackson.databind.PropertyNamingStrategies
+import tools.jackson.databind.annotation.JsonNaming
 import org.springframework.stereotype.Service
 import java.math.BigDecimal
 

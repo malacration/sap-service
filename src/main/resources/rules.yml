@@ -211,11 +211,12 @@ roles:
       actions: ["get"]
     - url: "/reprocessamento/**"
       actions: ["*"]
-    # Menu Producao > Ordens de Producao (listagem e detalhe, somente leitura).
+    # Menu Producao > Ordens de Producao (listagem e detalhe). O patch e so o lote e a validade
+    # digitados no detalhe (o controller recusa qualquer outro campo).
     - url: "/ordens-producao"
       actions: ["get"]
     - url: "/ordens-producao/*"
-      actions: ["get"]
+      actions: ["get", "patch"]
     # Rastreio de lote: destino (OPs que consumiram, vendas com o cliente). O "*" acima nao passa da barra.
     - url: "/ordens-producao/rastreio-lote/destino"
       actions: ["get"]
@@ -231,6 +232,30 @@ roles:
       actions: ["*"]
     - url: "/locais/search"
       actions: ["*"]
+    # Tela Relatorios > Necessidade de Producao: consulta, depositos, detalhe e as visoes de colunas (listar, criar, minha, padrao, editar, apagar, copiar).
+    - url: "/relatorios/necessidade-producao"
+      actions: ["get"]
+    - url: "/relatorios/necessidade-producao/*"
+      actions: ["get"]
+    - url: "/relatorios/necessidade-producao/visoes"
+      actions: ["post"]
+    - url: "/relatorios/necessidade-producao/visoes/*"
+      actions: ["get", "put", "delete"]
+    - url: "/relatorios/necessidade-producao/visoes/*/copia"
+      actions: ["post"]
+
+  producao:
+    # Tela Relatorios > Necessidade de Producao: consulta, depositos, detalhe e as visoes de colunas (listar, criar, minha, padrao, editar, apagar, copiar).
+    - url: "/relatorios/necessidade-producao"
+      actions: ["get"]
+    - url: "/relatorios/necessidade-producao/*"
+      actions: ["get"]
+    - url: "/relatorios/necessidade-producao/visoes"
+      actions: ["post"]
+    - url: "/relatorios/necessidade-producao/visoes/*"
+      actions: ["get", "put", "delete"]
+    - url: "/relatorios/necessidade-producao/visoes/*/copia"
+      actions: ["post"]
 
   logistica:
     # Tela Relatorios > Analise Pedidos. Permissao so de tela: nenhum endpoint atende esta URL.
@@ -255,6 +280,10 @@ roles:
       actions: ["get"]
     - url: "/carregamento/danfes/*"
       actions: ["get"]
+    - url: "/carregamento/*/boletos"
+      actions: ["post"]
+    - url: "/carregamento/boletos/*"
+      actions: ["get"]
     - url: "/carregamento/search-faturas"
       actions: ["get"]
     - url: "/carregamento/search-pedidos"
@@ -276,6 +305,8 @@ roles:
     - url: "/pedido-venda/findLoadOrders"
       actions: ["get"]
     - url: "/painel/pedidos"
+      actions: ["get"]
+    - url: "/painel/pedidos/totais"
       actions: ["get"]
     - url: "/business-partners/search"
       actions: ["post"]
@@ -304,6 +335,10 @@ roles:
       actions: ["get"]
     - url: "/carregamento/danfes/*"
       actions: ["get"]
+    - url: "/carregamento/*/boletos"
+      actions: ["post"]
+    - url: "/carregamento/boletos/*"
+      actions: ["get"]
     - url: "/carregamento/search-faturas"
       actions: ["get"]
     - url: "/carregamento/search-pedidos"
@@ -316,6 +351,12 @@ roles:
       actions: ["post"]
     - url: "/carregamento/generate-from-loading-order/*"
       actions: ["post"]
+    - url: "/carregamento/*/linhas-a-gerar"
+      actions: ["get"]
+    - url: "/carregamento/*/sincronizar-notas"
+      actions: ["post"]
+    - url: "/carregamento/*/entregas-pendentes"
+      actions: ["get"]
     - url: "/batch-stock/item-code/**"
       actions: ["get"]
     - url: "/branch"
@@ -331,6 +372,8 @@ roles:
     - url: "/pedido-venda/findLoadOrders"
       actions: ["get"]
     - url: "/painel/pedidos"
+      actions: ["get"]
+    - url: "/painel/pedidos/totais"
       actions: ["get"]
     - url: "/business-partners/search"
       actions: ["post"]
@@ -441,6 +484,10 @@ roles:
       actions: ["get"]
     - url: "/nota-fiscal-lote/formas-pagamento"
       actions: ["get"]
+    - url: "/nota-fiscal-lote/cessionarias"
+      actions: ["get", "post"]
+    - url: "/nota-fiscal-lote/cessionarias/*"
+      actions: ["patch"]
     # Monta o lote a partir da planilha de titulos do banco (so le).
     - url: "/nota-fiscal-lote/importar-planilha"
       actions: ["post"]
@@ -471,3 +518,16 @@ roles:
   lancamento_retorno:
     - url: "/lancamento-retorno/**"
       actions: ["get", "post", "put"]
+
+  # Integracao Nota Agil -> SAP (fluxo FXP-NA do SoftExpert): conferencia de pagamento de parcela
+  # de nota de entrada, listagem de notas de entrada para importacao no Nota Agil e download do PDF
+  # anexado a nota. Somente leitura. Perfil de service account; nao atribuir a usuario de tela.
+  integracao_contas_pagar:
+    - url: "/contas-pagar/pagamento-parcela/consulta"
+      actions: ["post"]
+    - url: "/contas-pagar/notas-entrada/listagem"
+      actions: ["post"]
+    - url: "/contas-pagar/notas-entrada/*/anexo-pdf"
+      actions: ["post"]
+    - url: "/contas-pagar/filiais"
+      actions: ["get"]

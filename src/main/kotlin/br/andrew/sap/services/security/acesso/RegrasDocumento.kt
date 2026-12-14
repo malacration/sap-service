@@ -1,10 +1,11 @@
 package br.andrew.sap.services.security.acesso
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.services.security.Rule
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonInclude
-import com.fasterxml.jackson.databind.DeserializationFeature
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.databind.DeserializationFeature
+import tools.jackson.module.kotlin.KotlinModule
 
 /** Uma regra de um perfil: URL (padrao do rules.yml), metodos liberados e uma nota opcional. */
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -35,8 +36,10 @@ data class RegrasDocumento(
 
 /** JSON do documento, como fica no campo memo do SAP. Leitura tolerante a campos desconhecidos. */
 object RegrasCodec {
-    private val mapper = jacksonObjectMapper()
+    private val mapper = JacksonMappers.jackson2Builder()
+        .addModule(KotlinModule.Builder().build())
         .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+        .build()
 
     fun toJson(documento: RegrasDocumento): String = mapper.writeValueAsString(documento)
 

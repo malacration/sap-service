@@ -1,8 +1,7 @@
 package br.andrew.sap.json
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.model.sap.sistema.SapError
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.KotlinModule
 import org.junit.jupiter.api.Test
 
 class SapErrorJsonTest {
@@ -10,7 +9,7 @@ class SapErrorJsonTest {
 
     @Test
     fun test(){
-        val mapper = ObjectMapper().registerModule(KotlinModule.Builder().build())
+        val mapper = JacksonMappers.kotlin()
         val obj = mapper.readValue(json, SapError::class.java)
     }
 

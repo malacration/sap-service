@@ -1,12 +1,10 @@
 package br.andrew.sap.json
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.model.forca.Cliente
 import br.andrew.sap.model.forca.PedidoVenda
 import br.andrew.sap.model.forca.Produto
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.KotlinFeature
-import com.fasterxml.jackson.module.kotlin.KotlinModule
-import com.fasterxml.jackson.module.kotlin.jacksonTypeRef
+import tools.jackson.module.kotlin.jacksonTypeRef
 import org.junit.jupiter.api.Assertions
 import org.junit.jupiter.api.Test
 import org.springframework.util.Assert
@@ -32,7 +30,7 @@ class ClienteJsonTest {
             "}"
     @Test
     fun testeJsonCliente(){
-        val mapper = ObjectMapper().registerModule(KotlinModule.Builder().build())
+        val mapper = JacksonMappers.kotlin()
         val obj = mapper.readValue(json, jacksonTypeRef<Cliente>())
         val bp = obj.getBusinessPartner()
         Assertions.assertEquals("5555555",bp.phone1)

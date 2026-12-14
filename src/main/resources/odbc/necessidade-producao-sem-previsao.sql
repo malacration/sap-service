@@ -6,6 +6,8 @@
 --   :itemCode     produto
 --   :filiais      filiais escolhidas: a do contrato e a da nota de simples faturamento
 --   :utilizacoes  utilizacoes de simples faturamento
+--   :tipo         VENDA_FUTURA (so contratos) ou SIMPLES_FATURAMENTO (so notas); filtra aqui para o
+--                 limite de linhas do sap-odbc valer por coluna, nao pelas duas juntas
 WITH
 CONTRATADO AS (
     SELECT linha."DocEntry" AS "DocEntry", SUM(linha."U_quantity" * item."NumInSale") AS "Qtd"
@@ -86,7 +88,7 @@ FROM CONTRATO_VF vf
 INNER JOIN "@AR_CONTRATO_FUTURO" contrato ON contrato."DocEntry" = vf."DocEntry"
 LEFT JOIN OBPL filial ON filial."BPLId" = contrato."U_filial"
 LEFT JOIN OSLP vendedor ON vendedor."SlpCode" = contrato."U_vendedor"
-WHERE vf."Saldo" > 0
+WHERE vf."Saldo" > 0 AND CAST(:tipo AS NVARCHAR(30)) = 'VENDA_FUTURA'
 
 UNION ALL
 
@@ -116,6 +118,7 @@ WHERE
     AND linha."ItemCode" = :itemCode
     AND nota."BPLId" IN (:filiais)
     AND linha."Usage" IN (:utilizacoes)
+    AND CAST(:tipo AS NVARCHAR(30)) = 'SIMPLES_FATURAMENTO'
 GROUP BY
     nota."DocEntry", nota."DocNum", nota."DocDate", nota."DocDueDate", nota."CardCode",
     nota."CardName", nota."BPLId", nota."BPLName", vendedor."SlpName", nota."U_venda_futura", linha."WhsCode"

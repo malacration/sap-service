@@ -1,5 +1,6 @@
 package br.andrew.sap.controllers.cadastro
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.infrastructure.odata.OData
 import br.andrew.sap.model.authentication.User
 import br.andrew.sap.model.authentication.UserOriginEnum
@@ -9,8 +10,6 @@ import br.andrew.sap.model.sap.partner.BusinessPartner
 import br.andrew.sap.services.cadastro.BusinessPartnersService
 import br.andrew.sap.services.comercial.FormaPagamentoService
 import br.andrew.sap.model.payment.PaymentMethodDto
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.registerKotlinModule
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import br.andrew.sap.model.enums.Cancelled
@@ -37,7 +36,7 @@ class NovoParceiroControllerTest {
             PaymentMethodDto(codigo, codigo, null, null, null) })
     }
     private val controller = BusinessPartnersController(service, mock(), mock(), mock(), mock(), mock(), mock(), mock(), formas)
-    private val mapper = ObjectMapper().registerKotlinModule()
+    private val mapper = JacksonMappers.kotlin()
 
     private fun vendedor(id: String) = User(id, "Vendedor", UserOriginEnum.SalePerson, "vend", bussinesPlace = listOf())
     private fun funcionario(id: String) = User(id, "Funcionario", UserOriginEnum.EmployeesInfo, "func", bussinesPlace = listOf())
@@ -47,9 +46,9 @@ class NovoParceiroControllerTest {
 
     /** Sem "endereco" no JSON, entra um de entrega valido: a maioria dos testes nao e sobre endereco. */
     private fun cliente(json: String): Cliente {
-        val arvore = mapper.readTree(json) as com.fasterxml.jackson.databind.node.ObjectNode
+        val arvore = mapper.readTree(json) as tools.jackson.databind.node.ObjectNode
         if(!arvore.has("endereco"))
-            arvore.set<com.fasterxml.jackson.databind.JsonNode>("endereco", mapper.readTree(enderecoPadrao))
+            arvore.set("endereco", mapper.readTree(enderecoPadrao))
         return mapper.treeToValue(arvore, Cliente::class.java)
     }
 
@@ -136,7 +135,7 @@ class NovoParceiroControllerTest {
         controller.novo(cliente("""{"nome":"FULANO","cpfCnpj":"12345678909","formasPagamento":["AVISTA"]}"""), vendedor("5"))
 
         val json = mapper.readTree(mapper.writeValueAsString(salvo()))
-        assertEquals(listOf("RUA", "RUA"), json.get("BPAddresses").map { it.get("TypeOfAddress").asText() })
+        assertEquals(listOf("RUA", "RUA"), json.get("BPAddresses").values().map { it.get("TypeOfAddress").asText() })
     }
 
     /** Forma fora do portal seria vinculada mas nunca apareceria na tela de venda. */
@@ -200,7 +199,7 @@ class NovoParceiroControllerTest {
 
         val json = mapper.readTree(mapper.writeValueAsString(salvo()))
         val vinculo = json.get("BPBranchAssignment").single()
-        assertEquals(setOf("BPLID", "DisabledForBP"), vinculo.fieldNames().asSequence().toSet())
+        assertEquals(setOf("BPLID", "DisabledForBP"), vinculo.propertyNames().toSet())
         assertEquals("11", vinculo.get("BPLID").asText())
         assertEquals("tNO", vinculo.get("DisabledForBP").asText())
     }

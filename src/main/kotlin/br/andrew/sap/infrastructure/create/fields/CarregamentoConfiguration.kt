@@ -51,6 +51,7 @@ class CarregamentoConfiguration(val userFieldsMDService: UserFieldsMDService,
             FieldMd("transportadora","Transportadora","@ORD_CARREGAMENTO", DbType.db_Alpha),
             //Quem fez e o que fez na ultima gravacao. O log do UDO (@AORD_CARREGAMENTO) guarda cada
             //versao, entao cada versao diz quem foi: o UserSign e sempre o usuario do Service Layer.
+            FieldMd("custoFrete","Custo Frete Terceiros","@ORD_CARREGAMENTO", DbType.db_Float),
             FieldMd("usuario","Usuário da última ação","@ORD_CARREGAMENTO", DbType.db_Alpha),
             FieldMd("acao","Última ação","@ORD_CARREGAMENTO", DbType.db_Alpha),
         ).forEach {

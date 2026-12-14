@@ -4,6 +4,8 @@
 -- Paginado por pedido (DENSE_RANK por DocNum+DocEntry: series diferentes repetem DocNum), nao por linha: um pedido nao fica partido
 -- entre paginas. "TotalDocumentos" diz se ha mais pagina.
 -- Cidade sem acento e sem caixa: o Kotlin manda o termo ja em maiusculas e sem acento.
+-- :utilizacoes  utilizacoes (OUSG.ID) da linha aceitas, de carregamento.utilizacoes (padrao 9).
+-- :sinaisFrete  sinais de TotalExpns aceitos: 1 com frete, 0 sem frete (retirada), -1,0,1 todos.
 SELECT * FROM (
     SELECT P.*, MAX(P."Documento") OVER () AS "TotalDocumentos"
     FROM (
@@ -32,6 +34,7 @@ SELECT * FROM (
             d."PriceBefDi" AS "UnitPrice",
             d."WhsCode" AS "WarehouseCode",
             d."Usage",
+            u."Usage" AS "UsageName",
             d."TaxCode",
             d."OcrCode" AS "CostingCode",
             d."OcrCode2" AS "CostingCode2",
@@ -57,9 +60,10 @@ SELECT * FROM (
         LEFT JOIN "@ORD_CRG_LINHA" m ON d."DocEntry" = m."U_orderDocEntry"
         LEFT JOIN "@ORD_CARREGAMENTO" x ON m."DocEntry" = x."DocEntry"
         LEFT JOIN "OSLP" e ON e."SlpCode" = c."SlpCode"
+        LEFT JOIN "OUSG" u ON u."ID" = d."Usage"
         WHERE c."DocDate" >= :startDate
             AND c."DocDate" <= :finalDate
-            AND IFNULL(r."U_LocalidadeS", '') LIKE :localidade
+            AND (IFNULL(r."U_LocalidadeS", '') LIKE :localidade OR IFNULL(r."U_LocalidadeS", '') IN (:localidades))
             AND REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(
                     UPPER(IFNULL(r."CityS", '')),
                     'Á', 'A'), 'À', 'A'), 'Â', 'A'), 'Ã', 'A'), 'É', 'E'), 'Ê', 'E'), 'Í', 'I'),
@@ -67,10 +71,12 @@ SELECT * FROM (
             AND c."BPLId" = :filial
             AND (c."SlpCode" = :vendedor OR c."SlpCode" > :vendedorDisable)
             AND c."DocStatus" = 'O'
-            AND c."TotalExpns" > 0
+            AND d."LineStatus" = 'O'
+            AND IFNULL(d."TargetType", -1) = -1
+            AND SIGN(IFNULL(c."TotalExpns", 0)) IN (:sinaisFrete)
             AND (x."U_Status" = 'Cancelado' OR x."U_Status" IS NULL)
             AND d."U_ORD_CARREGAMENTO" IS NULL
-            AND d."Usage" = 9
+            AND d."Usage" IN (:utilizacoes)
     ) P
 ) T
 WHERE T."Documento" > :inicio AND T."Documento" <= :fim

@@ -1,11 +1,10 @@
 package br.andrew.sap.infrastructure.security
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.controllers.financeiro.BacenController
 import br.andrew.sap.infrastructure.security.jwt.JwtHandler
 import br.andrew.sap.model.authentication.User
 import br.andrew.sap.services.security.PasswordEmptyException
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.KotlinModule
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
 import org.slf4j.LoggerFactory
@@ -35,7 +34,7 @@ class AuthenticationHandler(
         response.characterEncoding = "UTF-8"
         if(user is User) {
             response.writer.print(
-                ObjectMapper().registerModule(KotlinModule.Builder().build()).writeValueAsString(jwtHandler.getToken(user))
+                JacksonMappers.kotlin().writeValueAsString(jwtHandler.getToken(user))
             )
         }
         response.writer.flush()

@@ -1,5 +1,6 @@
 package br.andrew.sap.infrastructure.create.udo
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.infrastructure.odata.Condicao
 import br.andrew.sap.infrastructure.odata.Filter
 import br.andrew.sap.infrastructure.odata.OData
@@ -12,8 +13,6 @@ import br.andrew.sap.services.structs.UserFieldsMDService
 import br.andrew.sap.services.structs.UserKeyMDService
 import br.andrew.sap.services.structs.UserObjectsMDService
 import br.andrew.sap.services.structs.UserTablesMDService
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.KotlinModule
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.Profile
@@ -149,7 +148,7 @@ class ContratoVendaFuturaConfiguration(val userFieldsMDService: UserFieldsMDServ
 //            FindColumns("U_valorFrete","Valor Frete"),
 //        ))
 
-        ObjectMapper().registerModule(KotlinModule.Builder().build()).writeValueAsString(ud)
+        JacksonMappers.kotlin().writeValueAsString(ud)
         return ud;
     }
 }

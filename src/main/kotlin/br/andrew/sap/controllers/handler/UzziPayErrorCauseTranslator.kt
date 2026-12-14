@@ -1,12 +1,13 @@
 package br.andrew.sap.controllers.handler
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
+import br.andrew.sap.infrastructure.json.asTextJackson2
+import br.andrew.sap.infrastructure.json.JacksonMappers
+import tools.jackson.databind.JsonNode
 import org.springframework.web.client.HttpClientErrorException
 
 object UzziPayErrorCauseTranslator {
 
-    private val mapper = ObjectMapper()
+    private val mapper = JacksonMappers.plain()
 
     fun causeBy(t: Throwable): String? {
         return causes(t).firstNotNullOfOrNull { translate(it) } ?: t.cause?.message
@@ -35,9 +36,9 @@ object UzziPayErrorCauseTranslator {
 
         val errors = errorNodes(errorsNode)
         val emailError = errors.firstOrNull { error ->
-            error.path("field").asText().equals("email", ignoreCase = true) ||
-                error.path("code").asText().equals("Email", ignoreCase = true) ||
-                error.path("description").asText().contains("'Email'", ignoreCase = true)
+            error.path("field").asTextJackson2().equals("email", ignoreCase = true) ||
+                error.path("code").asTextJackson2().equals("Email", ignoreCase = true) ||
+                error.path("description").asTextJackson2().contains("'Email'", ignoreCase = true)
         }
 
         if (emailError != null) {

@@ -1,11 +1,11 @@
 package br.andrew.sap.services.batch
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.model.sistema.SapEnvrioment
 import br.andrew.sap.services.security.AuthService
 import br.andrew.sap.services.cadastro.BusinessPartnersService
 import br.andrew.sap.services.abstracts.EntitiesService
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.KotlinModule
+import tools.jackson.databind.ObjectMapper
 import org.springframework.http.RequestEntity
 import org.springframework.stereotype.Service
 import org.springframework.web.client.RestTemplate
@@ -22,7 +22,7 @@ class BatchService(val rest : RestTemplate,
 
     // Um mapper pro servico todo: getChangeSet roda por operacao, e criar ObjectMapper a cada
     // item joga fora o cache de serializer por tipo (faturar um carregamento monta dezenas).
-    private val mapper = ObjectMapper().registerModule(KotlinModule.Builder().build())
+    private val mapper = JacksonMappers.kotlin()
 
     fun path(): String {
         return "/b1s/v1/\$batch"

@@ -1,13 +1,11 @@
 package br.andrew.sap.infrastructure.odata
 
-import com.fasterxml.jackson.core.StreamReadFeature
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.databind.SerializationFeature
-import com.fasterxml.jackson.databind.json.JsonMapper
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule
-import com.fasterxml.jackson.module.kotlin.KotlinFeature
-import com.fasterxml.jackson.module.kotlin.KotlinModule
-import com.fasterxml.jackson.module.kotlin.jacksonTypeRef
+import br.andrew.sap.infrastructure.json.JacksonMappers
+import tools.jackson.core.StreamReadFeature
+import tools.jackson.databind.cfg.DateTimeFeature
+import tools.jackson.module.kotlin.KotlinFeature
+import tools.jackson.module.kotlin.KotlinModule
+import tools.jackson.module.kotlin.jacksonTypeRef
 import org.springframework.data.domain.Page
 import org.springframework.data.domain.PageImpl
 import org.springframework.data.domain.Pageable
@@ -17,10 +15,9 @@ class OData(
 ) : MutableMap<String, Any?> by backing {
 
 
-  val mapper = JsonMapper.builder()
+  val mapper = JacksonMappers.jackson2Builder()
         .enable(StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION) // Ativa o source location
-        .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
-        .addModule(JavaTimeModule())
+        .disable(DateTimeFeature.WRITE_DATES_AS_TIMESTAMPS)
         .addModule(
             KotlinModule.Builder()
                 .withReflectionCacheSize(512)
@@ -60,7 +57,7 @@ class OData(
         throw Exception("Não foi possivel fazer o parse")
     }
 
-    inline fun <reified T> tryGetPageValues(page : Pageable): Page<T> {
+    inline fun <reified T : Any> tryGetPageValues(page : Pageable): Page<T> {
         return PageImpl<T>(tryGetValues<T>(), page,count() ?:100)
     }
 

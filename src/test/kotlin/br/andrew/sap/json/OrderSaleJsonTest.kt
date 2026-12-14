@@ -1,13 +1,12 @@
 package br.andrew.sap.json
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.infrastructure.odata.OData
 import br.andrew.sap.model.sap.comercial.DocEntry
 import br.andrew.sap.model.sap.documents.DocumentStatus
 import br.andrew.sap.model.sap.documents.OrderSales
 import br.andrew.sap.model.sap.documents.base.Product
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.KotlinModule
-import com.fasterxml.jackson.module.kotlin.jacksonTypeRef
+import tools.jackson.module.kotlin.jacksonTypeRef
 import org.junit.jupiter.api.Assertions
 import org.junit.jupiter.api.Test
 import java.io.File
@@ -16,7 +15,7 @@ class OrderSaleJsonTest {
 
     @Test
     fun test(){
-        val mapper = ObjectMapper().registerModule(KotlinModule.Builder().build())
+        val mapper = JacksonMappers.kotlin()
         val produtos = listOf<Product>(Product("PRO0001","10.5","10.0"))
         val pedido = OrderSales("CLI0001", "Date()",produtos,"2").also {
             it.u_id_pedido_forca = "666"
@@ -32,7 +31,7 @@ class OrderSaleJsonTest {
 
     @Test
     fun valuesNull(){
-        val mapper = ObjectMapper().registerModule(KotlinModule.Builder().build())
+        val mapper = JacksonMappers.kotlin()
         val produtos = listOf<Product>(Product("PRO0001","10.5","10.0"))
         val pedido = OrderSales("CLI0001", "Date()",produtos,"2").also {
             it.DocumentLines.forEach{ it.U_preco_base = null; it.U_preco_negociado = null}
@@ -48,7 +47,7 @@ class OrderSaleJsonTest {
 
     @Test
     fun tryJsonOdataToOrder(){
-        val mapper = ObjectMapper().registerModule(KotlinModule.Builder().build())
+        val mapper = JacksonMappers.kotlin()
         val file = File("src/test/kotlin/br/andrew/sap/json/draft.json").readBytes()
         val obj = mapper.readValue(String(file), jacksonTypeRef<OData>())
         val order = obj.tryGetValue<OrderSales>()
@@ -60,7 +59,7 @@ class OrderSaleJsonTest {
 
     @Test
     fun tryJsonSqlTest(){
-        val mapper = ObjectMapper().registerModule(KotlinModule.Builder().build())
+        val mapper = JacksonMappers.kotlin()
         val obj = mapper.readValue(jsonSql, jacksonTypeRef<OData>())
         val data = obj.tryGetValues<DocEntry>()
         Assertions.assertEquals(11993,data[0].DocEntry)

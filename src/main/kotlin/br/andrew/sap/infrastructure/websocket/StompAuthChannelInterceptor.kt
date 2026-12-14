@@ -85,7 +85,7 @@ class StompAuthChannelInterceptor(
             if (JwtAuthenticationFilter.isInternalToken(token))
                 return jwtHandler.getUser(token)
         } catch (e: KeycloakUserProvisioningException) {
-            throw AccessDeniedException(e.message)
+            throw AccessDeniedException(e.message ?: "Usuario SSO sem provisionamento")
         } catch (e: Exception) {
             log.warn("Token recusado na conexao do websocket: ${e.message}")
             throw AccessDeniedException("Token invalido ou expirado")

@@ -1,9 +1,8 @@
 package br.andrew.sap.model.logistica
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.model.producao.BatchStock
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.KotlinModule
+import tools.jackson.databind.JsonNode
 import org.junit.jupiter.api.Assertions
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -16,7 +15,7 @@ import java.math.BigDecimal
  */
 class EntregaFaturaReservaTest {
 
-    private val mapper = ObjectMapper().registerModule(KotlinModule.Builder().build())
+    private val mapper = JacksonMappers.kotlin()
 
     private fun linha(lineNum: Int = 0, cfop: String = "6922", openQty: String = "550") = LinhaFaturaReserva(
         "CLI0006212", 2, 7, "11261009054087000154550020000060221653602385", lineNum, "PAC0000242",

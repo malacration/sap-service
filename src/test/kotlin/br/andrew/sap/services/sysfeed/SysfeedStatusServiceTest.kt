@@ -1,12 +1,12 @@
 package br.andrew.sap.services.sysfeed
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.model.sysfeed.SysfeedStatusTarget
 import br.andrew.sap.model.sysfeed.SysfeedStatusUpdate
 import br.andrew.sap.services.cadastro.BusinessPartnersService
 import br.andrew.sap.services.logistica.ProductionOrdersService
 import br.andrew.sap.services.documents.PurchaseInvoiceService
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
-import com.fasterxml.jackson.module.kotlin.readValue
+import tools.jackson.module.kotlin.readValue
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -193,7 +193,7 @@ class SysfeedStatusServiceTest {
 
     @Test
     fun `deve aceitar nrSysfeed como alias de numeroSysfeed`() {
-        val update = jacksonObjectMapper().readValue<SysfeedStatusUpdate>(
+        val update = JacksonMappers.kotlin().readValue<SysfeedStatusUpdate>(
             """
             {
               "tipo": "ORDEM_PRODUCAO",
@@ -220,7 +220,7 @@ class SysfeedStatusServiceTest {
 
     @Test
     fun `deve aceitar identificador como alias de codigo`() {
-        val update = jacksonObjectMapper().readValue<SysfeedStatusUpdate>(
+        val update = JacksonMappers.kotlin().readValue<SysfeedStatusUpdate>(
             """
             {
               "tipo": "ORDEM_PRODUCAO",

@@ -1,8 +1,7 @@
 package br.andrew.sap.services.cobranca
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.model.cobranca.CobrancaTitulo
-import com.fasterxml.jackson.databind.json.JsonMapper
-import com.fasterxml.jackson.module.kotlin.kotlinModule
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -28,7 +27,7 @@ class CobrancaTituloSerializacaoTest {
             DataPagamento = "20260810", ValorPago = BigDecimal("40.00"), ObservacaoPagamento = "cheque pre-datado",
         )
 
-        val mapper = JsonMapper.builder().addModule(kotlinModule()).build()
+        val mapper = JacksonMappers.kotlin()
         val json = mapper.writeValueAsString(titulo)
 
         assertTrue(json.contains("\"BPLId\":6"), "BPLId nao saiu com o nome exato esperado! JSON: $json")
@@ -56,7 +55,7 @@ class CobrancaTituloSerializacaoTest {
             U_Ocorrencia = null, U_Observacao = null, U_DataAcao = null, U_DataPromessa = null,
         )
 
-        val mapper = JsonMapper.builder().addModule(kotlinModule()).build()
+        val mapper = JacksonMappers.kotlin()
         val json = mapper.writeValueAsString(titulo)
 
         assertFalse(json.contains("DataPagamento"), "JSON: $json")

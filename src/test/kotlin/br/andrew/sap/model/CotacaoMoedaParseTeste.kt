@@ -1,9 +1,8 @@
 package br.andrew.sap.model
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.model.integracao.CotacaoMoeda
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.KotlinModule
-import com.fasterxml.jackson.module.kotlin.jacksonTypeRef
+import tools.jackson.module.kotlin.jacksonTypeRef
 import org.junit.jupiter.api.Assertions
 import org.junit.jupiter.api.Test
 
@@ -13,7 +12,7 @@ class CotacaoMoedaParseTeste {
 
     @Test
     fun test(){
-        val mapper = ObjectMapper().registerModule(KotlinModule.Builder().build())
+        val mapper = JacksonMappers.kotlin()
         val obj = mapper.readValue(json, jacksonTypeRef<CotacaoMoeda>())
         Assertions.assertEquals(5.1704,obj.cotacaoVenda)
         Assertions.assertEquals(5.1698,obj.cotacaoCompra)

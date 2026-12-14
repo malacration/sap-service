@@ -1,0 +1,2522 @@
+{
+ "_regras": {
+  "_leia_me": "Vetores compartilhados entre backend (Kotlin) e frontend. O backend roda TODOS os casos de 'validacao'; o front deve rodar 'validacao' (se validar no cliente) e 'avaliacao'.",
+  "gramatica": "expr := term (('+'|'-') term)* ; term := unary (('*'|'/') unary)* ; unary := '-' unary | primary ; primary := NUMERO | '{' id '}' | '(' expr ')'. Espacos (qualquer whitespace) sao ignorados. + e * nao existem como unarios.",
+  "espacos": "ESPACO (ignorado entre tokens, e o que o trim do nome remove) = exatamente: U+0009..U+000D, U+0020, U+00A0, U+1680, U+2000..U+200A, U+2028, U+2029, U+202F, U+205F, U+3000. Nao depende do motor (nao use \\s do JS nem isWhitespace do JDK/Kotlin: \\s inclui U+FEFF e o Kotlin inclui U+001C..U+001F, ambos NAO sao espaco aqui). Qualquer outro caractere fora dos tokens (U+FEFF, U+200B, U+200D, U+0085, U+001C..U+001F, U+180E, U+00AD, U+0000) e SINTAXE; formula so de espacos e SINTAXE (vazia). Tamanhos (500 caracteres, 40 do nome) contam unidades UTF-16 (.length do JS).",
+  "tokens": "NUMERO = [0-9]+ ('.' [0-9]+)? (ponto decimal obrigatorio com digitos dos dois lados; '1,5', '1.', '.5' sao SINTAXE). REF = '{' [A-Za-z0-9_]+ '}' (case-sensitive). Operadores + - * / e parenteses. Qualquer outro caractere e SINTAXE.",
+  "ordem_das_checagens": "1) texto vazio/so espacos -> SINTAXE; 2) mais de 500 caracteres -> LIMITE; 3) varredura de caracteres (SINTAXE); 4) mais de 100 tokens (numero, ref, operador, parentese contam 1 cada) -> LIMITE; 5) parse da esquerda para a direita: SINTAXE (falta operando/operador), PARENTESES (falta fechar '(' no fim da formula, ou ')' sobrando no nivel de cima), LIMITE se a profundidade passar de 20; 6) referencias (REF_DESCONHECIDA); 7) divisor constante zero; 8) ciclos; 9) cadeia > 10. Os casos de teste tem uma unica falha cada.",
+  "profundidade": "Conta parenteses abertos ao mesmo tempo + sinais '-' unarios encadeados pendentes. Maximo 20.",
+  "nomes": "Nome da calculada: 1 a 40 unidades UTF-16 apos trim (ESPACO acima), sem controle (Cc: U+0000..U+001F, U+007F..U+009F), sem formato/invisivel (Cf: U+200B, U+200D, U+FEFF, U+00AD...) e sem separador de linha/paragrafo (U+2028/U+2029) em qualquer posicao exceto as pontas ja aparadas (U+2028/U+2029 nas pontas sao aparados); NBSP e demais espacos no meio sao aceitos; emoji aceito; a comparacao de unicidade/reservados usa o nome ja aparado e minusculas (toLowerCase sem locale), sem normalizar acentos, unico sem diferenciar maiusculas entre as calculadas, e diferente (sem diferenciar maiusculas) de 'Produto' e de todo rotulo de coluna do catalogo. Veja a secao 'nomes'.",
+  "referencias": "Cada {id} deve ser um campo QUANTIDADE do catalogo (campo TEXTO como 'grupo' e REF_DESCONHECIDA) ou o id de outra calculada da mesma visao.",
+  "ciclo": "Referencia circular (inclusive a si mesma) -> CICLO. A mensagem do backend traz o caminho pelos nomes, ex.: 'A -> B -> A'.",
+  "cadeia": "Cadeia = numero de calculadas encadeadas (uma que usa outra conta +1; sozinha vale 1). Maximo 10. Maximo 20 calculadas por visao.",
+  "divisao_por_zero_constante": "DIV_ZERO_CONSTANTE quando algum divisor nao tem referencias e vale 0 em double IEEE (0, 1-1, 1/3-1/3, -0, 0*5). Divisor com referencia nunca e rejeitado na validacao (0.1+0.2-0.3 vale 5.55e-17, nao zero).",
+  "avaliacao": "Numeros sao double IEEE-754. Avalia da esquerda para a direita, em profundidade; o primeiro erro vence. Em '/', os DOIS operandos sao avaliados antes; depois, divisor == 0 (inclusive -0) -> DIV_ZERO. Ref com valor null, ausente ou string vazia em 'valores' -> SEM_VALOR; string nao numerica -> NAO_NUMERICO. Qualquer no cujo resultado seja NaN ou infinito -> NAO_FINITO. Referenciar uma calculada que esta com erro -> DEPENDENCIA (o codigo do erro de origem nao se propaga). Comparar resultados com tolerancia 1e-9.",
+  "erros_de_linha": [
+   "DIV_ZERO",
+   "SEM_VALOR",
+   "NAO_NUMERICO",
+   "NAO_FINITO",
+   "DEPENDENCIA"
+  ],
+  "codigos_de_validacao": [
+   "SINTAXE",
+   "PARENTESES",
+   "REF_DESCONHECIDA",
+   "CICLO",
+   "DIV_ZERO_CONSTANTE",
+   "LIMITE"
+  ]
+ },
+ "catalogo": {
+  "quantidade": [
+   "estoque",
+   "pedido",
+   "contratoVendaFutura",
+   "semPrevisao",
+   "emProducao",
+   "emCarregamento"
+  ],
+  "texto": [
+   "grupo"
+  ]
+ },
+ "nomes": [
+  {
+   "nome": "Saldo",
+   "valido": true,
+   "descricao": "nome comum"
+  },
+  {
+   "nome": "  Saldo  ",
+   "valido": true,
+   "descricao": "espacos nas pontas sao removidos"
+  },
+  {
+   "nome": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "valido": true,
+   "descricao": "40 caracteres"
+  },
+  {
+   "nome": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "valido": false,
+   "descricao": "41 caracteres"
+  },
+  {
+   "nome": "",
+   "valido": false,
+   "descricao": "vazio"
+  },
+  {
+   "nome": "   ",
+   "valido": false,
+   "descricao": "so espacos"
+  },
+  {
+   "nome": "Produto",
+   "valido": false,
+   "descricao": "reservado"
+  },
+  {
+   "nome": "PRODUTO",
+   "valido": false,
+   "descricao": "reservado sem diferenciar maiusculas"
+  },
+  {
+   "nome": " produto ",
+   "valido": false,
+   "descricao": "reservado apos trim"
+  },
+  {
+   "nome": "Estoque",
+   "valido": false,
+   "descricao": "rotulo do catalogo"
+  },
+  {
+   "nome": "estoque",
+   "valido": false,
+   "descricao": "rotulo do catalogo sem diferenciar maiusculas"
+  },
+  {
+   "nome": "Sem previsão",
+   "valido": false,
+   "descricao": "rotulo com acento"
+  },
+  {
+   "nome": "Em produção",
+   "valido": false,
+   "descricao": "rotulo do catalogo"
+  },
+  {
+   "nome": "Grupo",
+   "valido": false,
+   "descricao": "rotulo do catalogo"
+  },
+  {
+   "nome": "Sa\tldo",
+   "valido": false,
+   "descricao": "caractere de controle"
+  },
+  {
+   "nome": "\u00a0Saldo\u00a0",
+   "valido": true,
+   "descricao": "NBSP nas pontas e removido pelo trim"
+  },
+  {
+   "nome": "\u2003Saldo\u3000",
+   "valido": true,
+   "descricao": "U+2003 e U+3000 nas pontas sao removidos"
+  },
+  {
+   "nome": "Saldo\u00a0final",
+   "valido": true,
+   "descricao": "NBSP no meio e aceito"
+  },
+  {
+   "nome": "Saldo\u0085",
+   "valido": false,
+   "descricao": "C1 U+0085 e controle"
+  },
+  {
+   "nome": "Saldo\u0000",
+   "valido": false,
+   "descricao": "U+0000 e controle"
+  },
+  {
+   "nome": "Sal\u200bdo",
+   "valido": false,
+   "descricao": "zero width space U+200B e invisivel: rejeitado"
+  },
+  {
+   "nome": "\u200bSaldo",
+   "valido": false,
+   "descricao": "U+200B nas pontas nao e espaco: rejeitado"
+  },
+  {
+   "nome": "\ufeffSaldo",
+   "valido": false,
+   "descricao": "BOM U+FEFF nas pontas: rejeitado"
+  },
+  {
+   "nome": "Sal\u00addo",
+   "valido": false,
+   "descricao": "hifen suave U+00AD (Cf): rejeitado"
+  },
+  {
+   "nome": "Sal\u200ddo",
+   "valido": false,
+   "descricao": "zero width joiner: rejeitado"
+  },
+  {
+   "nome": "Sal\tdo",
+   "valido": false,
+   "descricao": "tab no meio e controle"
+  },
+  {
+   "nome": "Sal\ndo",
+   "valido": false,
+   "descricao": "quebra de linha no meio e controle"
+  },
+  {
+   "nome": "Sal\u2028do",
+   "valido": false,
+   "descricao": "separador de linha U+2028 no meio: rejeitado"
+  },
+  {
+   "nome": "Saldo \ud83d\ude00",
+   "valido": true,
+   "descricao": "emoji e aceito (conta 2 unidades UTF-16)"
+  },
+  {
+   "nome": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ud83d\ude00",
+   "valido": true,
+   "descricao": "38 + emoji = 40 unidades UTF-16"
+  },
+  {
+   "nome": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ud83d\ude00",
+   "valido": false,
+   "descricao": "39 + emoji = 41 unidades UTF-16 (o tamanho conta unidades UTF-16, como .length do JS)"
+  },
+  {
+   "nome": "\u00a0Produto\u00a0",
+   "valido": false,
+   "descricao": "reservado apos trim com NBSP"
+  },
+  {
+   "nome": "Estóque",
+   "valido": true,
+   "descricao": "acento diferente do rotulo nao e igual"
+  },
+  {
+   "nome": "Saldo final",
+   "valido": true,
+   "descricao": "com espaco no meio"
+  },
+  {
+   "nome": "Estoque livre",
+   "valido": true,
+   "descricao": "contem rotulo mas nao e igual"
+  }
+ ],
+ "validacao": [
+  {
+   "descricao": "subtracao simples",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque} - {pedido}"
+    }
+   ],
+   "valido": true
+  },
+  {
+   "descricao": "sem espacos",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque}-{pedido}"
+    }
+   ],
+   "valido": true
+  },
+  {
+   "descricao": "espacos nas pontas e dentro",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "  ( {estoque} + {pedido} ) * 2.5 "
+    }
+   ],
+   "valido": true
+  },
+  {
+   "descricao": "so uma referencia",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque}"
+    }
+   ],
+   "valido": true
+  },
+  {
+   "descricao": "so um numero",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "42"
+    }
+   ],
+   "valido": true
+  },
+  {
+   "descricao": "numero decimal",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "0.25 * {estoque}"
+    }
+   ],
+   "valido": true
+  },
+  {
+   "descricao": "menos unario",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "-{estoque}"
+    }
+   ],
+   "valido": true
+  },
+  {
+   "descricao": "menos unario duplo",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "--{estoque}"
+    }
+   ],
+   "valido": true
+  },
+  {
+   "descricao": "menos depois de operador",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "2 - -{pedido}"
+    }
+   ],
+   "valido": true
+  },
+  {
+   "descricao": "menos colado",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "2--1"
+    }
+   ],
+   "valido": true
+  },
+  {
+   "descricao": "divisao entre constantes nao zero",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "1/3"
+    }
+   ],
+   "valido": true
+  },
+  {
+   "descricao": "divisor com colunas",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque} / ({pedido} + {semPrevisao})"
+    }
+   ],
+   "valido": true
+  },
+  {
+   "descricao": "divisor com coluna multiplicada por zero (so o runtime sabe)",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque} / (0 * {pedido})"
+    }
+   ],
+   "valido": true
+  },
+  {
+   "descricao": "divisor que se anula com colunas",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque} / ({pedido} - {pedido})"
+    }
+   ],
+   "valido": true
+  },
+  {
+   "descricao": "divisor constante 0.1+0.2-0.3 nao e zero em double",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque} / (0.1 + 0.2 - 0.3)"
+    }
+   ],
+   "valido": true
+  },
+  {
+   "descricao": "todas as colunas numericas",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque}+{pedido}+{contratoVendaFutura}+{semPrevisao}+{emProducao}+{emCarregamento}"
+    }
+   ],
+   "valido": true
+  },
+  {
+   "descricao": "parenteses aninhados",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "(((({estoque}))))"
+    }
+   ],
+   "valido": true
+  },
+  {
+   "descricao": "zeros a esquerda",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "007 + 0.50"
+    }
+   ],
+   "valido": true
+  },
+  {
+   "descricao": "referencia a outra calculada",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Dobro",
+     "formula": "{c_bbbbbbbb} * 2"
+    },
+    {
+     "id": "c_bbbbbbbb",
+     "nome": "Saldo",
+     "formula": "{estoque} - {pedido}"
+    }
+   ],
+   "valido": true
+  },
+  {
+   "descricao": "limite: 500 caracteres exatos",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "1+1                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 "
+    }
+   ],
+   "valido": true
+  },
+  {
+   "descricao": "limite: 100 elementos exatos",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "-1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1"
+    }
+   ],
+   "valido": true
+  },
+  {
+   "descricao": "limite: profundidade 20 de parenteses",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "((((((((((((((((((((1))))))))))))))))))))"
+    }
+   ],
+   "valido": true
+  },
+  {
+   "descricao": "limite: profundidade 20 de menos unario",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "--------------------1"
+    }
+   ],
+   "valido": true
+  },
+  {
+   "descricao": "limite: profundidade 20 misturando menos e parenteses",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "-(-(-(-(-(-(-(-(-(-(1))))))))))"
+    }
+   ],
+   "valido": true
+  },
+  {
+   "descricao": "limite: cadeia de 10 calculadas",
+   "calculadas": [
+    {
+     "id": "c_00000001",
+     "nome": "Col 01",
+     "formula": "{estoque}"
+    },
+    {
+     "id": "c_00000002",
+     "nome": "Col 02",
+     "formula": "{c_00000001} + 1"
+    },
+    {
+     "id": "c_00000003",
+     "nome": "Col 03",
+     "formula": "{c_00000002} + 1"
+    },
+    {
+     "id": "c_00000004",
+     "nome": "Col 04",
+     "formula": "{c_00000003} + 1"
+    },
+    {
+     "id": "c_00000005",
+     "nome": "Col 05",
+     "formula": "{c_00000004} + 1"
+    },
+    {
+     "id": "c_00000006",
+     "nome": "Col 06",
+     "formula": "{c_00000005} + 1"
+    },
+    {
+     "id": "c_00000007",
+     "nome": "Col 07",
+     "formula": "{c_00000006} + 1"
+    },
+    {
+     "id": "c_00000008",
+     "nome": "Col 08",
+     "formula": "{c_00000007} + 1"
+    },
+    {
+     "id": "c_00000009",
+     "nome": "Col 09",
+     "formula": "{c_00000008} + 1"
+    },
+    {
+     "id": "c_00000010",
+     "nome": "Col 10",
+     "formula": "{c_00000009} + 1"
+    }
+   ],
+   "valido": true
+  },
+  {
+   "descricao": "limite: 20 calculadas independentes",
+   "calculadas": [
+    {
+     "id": "c_00000001",
+     "nome": "Col 01",
+     "formula": "{estoque} + 1"
+    },
+    {
+     "id": "c_00000002",
+     "nome": "Col 02",
+     "formula": "{estoque} + 2"
+    },
+    {
+     "id": "c_00000003",
+     "nome": "Col 03",
+     "formula": "{estoque} + 3"
+    },
+    {
+     "id": "c_00000004",
+     "nome": "Col 04",
+     "formula": "{estoque} + 4"
+    },
+    {
+     "id": "c_00000005",
+     "nome": "Col 05",
+     "formula": "{estoque} + 5"
+    },
+    {
+     "id": "c_00000006",
+     "nome": "Col 06",
+     "formula": "{estoque} + 6"
+    },
+    {
+     "id": "c_00000007",
+     "nome": "Col 07",
+     "formula": "{estoque} + 7"
+    },
+    {
+     "id": "c_00000008",
+     "nome": "Col 08",
+     "formula": "{estoque} + 8"
+    },
+    {
+     "id": "c_00000009",
+     "nome": "Col 09",
+     "formula": "{estoque} + 9"
+    },
+    {
+     "id": "c_00000010",
+     "nome": "Col 10",
+     "formula": "{estoque} + 10"
+    },
+    {
+     "id": "c_00000011",
+     "nome": "Col 11",
+     "formula": "{estoque} + 11"
+    },
+    {
+     "id": "c_00000012",
+     "nome": "Col 12",
+     "formula": "{estoque} + 12"
+    },
+    {
+     "id": "c_00000013",
+     "nome": "Col 13",
+     "formula": "{estoque} + 13"
+    },
+    {
+     "id": "c_00000014",
+     "nome": "Col 14",
+     "formula": "{estoque} + 14"
+    },
+    {
+     "id": "c_00000015",
+     "nome": "Col 15",
+     "formula": "{estoque} + 15"
+    },
+    {
+     "id": "c_00000016",
+     "nome": "Col 16",
+     "formula": "{estoque} + 16"
+    },
+    {
+     "id": "c_00000017",
+     "nome": "Col 17",
+     "formula": "{estoque} + 17"
+    },
+    {
+     "id": "c_00000018",
+     "nome": "Col 18",
+     "formula": "{estoque} + 18"
+    },
+    {
+     "id": "c_00000019",
+     "nome": "Col 19",
+     "formula": "{estoque} + 19"
+    },
+    {
+     "id": "c_00000020",
+     "nome": "Col 20",
+     "formula": "{estoque} + 20"
+    }
+   ],
+   "valido": true
+  },
+  {
+   "descricao": "duas calculadas com ids parecidos usando a mesma coluna",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaa1",
+     "nome": "Um",
+     "formula": "{estoque}"
+    },
+    {
+     "id": "c_aaaaaaa2",
+     "nome": "Dois",
+     "formula": "{estoque}"
+    }
+   ],
+   "valido": true
+  },
+  {
+   "descricao": "espaco aceito: tab entre os tokens",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque}\t-\t{pedido}"
+    }
+   ],
+   "valido": true
+  },
+  {
+   "descricao": "espaco aceito: quebra de linha entre os tokens",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque}\n-\n{pedido}"
+    }
+   ],
+   "valido": true
+  },
+  {
+   "descricao": "espaco aceito: CR LF entre os tokens",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque}\r\n-\r\n{pedido}"
+    }
+   ],
+   "valido": true
+  },
+  {
+   "descricao": "espaco aceito: tabulacao vertical e form feed",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque}\u000b\f-\u000b\f{pedido}"
+    }
+   ],
+   "valido": true
+  },
+  {
+   "descricao": "espaco aceito: NBSP U+00A0 e espaco",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque}\u00a0-\u00a0{pedido}"
+    }
+   ],
+   "valido": true
+  },
+  {
+   "descricao": "espaco aceito: U+2003 em space",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque}\u2003-\u2003{pedido}"
+    }
+   ],
+   "valido": true
+  },
+  {
+   "descricao": "espaco aceito: U+3000 ideografico",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque}\u3000-\u3000{pedido}"
+    }
+   ],
+   "valido": true
+  },
+  {
+   "descricao": "espaco aceito: U+2028 separador de linha",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque}\u2028-\u2028{pedido}"
+    }
+   ],
+   "valido": true
+  },
+  {
+   "descricao": "espaco aceito: U+202F e U+205F",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque}\u202f\u205f-\u202f\u205f{pedido}"
+    }
+   ],
+   "valido": true
+  },
+  {
+   "descricao": "espaco aceito: U+1680",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque}\u1680-\u1680{pedido}"
+    }
+   ],
+   "valido": true
+  },
+  {
+   "descricao": "espacos so nas pontas, de varios tipos",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "\u00a0\t{estoque}\u2003\n"
+    }
+   ],
+   "valido": true
+  },
+  {
+   "descricao": "caractere invisivel invalido: U+FEFF (BOM) entre os tokens",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque}\ufeff-\ufeff{pedido}"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "caractere invisivel invalido: U+200B zero width space",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque}\u200b-\u200b{pedido}"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "caractere invisivel invalido: U+0085 NEL",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque}\u0085-\u0085{pedido}"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "caractere invisivel invalido: U+001C separador de arquivo",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque}\u001c-\u001c{pedido}"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "caractere invisivel invalido: U+180E",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque}\u180e-\u180e{pedido}"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "caractere invisivel invalido: U+0000 nulo",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque}\u0000-\u0000{pedido}"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "caractere invisivel invalido: U+00AD hifen suave",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque}\u00ad-\u00ad{pedido}"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "caractere invisivel invalido: U+200D zero width joiner",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque}\u200d-\u200d{pedido}"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "so U+FEFF",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "\ufeff"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "U+FEFF colado na referencia",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque\ufeff}"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "U+00A0 dentro da referencia",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{es\u00a0toque}"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "so NBSP e vazio",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "\u00a0\u2003"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "so U+200B nao e espaco: e caractere invalido",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "\u200b"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "formula vazia",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": ""
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "so espacos",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "   "
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "operador sem operando a direita",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque} +"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "operador sem operando a esquerda",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "* 2"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "mais unario nao existe",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "+1"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "duas colunas sem operador",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque} {pedido}"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "coluna e numero sem operador",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque} 2"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "numero e coluna sem operador",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "2 {estoque}"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "virgula decimal",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "1,5 * {estoque}"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "ponto sem digitos depois",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "1."
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "ponto sem digitos antes",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": ".5"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "dois pontos",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "1..2"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "dois pontos em numero",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "1.2.3"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "chave sem fechar",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "referencia vazia",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{}"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "referencia com espaco",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{es toque}"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "chave fechando sobrando",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque}}"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "dois asteriscos",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "2 ** 3"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "parenteses vazios",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "()"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "fecha parentese onde falta operando",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "1 + )"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "caractere invalido",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque} $ 2"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "texto solto",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "abc"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "numero colado em letra",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "2x"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "juxtaposicao de parenteses",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "(1+2)(3)"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "operadores em sequencia",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "1 +* 2"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "abre parentese no fim",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "1+("
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "percentual",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque} % 2"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "potencia",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "2 ^ 2"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "virgula solta",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "1 , 2"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "fecha parentese onde falta operando, no inicio",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": ")1"
+    }
+   ],
+   "valido": false,
+   "erro": "SINTAXE"
+  },
+  {
+   "descricao": "falta fechar",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "(1+2"
+    }
+   ],
+   "valido": false,
+   "erro": "PARENTESES"
+  },
+  {
+   "descricao": "fecha a mais",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "1+2)"
+    }
+   ],
+   "valido": false,
+   "erro": "PARENTESES"
+  },
+  {
+   "descricao": "falta fechar dois",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "((1)"
+    }
+   ],
+   "valido": false,
+   "erro": "PARENTESES"
+  },
+  {
+   "descricao": "fecha a mais depois de coluna",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque})"
+    }
+   ],
+   "valido": false,
+   "erro": "PARENTESES"
+  },
+  {
+   "descricao": "falta fechar com coluna",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "(({estoque}) + 1"
+    }
+   ],
+   "valido": false,
+   "erro": "PARENTESES"
+  },
+  {
+   "descricao": "coluna que nao existe",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{xyz}"
+    }
+   ],
+   "valido": false,
+   "erro": "REF_DESCONHECIDA"
+  },
+  {
+   "descricao": "campo de texto nao e numerico",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{grupo}"
+    }
+   ],
+   "valido": false,
+   "erro": "REF_DESCONHECIDA"
+  },
+  {
+   "descricao": "calculada que nao existe",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{c_zzzzzzzz}"
+    }
+   ],
+   "valido": false,
+   "erro": "REF_DESCONHECIDA"
+  },
+  {
+   "descricao": "maiusculas importam",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{Estoque}"
+    }
+   ],
+   "valido": false,
+   "erro": "REF_DESCONHECIDA"
+  },
+  {
+   "descricao": "uma boa e uma ruim",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque} + {naoExiste}"
+    }
+   ],
+   "valido": false,
+   "erro": "REF_DESCONHECIDA"
+  },
+  {
+   "descricao": "referencia a si mesma",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{c_aaaaaaaa} + 1"
+    }
+   ],
+   "valido": false,
+   "erro": "CICLO"
+  },
+  {
+   "descricao": "ciclo de duas",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "A",
+     "formula": "{c_bbbbbbbb}"
+    },
+    {
+     "id": "c_bbbbbbbb",
+     "nome": "B",
+     "formula": "{c_aaaaaaaa}"
+    }
+   ],
+   "valido": false,
+   "erro": "CICLO"
+  },
+  {
+   "descricao": "ciclo de tres, com uma coluna fora do ciclo na frente",
+   "calculadas": [
+    {
+     "id": "c_dddddddd",
+     "nome": "D",
+     "formula": "{c_aaaaaaaa}"
+    },
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "A",
+     "formula": "{c_bbbbbbbb}"
+    },
+    {
+     "id": "c_bbbbbbbb",
+     "nome": "B",
+     "formula": "{c_cccccccc}"
+    },
+    {
+     "id": "c_cccccccc",
+     "nome": "C",
+     "formula": "{c_aaaaaaaa}+{estoque}"
+    }
+   ],
+   "valido": false,
+   "erro": "CICLO"
+  },
+  {
+   "descricao": "divisor zero",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque} / 0"
+    }
+   ],
+   "valido": false,
+   "erro": "DIV_ZERO_CONSTANTE"
+  },
+  {
+   "descricao": "divisor 0.0",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque} / 0.0"
+    }
+   ],
+   "valido": false,
+   "erro": "DIV_ZERO_CONSTANTE"
+  },
+  {
+   "descricao": "divisor 1-1",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "1 / (1 - 1)"
+    }
+   ],
+   "valido": false,
+   "erro": "DIV_ZERO_CONSTANTE"
+  },
+  {
+   "descricao": "divisor menos zero",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "1 / -0"
+    }
+   ],
+   "valido": false,
+   "erro": "DIV_ZERO_CONSTANTE"
+  },
+  {
+   "descricao": "divisor 0 vezes constante",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "1/(0*5)"
+    }
+   ],
+   "valido": false,
+   "erro": "DIV_ZERO_CONSTANTE"
+  },
+  {
+   "descricao": "divisor com divisao por zero dentro",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque}/(1/0)"
+    }
+   ],
+   "valido": false,
+   "erro": "DIV_ZERO_CONSTANTE"
+  },
+  {
+   "descricao": "divisor 3-1-2",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque}/(3-1-2)"
+    }
+   ],
+   "valido": false,
+   "erro": "DIV_ZERO_CONSTANTE"
+  },
+  {
+   "descricao": "divisor 1/3-1/3",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque} / (1/3 - 1/3)"
+    }
+   ],
+   "valido": false,
+   "erro": "DIV_ZERO_CONSTANTE"
+  },
+  {
+   "descricao": "divisor 3*(1/3)-1",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque} / (3*(1/3) - 1)"
+    }
+   ],
+   "valido": false,
+   "erro": "DIV_ZERO_CONSTANTE"
+  },
+  {
+   "descricao": "zero dividido por zero",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "0/0"
+    }
+   ],
+   "valido": false,
+   "erro": "DIV_ZERO_CONSTANTE"
+  },
+  {
+   "descricao": "divisao por zero no meio de uma soma",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque} + {pedido} / 0"
+    }
+   ],
+   "valido": false,
+   "erro": "DIV_ZERO_CONSTANTE"
+  },
+  {
+   "descricao": "501 caracteres",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "1+1                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  "
+    }
+   ],
+   "valido": false,
+   "erro": "LIMITE"
+  },
+  {
+   "descricao": "101 elementos",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1"
+    }
+   ],
+   "valido": false,
+   "erro": "LIMITE"
+  },
+  {
+   "descricao": "profundidade 21 de parenteses",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "(((((((((((((((((((((1)))))))))))))))))))))"
+    }
+   ],
+   "valido": false,
+   "erro": "LIMITE"
+  },
+  {
+   "descricao": "profundidade 21 de menos unario",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "---------------------1"
+    }
+   ],
+   "valido": false,
+   "erro": "LIMITE"
+  },
+  {
+   "descricao": "profundidade 22 misturando menos e parenteses",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "-(-(-(-(-(-(-(-(-(-(-(1)))))))))))"
+    }
+   ],
+   "valido": false,
+   "erro": "LIMITE"
+  },
+  {
+   "descricao": "cadeia de 11 calculadas",
+   "calculadas": [
+    {
+     "id": "c_00000001",
+     "nome": "Col 01",
+     "formula": "{estoque}"
+    },
+    {
+     "id": "c_00000002",
+     "nome": "Col 02",
+     "formula": "{c_00000001} + 1"
+    },
+    {
+     "id": "c_00000003",
+     "nome": "Col 03",
+     "formula": "{c_00000002} + 1"
+    },
+    {
+     "id": "c_00000004",
+     "nome": "Col 04",
+     "formula": "{c_00000003} + 1"
+    },
+    {
+     "id": "c_00000005",
+     "nome": "Col 05",
+     "formula": "{c_00000004} + 1"
+    },
+    {
+     "id": "c_00000006",
+     "nome": "Col 06",
+     "formula": "{c_00000005} + 1"
+    },
+    {
+     "id": "c_00000007",
+     "nome": "Col 07",
+     "formula": "{c_00000006} + 1"
+    },
+    {
+     "id": "c_00000008",
+     "nome": "Col 08",
+     "formula": "{c_00000007} + 1"
+    },
+    {
+     "id": "c_00000009",
+     "nome": "Col 09",
+     "formula": "{c_00000008} + 1"
+    },
+    {
+     "id": "c_00000010",
+     "nome": "Col 10",
+     "formula": "{c_00000009} + 1"
+    },
+    {
+     "id": "c_00000011",
+     "nome": "Col 11",
+     "formula": "{c_00000010} + 1"
+    }
+   ],
+   "valido": false,
+   "erro": "LIMITE"
+  },
+  {
+   "descricao": "21 calculadas",
+   "calculadas": [
+    {
+     "id": "c_00000001",
+     "nome": "Col 01",
+     "formula": "{estoque} + 1"
+    },
+    {
+     "id": "c_00000002",
+     "nome": "Col 02",
+     "formula": "{estoque} + 2"
+    },
+    {
+     "id": "c_00000003",
+     "nome": "Col 03",
+     "formula": "{estoque} + 3"
+    },
+    {
+     "id": "c_00000004",
+     "nome": "Col 04",
+     "formula": "{estoque} + 4"
+    },
+    {
+     "id": "c_00000005",
+     "nome": "Col 05",
+     "formula": "{estoque} + 5"
+    },
+    {
+     "id": "c_00000006",
+     "nome": "Col 06",
+     "formula": "{estoque} + 6"
+    },
+    {
+     "id": "c_00000007",
+     "nome": "Col 07",
+     "formula": "{estoque} + 7"
+    },
+    {
+     "id": "c_00000008",
+     "nome": "Col 08",
+     "formula": "{estoque} + 8"
+    },
+    {
+     "id": "c_00000009",
+     "nome": "Col 09",
+     "formula": "{estoque} + 9"
+    },
+    {
+     "id": "c_00000010",
+     "nome": "Col 10",
+     "formula": "{estoque} + 10"
+    },
+    {
+     "id": "c_00000011",
+     "nome": "Col 11",
+     "formula": "{estoque} + 11"
+    },
+    {
+     "id": "c_00000012",
+     "nome": "Col 12",
+     "formula": "{estoque} + 12"
+    },
+    {
+     "id": "c_00000013",
+     "nome": "Col 13",
+     "formula": "{estoque} + 13"
+    },
+    {
+     "id": "c_00000014",
+     "nome": "Col 14",
+     "formula": "{estoque} + 14"
+    },
+    {
+     "id": "c_00000015",
+     "nome": "Col 15",
+     "formula": "{estoque} + 15"
+    },
+    {
+     "id": "c_00000016",
+     "nome": "Col 16",
+     "formula": "{estoque} + 16"
+    },
+    {
+     "id": "c_00000017",
+     "nome": "Col 17",
+     "formula": "{estoque} + 17"
+    },
+    {
+     "id": "c_00000018",
+     "nome": "Col 18",
+     "formula": "{estoque} + 18"
+    },
+    {
+     "id": "c_00000019",
+     "nome": "Col 19",
+     "formula": "{estoque} + 19"
+    },
+    {
+     "id": "c_00000020",
+     "nome": "Col 20",
+     "formula": "{estoque} + 20"
+    },
+    {
+     "id": "c_00000021",
+     "nome": "Col 21",
+     "formula": "{estoque} + 21"
+    }
+   ],
+   "valido": false,
+   "erro": "LIMITE"
+  }
+ ],
+ "avaliacao": [
+  {
+   "descricao": "subtracao",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque} - {pedido}"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {
+    "estoque": 10,
+    "pedido": 4
+   },
+   "resultado": 6
+  },
+  {
+   "descricao": "precedencia: * antes de +",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "2 + 3 * 4"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {},
+   "resultado": 14
+  },
+  {
+   "descricao": "parenteses mudam a precedencia",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "(2 + 3) * 4"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {},
+   "resultado": 20
+  },
+  {
+   "descricao": "subtracao associa a esquerda",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "10 - 4 - 3"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {},
+   "resultado": 3
+  },
+  {
+   "descricao": "divisao associa a esquerda",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "100 / 10 / 5"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {},
+   "resultado": 2
+  },
+  {
+   "descricao": "menos unario com multiplicacao",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "-2 * 3"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {},
+   "resultado": -6
+  },
+  {
+   "descricao": "menos duplo",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "2 - -3"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {},
+   "resultado": 5
+  },
+  {
+   "descricao": "menos sobre parenteses",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "-(2 + 3)"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {},
+   "resultado": -5
+  },
+  {
+   "descricao": "menos unario liga mais forte que *",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "-{estoque} * {pedido}"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {
+    "estoque": 2,
+    "pedido": 3
+   },
+   "resultado": -6
+  },
+  {
+   "descricao": "divisao com resultado fracionario",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "7 / 2"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {},
+   "resultado": 3.5
+  },
+  {
+   "descricao": "um terco",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "1 / 3"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {},
+   "resultado": 0.3333333333333333
+  },
+  {
+   "descricao": "ponto flutuante IEEE",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "0.1 + 0.2"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {},
+   "resultado": 0.30000000000000004
+  },
+  {
+   "descricao": "zeros a esquerda",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "007 + 0.50"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {},
+   "resultado": 7.5
+  },
+  {
+   "descricao": "valores negativos",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque} - {pedido}"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {
+    "estoque": 3,
+    "pedido": 10
+   },
+   "resultado": -7
+  },
+  {
+   "descricao": "menos zero vira zero",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "-{estoque}"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {
+    "estoque": 0
+   },
+   "resultado": 0
+  },
+  {
+   "descricao": "todas as colunas",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque}+{pedido}+{contratoVendaFutura}+{semPrevisao}+{emProducao}+{emCarregamento}"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {
+    "estoque": 1,
+    "pedido": 2,
+    "contratoVendaFutura": 3,
+    "semPrevisao": 4,
+    "emProducao": 5,
+    "emCarregamento": 6
+   },
+   "resultado": 21
+  },
+  {
+   "descricao": "saldo percentual",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "({estoque} - {pedido}) / {pedido} * 100"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {
+    "estoque": 150,
+    "pedido": 100
+   },
+   "resultado": 50
+  },
+  {
+   "descricao": "divisor zero em coluna",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque} / {pedido}"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {
+    "estoque": 5,
+    "pedido": 0
+   },
+   "erro": "DIV_ZERO"
+  },
+  {
+   "descricao": "zero dividido por zero em colunas",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque} / {pedido}"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {
+    "estoque": 0,
+    "pedido": 0
+   },
+   "erro": "DIV_ZERO"
+  },
+  {
+   "descricao": "divisor que se anula",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque} / ({pedido} - {pedido})"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {
+    "estoque": 5,
+    "pedido": 3
+   },
+   "erro": "DIV_ZERO"
+  },
+  {
+   "descricao": "divisor menos zero",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque} / (-{pedido})"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {
+    "estoque": 5,
+    "pedido": 0
+   },
+   "erro": "DIV_ZERO"
+  },
+  {
+   "descricao": "coluna sem valor (null)",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque} - {pedido}"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {
+    "estoque": 10,
+    "pedido": null
+   },
+   "erro": "SEM_VALOR"
+  },
+  {
+   "descricao": "coluna ausente dos valores",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque} - {pedido}"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {
+    "estoque": 10
+   },
+   "erro": "SEM_VALOR"
+  },
+  {
+   "descricao": "SEM_VALOR vem antes de DIV_ZERO: operandos sao avaliados antes da divisao",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque} / {pedido}"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {
+    "estoque": null,
+    "pedido": 0
+   },
+   "erro": "SEM_VALOR"
+  },
+  {
+   "descricao": "SEM_VALOR no divisor tambem vem antes",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque} / {pedido}"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {
+    "estoque": 5,
+    "pedido": null
+   },
+   "erro": "SEM_VALOR"
+  },
+  {
+   "descricao": "zero literal no divisor so aparece em formula invalida; aqui divisor por coluna",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque} / {pedido} + {semPrevisao}"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {
+    "estoque": 1,
+    "pedido": 0,
+    "semPrevisao": null
+   },
+   "erro": "DIV_ZERO"
+  },
+  {
+   "descricao": "resultado infinito",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque} * {pedido}"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {
+    "estoque": 1e+308,
+    "pedido": 10
+   },
+   "erro": "NAO_FINITO"
+  },
+  {
+   "descricao": "soma que estoura",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque} + {pedido}"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {
+    "estoque": 1.7e+308,
+    "pedido": 1.7e+308
+   },
+   "erro": "NAO_FINITO"
+  },
+  {
+   "descricao": "calculada usando calculada",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{c_bbbbbbbb} * 2"
+    },
+    {
+     "id": "c_bbbbbbbb",
+     "nome": "Saldo",
+     "formula": "{estoque} - {pedido}"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {
+    "estoque": 10,
+    "pedido": 4
+   },
+   "resultado": 12
+  },
+  {
+   "descricao": "depender de calculada com erro (DIV_ZERO) e DEPENDENCIA",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{c_bbbbbbbb} * 2"
+    },
+    {
+     "id": "c_bbbbbbbb",
+     "nome": "Razao",
+     "formula": "{estoque} / {pedido}"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {
+    "estoque": 10,
+    "pedido": 0
+   },
+   "erro": "DEPENDENCIA"
+  },
+  {
+   "descricao": "depender de calculada com erro (SEM_VALOR) e DEPENDENCIA",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{c_bbbbbbbb} + 1"
+    },
+    {
+     "id": "c_bbbbbbbb",
+     "nome": "Copia",
+     "formula": "{estoque}"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {
+    "estoque": null
+   },
+   "erro": "DEPENDENCIA"
+  },
+  {
+   "descricao": "string vazia e SEM_VALOR",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque} - {pedido}"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {
+    "estoque": "",
+    "pedido": 1
+   },
+   "erro": "SEM_VALOR"
+  },
+  {
+   "descricao": "texto nao numerico e NAO_NUMERICO",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque} - {pedido}"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {
+    "estoque": "abc",
+    "pedido": 1
+   },
+   "erro": "NAO_NUMERICO"
+  },
+  {
+   "descricao": "texto nao numerico no divisor e NAO_NUMERICO (operandos antes da divisao)",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque} / {pedido}"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {
+    "estoque": 5,
+    "pedido": "x"
+   },
+   "erro": "NAO_NUMERICO"
+  },
+  {
+   "descricao": "primeiro erro da esquerda para a direita: SEM_VALOR antes de NAO_NUMERICO",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque} + {pedido}"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {
+    "estoque": null,
+    "pedido": "x"
+   },
+   "erro": "SEM_VALOR"
+  },
+  {
+   "descricao": "primeiro erro da esquerda para a direita: NAO_NUMERICO antes de SEM_VALOR",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque} + {pedido}"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {
+    "estoque": "x",
+    "pedido": null
+   },
+   "erro": "NAO_NUMERICO"
+  },
+  {
+   "descricao": "primeiro erro da esquerda para a direita: DIV_ZERO antes de SEM_VALOR mais a direita",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque} / {pedido} + {semPrevisao}"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {
+    "estoque": 1,
+    "pedido": 0,
+    "semPrevisao": null
+   },
+   "erro": "DIV_ZERO"
+  },
+  {
+   "descricao": "zero literal em coluna dividida por zero literal so existe em formula invalida; 0/0 por colunas e DIV_ZERO",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{estoque} / {pedido}"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {
+    "estoque": 0,
+    "pedido": 0
+   },
+   "erro": "DIV_ZERO"
+  },
+  {
+   "descricao": "calculada que depende de duas, uma com erro",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{c_bbbbbbbb} + {c_cccccccc}"
+    },
+    {
+     "id": "c_bbbbbbbb",
+     "nome": "Ok",
+     "formula": "{estoque}"
+    },
+    {
+     "id": "c_cccccccc",
+     "nome": "Razao",
+     "formula": "{estoque} / {pedido}"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {
+    "estoque": 10,
+    "pedido": 0
+   },
+   "erro": "DEPENDENCIA"
+  },
+  {
+   "descricao": "dependencia em cadeia de tres: o erro vira DEPENDENCIA em todos os niveis acima",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{c_bbbbbbbb} + 1"
+    },
+    {
+     "id": "c_bbbbbbbb",
+     "nome": "Meio",
+     "formula": "{c_cccccccc} + 1"
+    },
+    {
+     "id": "c_cccccccc",
+     "nome": "Base",
+     "formula": "{estoque} / {pedido}"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {
+    "estoque": 1,
+    "pedido": 0
+   },
+   "erro": "DEPENDENCIA"
+  },
+  {
+   "descricao": "calculada sem erro em cadeia de tres",
+   "calculadas": [
+    {
+     "id": "c_aaaaaaaa",
+     "nome": "Teste",
+     "formula": "{c_bbbbbbbb} + 1"
+    },
+    {
+     "id": "c_bbbbbbbb",
+     "nome": "Meio",
+     "formula": "{c_cccccccc} + 1"
+    },
+    {
+     "id": "c_cccccccc",
+     "nome": "Base",
+     "formula": "{estoque} / {pedido}"
+    }
+   ],
+   "alvo": "c_aaaaaaaa",
+   "valores": {
+    "estoque": 1,
+    "pedido": 1
+   },
+   "resultado": 3
+  }
+ ]
+}

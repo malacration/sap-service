@@ -1,10 +1,10 @@
 package br.andrew.sap.services.security.acesso
 
-import com.fasterxml.jackson.core.JsonProcessingException
-import com.fasterxml.jackson.databind.DeserializationFeature
-import com.fasterxml.jackson.databind.json.JsonMapper
-import com.fasterxml.jackson.dataformat.yaml.YAMLMapper
-import com.fasterxml.jackson.module.kotlin.registerKotlinModule
+import br.andrew.sap.infrastructure.json.JacksonMappers
+import tools.jackson.core.JacksonException
+import tools.jackson.databind.DeserializationFeature
+import tools.jackson.dataformat.yaml.YAMLMapper
+import tools.jackson.module.kotlin.KotlinModule
 
 /**
  * Importa e exporta as regras no formato do rules.yml.
@@ -16,11 +16,13 @@ import com.fasterxml.jackson.module.kotlin.registerKotlinModule
  */
 object RegrasYaml {
 
-    private val mapper = YAMLMapper().registerKotlinModule()
+    private val mapper = JacksonMappers.jackson2(YAMLMapper.builder())
+        .addModule(KotlinModule.Builder().build())
         .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
         .enable(DeserializationFeature.ACCEPT_SINGLE_VALUE_AS_ARRAY)
+        .build()
 
-    private val json = JsonMapper()
+    private val json = JacksonMappers.plain()
 
     private data class RegraYaml(
         val url: String = "",
@@ -38,7 +40,7 @@ object RegrasYaml {
     fun importar(texto: String): RegrasDocumento {
         val arquivo = try {
             mapper.readValue(texto, ArquivoYaml::class.java)
-        } catch (e: JsonProcessingException) {
+        } catch (e: JacksonException) {
             throw IllegalArgumentException("YAML invalido: ${e.originalMessage}")
         }
         val roles = arquivo?.roles ?: throw IllegalArgumentException("YAML sem a chave 'roles'")

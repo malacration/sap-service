@@ -1,9 +1,8 @@
 package br.andrew.sap.model.documents
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.model.enums.CancelStatus
 import br.andrew.sap.model.sap.documents.Invoice
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.registerKotlinModule
 import org.junit.jupiter.api.Assertions
 import org.junit.jupiter.api.Test
 
@@ -16,7 +15,7 @@ import org.junit.jupiter.api.Test
  */
 class CancelStatusTest {
 
-    private val mapper = ObjectMapper().registerKotlinModule()
+    private val mapper = JacksonMappers.kotlin()
 
     private fun lerInvoice(cancelStatus: String): Invoice {
         val json = """{"CardCode":"C1","DocDueDate":null,"DocumentLines":[],

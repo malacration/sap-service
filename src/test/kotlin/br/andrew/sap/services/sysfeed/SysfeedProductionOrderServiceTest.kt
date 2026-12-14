@@ -1,9 +1,9 @@
 package br.andrew.sap.services.sysfeed
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.infrastructure.odata.Parameter
 import br.andrew.sap.model.sysfeed.SysfeedProductionOrderPending
 import br.andrew.sap.services.abstracts.SqlQueriesService
-import com.fasterxml.jackson.databind.ObjectMapper
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -72,7 +72,7 @@ class SysfeedProductionOrderServiceTest {
 
     @Test
     fun `nao deve serializar regLido`() {
-        val json = ObjectMapper().writeValueAsString(service.buildPayload(pending()))
+        val json = JacksonMappers.plain().writeValueAsString(service.buildPayload(pending()))
 
         assertFalse(json.contains("regLido"))
     }

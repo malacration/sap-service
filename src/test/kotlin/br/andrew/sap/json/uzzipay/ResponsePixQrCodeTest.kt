@@ -1,9 +1,8 @@
 package br.andrew.sap.json.uzzipay
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.model.uzzipay.DataRetonroPixQrCode
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.KotlinModule
-import com.fasterxml.jackson.module.kotlin.jacksonTypeRef
+import tools.jackson.module.kotlin.jacksonTypeRef
 import org.junit.jupiter.api.Assertions
 import org.junit.jupiter.api.Test
 
@@ -12,7 +11,7 @@ class ResponsePixQrCodeTest{
 
     @Test
     fun descerializacao(){
-        val mapper = ObjectMapper().registerModule(KotlinModule.Builder().build())
+        val mapper = JacksonMappers.kotlin()
         val obj = mapper.readValue(json, jacksonTypeRef<DataRetonroPixQrCode>())
         Assertions.assertEquals("teste",obj.data.textContent)
     }

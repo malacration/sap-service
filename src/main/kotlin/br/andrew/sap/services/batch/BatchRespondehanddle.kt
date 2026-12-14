@@ -1,11 +1,12 @@
 package br.andrew.sap.services.batch
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
+import br.andrew.sap.infrastructure.json.asTextJackson2
+import br.andrew.sap.infrastructure.json.JacksonMappers
+import tools.jackson.databind.JsonNode
 
 class BatchRespondeHandler {
 
-    private val jsonMapper = ObjectMapper()
+    private val jsonMapper = JacksonMappers.plain()
 
     /**
      * Extrai (code, message) do corpo JSON de erro do SAP.
@@ -25,14 +26,14 @@ class BatchRespondeHandler {
             null
         } ?: return null to null
 
-        val code = errorNode.get("code")?.asText()?.takeIf { it.isNotBlank() }
+        val code = errorNode.get("code")?.asTextJackson2()?.takeIf { it.isNotBlank() }
 
         val messageNode = errorNode.get("message")
         val message = when {
             messageNode == null || messageNode.isNull -> null
             // SAP pode retornar message como objeto {"lang":..,"value":..} ou como string
-            messageNode.isObject -> messageNode.get("value")?.asText()
-            else -> messageNode.asText()
+            messageNode.isObject -> messageNode.get("value")?.asTextJackson2()
+            else -> messageNode.asTextJackson2()
         }?.takeIf { it.isNotBlank() }
 
         return code to message

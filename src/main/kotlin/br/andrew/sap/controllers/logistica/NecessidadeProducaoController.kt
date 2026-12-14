@@ -28,13 +28,20 @@ class NecessidadeProducaoController(private val service: NecessidadeProducaoServ
         @RequestParam(required = false) depositos: List<String>?,
     ): NecessidadeProducao = service.consultar(itemDe, itemAte, filiais ?: listOf(), depositos ?: listOf())
 
-    /** Documentos de uma celula: detalhe=PEDIDO (coluna Pedido) ou SEM_PREVISAO. So a venda, entao so filiais. */
+    /**
+     * Documentos de uma celula: detalhe = PEDIDO, CONTRATO, SEM_PREVISAO, EM_PRODUCAO ou EM_CARREGAMENTO.
+     * A venda recorta por filiais; EM_PRODUCAO, por depositos. Mande itemDe/itemAte da consulta para as filiais
+     * do detalhe serem exatamente as da celula.
+     */
     @GetMapping("detalhe")
     fun detalhe(
         @RequestParam itemCode: String,
         @RequestParam detalhe: DetalheNecessidade,
         @RequestParam(required = false) filiais: List<Int>?,
-    ): NecessidadeProducaoDetalhe = service.detalhe(itemCode, detalhe, filiais ?: listOf())
+        @RequestParam(required = false) depositos: List<String>?,
+        @RequestParam(required = false) itemDe: String?,
+        @RequestParam(required = false) itemAte: String?,
+    ): NecessidadeProducaoDetalhe = service.detalhe(itemCode, detalhe, filiais ?: listOf(), depositos ?: listOf(), itemDe, itemAte)
 
     @ExceptionHandler(NecessidadeProducaoException::class)
     fun onFiltro(ex: NecessidadeProducaoException) = ResponseEntity

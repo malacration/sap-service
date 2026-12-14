@@ -1,9 +1,10 @@
 package br.andrew.sap.services.security
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonProperty
-import com.fasterxml.jackson.dataformat.yaml.YAMLMapper
-import com.fasterxml.jackson.module.kotlin.registerKotlinModule
+import tools.jackson.dataformat.yaml.YAMLMapper
+import tools.jackson.module.kotlin.KotlinModule
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.core.io.ResourceLoader
@@ -32,7 +33,10 @@ class RegrasArquivoService @Autowired constructor(
 
     constructor(resourceLoader: ResourceLoader) : this(resourceLoader, "classpath:rules.yml")
 
-    private val yamlMapper = YAMLMapper().registerKotlinModule()
+    // Estrito de proposito (defaults do Jackson 2): chave desconhecida no rules.yml e erro.
+    private val yamlMapper = JacksonMappers.jackson2(YAMLMapper.builder())
+        .addModule(KotlinModule.Builder().build())
+        .build()
 
     private class Carregado(val texto: String, val regras: Map<String, List<Rule>>)
 

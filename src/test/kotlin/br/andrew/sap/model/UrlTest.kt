@@ -9,7 +9,7 @@ class UrlTest {
     @Test
     fun test(){
         val initialUri = "https://windson/jose.php"
-        val builder = UriComponentsBuilder.fromHttpUrl(initialUri)
+        val builder = UriComponentsBuilder.fromUriString(initialUri)
         val modifiedUri = builder.host("myserver").toUriString()
         println(modifiedUri)
         assert(modifiedUri == "https://myserver/jose.php")

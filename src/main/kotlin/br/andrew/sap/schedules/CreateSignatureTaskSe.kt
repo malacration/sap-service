@@ -10,7 +10,7 @@ import br.andrew.sap.services.integracao.TelegramRequestService
 import br.andrew.sap.services.documents.QuotationsService
 import br.andrew.sap.services.softexpert.DocumentExpertService
 import br.andrew.sap.services.softexpert.WorkFlowService
-import br.andrew.sap.workflow.NewAssocDocumentResponseType
+import br.andrew.sap.services.softexpert.soap.NewAssocDocumentResponse
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
@@ -61,7 +61,7 @@ class CreateSignatureTaskSe(
         }
     }
 
-    fun executa(order : Document): NewAssocDocumentResponseType {
+    fun executa(order : Document): NewAssocDocumentResponse {
         val report = controller.report(order)
         val pdf = controller.pdf(report)
         val titulo = "Pedido Venda ${order.docNum} para assinatura"

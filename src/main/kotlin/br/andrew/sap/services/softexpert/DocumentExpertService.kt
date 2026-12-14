@@ -1,7 +1,9 @@
 package br.andrew.sap.services.softexpert
 
-import br.andrew.sap.document.*
-import br.andrew.sap.workflow.NewAssocDocumentRequestType
+import br.andrew.sap.services.softexpert.soap.NewDocument2Request
+import br.andrew.sap.services.softexpert.soap.NewDocument2Response
+import br.andrew.sap.services.softexpert.soap.SoftExpertFile
+import br.andrew.sap.services.softexpert.soap.SoftExpertSoapClient
 import com.itextpdf.html2pdf.ConverterProperties
 import com.itextpdf.html2pdf.HtmlConverter
 import org.apache.tika.Tika
@@ -9,11 +11,10 @@ import org.apache.tika.mime.MimeTypes
 import org.springframework.stereotype.Service
 import java.io.ByteArrayOutputStream
 import java.text.SimpleDateFormat
-import java.util.Base64
 import java.util.Date
 
 @Service
-class DocumentExpertService(val wsdl : DocumentoPortType) {
+class DocumentExpertService(val soap : SoftExpertSoapClient) {
 
     fun getMockPdf(): ByteArray {
         val html = "<html><body><h1>Test</h1><p>This is a test.</p></body></html>"
@@ -29,27 +30,18 @@ class DocumentExpertService(val wsdl : DocumentoPortType) {
              category: String,
              data: ByteArray,
              date : Date = Date(),
-             summary : String = ""): NewDocument2ResponseType {
+             summary : String = ""): NewDocument2Response {
         val ext =  MimeTypes.getDefaultMimeTypes().forName(Tika().detect(data)).extension
-        return wsdl.newDocument2(NewDocument2RequestType().also {
-            it.categoryID = category
-            it.templateID = ""
-            it.documentID = ""
-            it.title = title
-            it.summary = summary
-            it.date = SimpleDateFormat("yyyy-MM-dd").format(date)
-            it.responsibleUserID = ""
-            it.revisionMembers = arrayOf()
-            it.keywords = arrayOf()
-            it.attributes = arrayOf()
-            it.languageID = ""
-            it.revisionID = ""
-            it.files = arrayOf(File().also {
-                it.name = "${documentName}${ext}"
-                it.content = data
-                it.container = ""
-            })
-        }).also {
+        return soap.newDocument2(NewDocument2Request(
+            categoryId = category,
+            title = title,
+            summary = summary,
+            date = SimpleDateFormat("yyyy-MM-dd").format(date),
+            files = listOf(SoftExpertFile(
+                name = "${documentName}${ext}",
+                content = data,
+            )),
+        )).also {
             if(it.status != "SUCCESS") throw Exception("Erro SE ${it.detail}")
         }
 

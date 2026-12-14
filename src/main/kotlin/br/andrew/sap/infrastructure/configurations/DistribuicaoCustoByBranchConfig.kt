@@ -1,9 +1,8 @@
 package br.andrew.sap.infrastructure.configurations
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.model.sap.documents.base.DistribuicaoCustoByBranch
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.KotlinModule
-import com.fasterxml.jackson.module.kotlin.jacksonTypeRef
+import tools.jackson.module.kotlin.jacksonTypeRef
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Configuration
@@ -15,7 +14,7 @@ class DistribuicaoCustoByBranchConfig(@Value("\${distibuicao.custo:[]}") val dis
 
     init {
         try {
-            val mapper = ObjectMapper().registerModule(KotlinModule.Builder().build())
+            val mapper = JacksonMappers.kotlin()
             val lista = mapper.readValue(distibuicaoCusto, jacksonTypeRef<List<DistribuicaoCustoByBranch>>())
             distibucoesCustos = lista
         }catch (e : Throwable){

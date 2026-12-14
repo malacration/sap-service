@@ -1,35 +1,32 @@
 package br.andrew.sap.infrastructure.security.otp
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.infrastructure.security.AuthenticationHandler
 import br.andrew.sap.infrastructure.security.jwt.JwtHandler
 import br.andrew.sap.model.authentication.OtpCpfCnpj
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.KotlinModule
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
 import org.springframework.security.authentication.AuthenticationManager
 import org.springframework.security.core.Authentication
 import org.springframework.security.web.authentication.AbstractAuthenticationProcessingFilter
-import org.springframework.security.web.util.matcher.AntPathRequestMatcher
+import org.springframework.http.HttpMethod
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher
 import java.util.stream.Collectors
 
 
 class DisableOneTimePasswordAuthenticationFilter(authManager: AuthenticationManager,
                                           jwtHandler: JwtHandler
 ) : AbstractAuthenticationProcessingFilter(
-        AntPathRequestMatcher(
-        "/otp/login",
-        "POST"
-    )
+        PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/otp/login")
 ) {
     init {
         this.authenticationManager = authManager
         this.setAuthenticationSuccessHandler(AuthenticationHandler(jwtHandler))
     }
 
-    override fun attemptAuthentication(request: HttpServletRequest?, response: HttpServletResponse?): Authentication? {
-        val json = request!!.reader.lines().collect(Collectors.joining(System.lineSeparator()))
-        val mapper = ObjectMapper().registerModule(KotlinModule.Builder().build())
+    override fun attemptAuthentication(request: HttpServletRequest, response: HttpServletResponse): Authentication? {
+        val json = request.reader.lines().collect(Collectors.joining(System.lineSeparator()))
+        val mapper = JacksonMappers.kotlin()
         val user = mapper.readValue(json, OtpCpfCnpj::class.java).getUser()
         return getAuthenticationManager().authenticate(user)
     }

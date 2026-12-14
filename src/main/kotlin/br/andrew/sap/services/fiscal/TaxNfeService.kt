@@ -1,9 +1,8 @@
 package br.andrew.sap.services.fiscal
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.infrastructure.configurations.fiscal.TaxNfeEnvrioment
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.KotlinModule
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -16,7 +15,7 @@ import org.springframework.web.client.RestTemplate
 class TaxNfeService(val envrioment: TaxNfeEnvrioment, val restTemplate: RestTemplate) {
 
     private val client = OkHttpClient()
-    private val mapper = ObjectMapper().registerModule(KotlinModule.Builder().build())
+    private val mapper = JacksonMappers.kotlin()
 
     fun consultar(docEntry: Int, tipoDocumento: Int): DocumentoFiscal {
         val url = "${envrioment.host}/api/v3/${envrioment.base}/invent/docs/consultar".toHttpUrl()
@@ -79,7 +78,7 @@ class TaxNfeService(val envrioment: TaxNfeEnvrioment, val restTemplate: RestTemp
 
     companion object {
         private val logger = LoggerFactory.getLogger(TaxNfeService::class.java)
-        private val json = ObjectMapper().registerModule(KotlinModule.Builder().build())
+        private val json = JacksonMappers.kotlin()
 
         /**
          * O consultar/xml nao devolve o arquivo cru como o consultar/pdf: responde JSON

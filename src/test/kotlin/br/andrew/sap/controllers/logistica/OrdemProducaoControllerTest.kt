@@ -7,6 +7,11 @@ import br.andrew.sap.services.comercial.ProductTreesService
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
+import br.andrew.sap.model.producao.OrdemProducaoInvalidaException
+import org.springframework.http.HttpHeaders
+import org.springframework.http.HttpStatus
+import org.springframework.web.client.HttpClientErrorException
+import java.nio.charset.StandardCharsets
 import org.junit.jupiter.api.Test
 import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
@@ -131,5 +136,69 @@ class OrdemProducaoControllerTest {
 
         assertNull(ordem.Produto)
         assertEquals("REP007568", ordem.U_lote_producao)
+    }
+
+    @Test
+    fun `patch manda so os campos que vieram e devolve o que ficou no SAP`() {
+        whenever(service.getById(15)).thenReturn(OData(linkedMapOf(
+            "AbsoluteEntry" to 15, "U_lote_producao" to "AVC007654", "U_validade_producao" to "2027-03-27")))
+
+        val ordem = controller.atualizar(15, mapOf("U_lote_producao" to " AVC007654 "))
+
+        verify(service).update(mapOf("U_lote_producao" to "AVC007654"), "15")
+        assertEquals("AVC007654", ordem.U_lote_producao)
+        assertEquals("2027-03-27", ordem.U_validade_producao)
+    }
+
+    @Test
+    fun `patch invalido nao chega no SAP`() {
+        assertThrows(OrdemProducaoInvalidaException::class.java) {
+            controller.atualizar(15, mapOf("U_validade_producao" to "27/03/2027"))
+        }
+        verify(service, never()).update(any(), any())
+    }
+
+    @Test
+    fun `patch invalido responde 400 com a mensagem`() {
+        val resposta = controller.onInvalida(OrdemProducaoInvalidaException("Lote com mais de 20 caracteres."))
+        assertEquals(HttpStatus.BAD_REQUEST, resposta.statusCode)
+        assertEquals("Lote com mais de 20 caracteres.", resposta.body!!["mensagem"])
+    }
+
+    @Test
+    fun `recusa do SAP volta com a mensagem dele e nao como 500`() {
+        val erroSap = """{"error":{"code":-1029,"message":{"lang":"en-us","value":"Document is already closed"}}}"""
+        whenever(service.update(any(), any())).thenThrow(HttpClientErrorException.create(
+            HttpStatus.BAD_REQUEST, "Bad Request", HttpHeaders(), erroSap.toByteArray(), StandardCharsets.UTF_8))
+
+        val recusa = assertThrows(OrdemProducaoController.OrdemProducaoRecusadaException::class.java) {
+            controller.atualizar(16, mapOf("U_lote_producao" to "X"))
+        }
+        val resposta = controller.onRecusada(recusa)
+
+        assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, resposta.statusCode)
+        assertEquals("SAP: Document is already closed", resposta.body!!["mensagem"])
+        verify(service, never()).getById(16)
+    }
+
+    @Test
+    fun `mensagem do Service Layer v2 vem como texto`() {
+        val erro = HttpClientErrorException.create(HttpStatus.BAD_REQUEST, "Bad Request", HttpHeaders(),
+            """{"error":{"code":"-1029","message":"Documento fechado"}}""".toByteArray(), StandardCharsets.UTF_8)
+        assertEquals("SAP: Documento fechado", OrdemProducaoController.OrdemProducaoRecusadaException(erro).message)
+    }
+
+    @Test
+    fun `ordem inexistente no SAP vira 404 e corpo sem formato do SAP tem mensagem generica`() {
+        whenever(service.update(any(), any())).thenThrow(HttpClientErrorException.create(
+            HttpStatus.NOT_FOUND, "Not Found", HttpHeaders(), "nao e json".toByteArray(), StandardCharsets.UTF_8))
+
+        val recusa = assertThrows(OrdemProducaoController.OrdemProducaoRecusadaException::class.java) {
+            controller.atualizar(999, mapOf("U_lote_producao" to "X"))
+        }
+        val resposta = controller.onRecusada(recusa)
+
+        assertEquals(HttpStatus.NOT_FOUND, resposta.statusCode)
+        assertEquals("SAP recusou a alteração da ordem de produção (404).", resposta.body!!["mensagem"])
     }
 }

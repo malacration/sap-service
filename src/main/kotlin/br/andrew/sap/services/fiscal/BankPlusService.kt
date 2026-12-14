@@ -1,5 +1,6 @@
 package br.andrew.sap.services.fiscal
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.infrastructure.configurations.CacheConfig
 import br.andrew.sap.infrastructure.configurations.fiscal.BankPlusEnvrioment
 import br.andrew.sap.model.bankplus.Boleto
@@ -26,10 +27,13 @@ class BankPlusService(val envrioment: BankPlusEnvrioment, val restTemplate: Rest
     // nao tem timeout de leitura. Os outros fluxos seguem sem prazo DE PROPOSITO: a baixa de Pix
     // (AccountsReceivableService) lista os boletos para cancelar depois do pagamento e engole a
     // falha; desistir em 60s ali deixaria boleto ativo de parcela ja paga.
-    private val leitura = RestTemplate(SimpleClientHttpRequestFactory().also {
-        it.setConnectTimeout(Duration.ofSeconds(10))
-        it.setReadTimeout(Duration.ofSeconds(timeoutLeitura))
-    }).also { it.interceptors.addAll(restTemplate.interceptors) }
+    private val leitura = RestTemplate(JacksonMappers.restTemplateConverters()).also {
+        it.requestFactory = SimpleClientHttpRequestFactory().also { f ->
+            f.setConnectTimeout(Duration.ofSeconds(10))
+            f.setReadTimeout(Duration.ofSeconds(timeoutLeitura))
+        }
+        it.interceptors.addAll(restTemplate.interceptors)
+    }
 
     private val logger = LoggerFactory.getLogger(BankPlusService::class.java)
     private fun cliente(comPrazo: Boolean) = if (comPrazo) leitura else restTemplate
@@ -69,10 +73,11 @@ class BankPlusService(val envrioment: BankPlusEnvrioment, val restTemplate: Rest
         return empresas;
     }
 
-    fun geraBoletos(idFilial : Int, entryId : Int, parcela : Int, tipoDocumento : OrigemBoletoEnum): ByteArray {
+    // comPrazo: a ordem de carregamento segura uma trava durante a geracao; o adiantamento segue sem prazo.
+    fun geraBoletos(idFilial : Int, entryId : Int, parcela : Int, tipoDocumento : OrigemBoletoEnum, comPrazo: Boolean = false): ByteArray {
         val empresa = getEmpresas().firstOrNull { it.codigoDaFilial == idFilial.toString() } ?:throw Exception("Filial nao encontrada")
         val url = "$url/api/v2/${envrioment.base}/cobranca/${empresa.codigoDaFilial}/${tipoDocumento}/$entryId/boletos?parcela=$parcela&impresso=S"
-        return restTemplate.exchange(
+        return cliente(comPrazo).exchange(
             RequestEntity.post(url)
                 .header("Authorization", envrioment.token)
                 .build(),ByteArray::class.java)

@@ -1,12 +1,13 @@
 package br.andrew.sap.services.journal.importacao
 
+import br.andrew.sap.infrastructure.json.asIntJackson2
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.services.batch.BatchList
 import br.andrew.sap.services.batch.BatchMethod
 import br.andrew.sap.services.batch.BatchRecusadoException
 import br.andrew.sap.services.batch.BatchResponse
 import br.andrew.sap.services.batch.BatchService
 import br.andrew.sap.services.journal.JournalEntriesService
-import com.fasterxml.jackson.databind.ObjectMapper
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.http.HttpStatus
@@ -36,7 +37,7 @@ class ImportacaoLancamentoService(
     @Value("\${journal.importacao.max-linhas:500}") private val maximoLinhas: Int,
 ) {
     private val logger = LoggerFactory.getLogger(javaClass)
-    private val mapper = ObjectMapper()
+    private val mapper = JacksonMappers.plain()
     //uma importacao por vez na instancia (o sap-prd-v7 roda com uma replica): duplo clique, ou
     //dois usuarios com o mesmo arquivo, nao passam os dois pela checagem de "ja importado"
     private val trava = Any()
@@ -296,8 +297,8 @@ class ImportacaoLancamentoService(
         val inicio = corpo.indexOf('{').takeIf { it >= 0 } ?: return null
         return try {
             val json = mapper.readTree(corpo.substring(inicio))
-            val transacao = json.get("JdtNum")?.takeIf { it.isNumber }?.asInt() ?: return null
-            transacao to json.get("Number")?.takeIf { it.isNumber }?.asInt()
+            val transacao = json.get("JdtNum")?.takeIf { it.isNumber }?.asIntJackson2() ?: return null
+            transacao to json.get("Number")?.takeIf { it.isNumber }?.asIntJackson2()
         } catch (e: Exception) {
             null
         }

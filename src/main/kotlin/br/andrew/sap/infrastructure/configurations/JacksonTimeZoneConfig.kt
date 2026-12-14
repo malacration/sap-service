@@ -1,30 +1,38 @@
 package br.andrew.sap.infrastructure.configurations
 
-import com.fasterxml.jackson.databind.DeserializationFeature
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule
-import com.fasterxml.jackson.module.kotlin.KotlinModule
-import org.springframework.boot.autoconfigure.jackson.Jackson2ObjectMapperBuilderCustomizer
+import br.andrew.sap.infrastructure.json.JacksonMappers
+import org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomizer
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
-
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder
+import org.springframework.core.Ordered
+import org.springframework.core.annotation.Order
+import tools.jackson.databind.cfg.DateTimeFeature
+import tools.jackson.module.kotlin.KotlinModule
 import java.util.*
 
 
+/**
+ * JsonMapper do Spring Boot (injetado como ObjectMapper, usado pelo STOMP, pelo RestTemplateBuilder e
+ * pelo actuator). Roda antes do customizer do Boot (ordem 0): os mesmos defaults que o Boot 3 aplicava
+ * no Jackson 2, e qualquer `spring.jackson.*` do ambiente continua valendo por cima.
+ */
 @Configuration
 class JacksonTimeZoneConfig {
 
     @Bean
-    fun jacksonObjectMapperCustomization(): Jackson2ObjectMapperBuilderCustomizer {
-        return Jackson2ObjectMapperBuilderCustomizer { jacksonObjectMapperBuilder: Jackson2ObjectMapperBuilder ->
-            jacksonObjectMapperBuilder.timeZone(
-                TimeZone.getDefault()
-            )
-            jacksonObjectMapperBuilder.modulesToInstall(
-                JavaTimeModule(),
-                KotlinModule.Builder().build()
-            )
-            jacksonObjectMapperBuilder.featuresToEnable(DeserializationFeature.ADJUST_DATES_TO_CONTEXT_TIME_ZONE)
+    @Order(Ordered.HIGHEST_PRECEDENCE)
+    fun jacksonObjectMapperCustomization(): JsonMapperBuilderCustomizer {
+        return JsonMapperBuilderCustomizer { builder ->
+            JacksonMappers.bootDefaults(JacksonMappers.jackson2(builder))
+                .defaultTimeZone(TimeZone.getDefault())
+                .addModule(KotlinModule.Builder().build())
+                .enable(DateTimeFeature.ADJUST_DATES_TO_CONTEXT_TIME_ZONE)
         }
     }
+
+    /** Depois do customizer do Boot, que sempre redefine o detector de construtores (ver JacksonMappers). */
+    @Bean
+    @Order(Ordered.LOWEST_PRECEDENCE)
+    fun jacksonConstructorDetectorCustomization(): JsonMapperBuilderCustomizer =
+        JsonMapperBuilderCustomizer { builder -> JacksonMappers.jackson2Creators(builder) }
 }

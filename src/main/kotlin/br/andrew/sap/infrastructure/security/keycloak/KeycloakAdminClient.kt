@@ -1,6 +1,8 @@
 package br.andrew.sap.infrastructure.security.keycloak
 
-import com.fasterxml.jackson.databind.ObjectMapper
+import br.andrew.sap.infrastructure.json.asLongJackson2
+import br.andrew.sap.infrastructure.json.asTextJackson2
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -28,7 +30,7 @@ import java.time.Duration
 class KeycloakAdminClient(private val properties: KeycloakProperties) : KeycloakRolesGateway {
 
     private val log = LoggerFactory.getLogger(KeycloakAdminClient::class.java)
-    private val mapper = ObjectMapper()
+    private val mapper = JacksonMappers.plain()
     private val json = "application/json".toMediaType()
     private val http = OkHttpClient.Builder()
         .callTimeout(Duration.ofMillis(properties.admin.timeoutMs))
@@ -86,13 +88,13 @@ class KeycloakAdminClient(private val properties: KeycloakProperties) : Keycloak
                 codigo == 404 -> return false
                 codigo != 200 -> throw KeycloakAdminException("Keycloak nao leu a role '$nome': HTTP $codigo")
             }
-            if (consulta.second?.get("description")?.asText() != DESCRICAO_DA_TELA)
+            if (consulta.second?.get("description")?.asTextJackson2() != DESCRICAO_DA_TELA)
                 throw KeycloakAdminException(
                     "A role '$nome' do Keycloak não está marcada como criada por esta tela (pode ser de outro uso) e por isso não é excluída automaticamente: exclua-a lá à mão, se for o caso"
                 )
             // Exclui pelo ID da role que ACABOU de ser lida (nao pelo nome): se ela foi trocada por outra de mesmo nome nesse
             // intervalo, o DELETE nao a atinge.
-            val idDaRole = consulta.second?.get("id")?.asText()?.takeIf { it.matches(ID_SEGURO) }
+            val idDaRole = consulta.second?.get("id")?.asTextJackson2()?.takeIf { it.matches(ID_SEGURO) }
                 ?: throw KeycloakAdminException("O Keycloak não devolveu o id da role '$nome'")
             val exclusao = chamar { t ->
                 Request.Builder().url(adminRealm("roles-by-id/$idDaRole")).header("Authorization", "Bearer $t").delete().build()
@@ -130,7 +132,7 @@ class KeycloakAdminClient(private val properties: KeycloakProperties) : Keycloak
             if (it.code != 200) throw KeycloakAdminException("Keycloak nao listou o client '${properties.clientId}': HTTP ${it.code}")
             lerJson(it)
         }
-        val id = achados.firstOrNull()?.get("id")?.asText()
+        val id = achados.firstOrNull()?.get("id")?.asTextJackson2()
             ?: throw KeycloakAdminException("O client '${properties.clientId}' nao existe no realm '${properties.realm}'")
         return id.also { clientUuid = it }
     }
@@ -167,15 +169,15 @@ class KeycloakAdminClient(private val properties: KeycloakProperties) : Keycloak
                 throw KeycloakAdminException("Keycloak recusou o login do client de administracao '${properties.admin.clientId}': HTTP ${it.code}")
             lerJson(it)
         }
-        val novo = corpo.get("access_token")?.asText()
+        val novo = corpo.get("access_token")?.asTextJackson2()
             ?: throw KeycloakAdminException("Resposta do Keycloak sem access_token")
-        val segundos = corpo.get("expires_in")?.asLong() ?: 60
+        val segundos = corpo.get("expires_in")?.asLongJackson2() ?: 60
         tokenValidoAte = System.currentTimeMillis() + (segundos - 15).coerceAtLeast(5) * 1000
         return novo.also { token = it }
     }
 
     /** O erro do Jackson cita um trecho do corpo (que pode ser o token): nunca sobe, vira uma mensagem fixa. */
-    private fun lerJson(resposta: Response): com.fasterxml.jackson.databind.JsonNode =
+    private fun lerJson(resposta: Response): tools.jackson.databind.JsonNode =
         try {
             mapper.readTree(resposta.body?.string() ?: "")
         } catch (e: Exception) {

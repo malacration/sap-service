@@ -1,7 +1,7 @@
 package br.andrew.sap.model.sap.sistema
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
-import com.fasterxml.jackson.databind.PropertyNamingStrategies
-import com.fasterxml.jackson.databind.annotation.JsonNaming
+import tools.jackson.databind.PropertyNamingStrategies
+import tools.jackson.databind.annotation.JsonNaming
 import org.apache.hc.client5.http.utils.Base64
 import org.apache.tika.Tika
 import org.apache.tika.mime.MimeTypes

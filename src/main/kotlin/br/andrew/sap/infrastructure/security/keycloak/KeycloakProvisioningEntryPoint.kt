@@ -25,7 +25,7 @@ class KeycloakProvisioningEntryPoint(
     override fun commence(
         request: HttpServletRequest,
         response: HttpServletResponse,
-        authException: AuthenticationException?,
+        authException: AuthenticationException,
     ) {
         val message = request.getAttribute(PROVISIONING_ERROR_ATTR) as? String
         if (message != null && !response.isCommitted) {

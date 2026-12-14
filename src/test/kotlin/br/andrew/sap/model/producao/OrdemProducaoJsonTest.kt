@@ -1,7 +1,7 @@
 package br.andrew.sap.model.producao
 
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
-import com.fasterxml.jackson.module.kotlin.readValue
+import br.andrew.sap.infrastructure.json.JacksonMappers
+import tools.jackson.module.kotlin.readValue
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test
  */
 class OrdemProducaoJsonTest {
 
-    private val mapper = jacksonObjectMapper()
+    private val mapper = JacksonMappers.kotlin()
 
     @Test
     fun `listagem sai com os nomes do SAP`() {
@@ -35,6 +35,17 @@ class OrdemProducaoJsonTest {
         val linha = (json["ProductionOrderLines"] as List<*>).first() as Map<*, *>
         assertEquals("INS*1", linha["ItemNo"])
         assertEquals("CALCARIO", linha["ItemName"])
+    }
+
+    @Test
+    fun `lote e validade da ordem saem com os nomes dos UDFs`() {
+        val json: Map<String, Any?> = mapper.readValue(mapper.writeValueAsString(
+            OrdemProducao(U_lote_producao = "007654", U_validade_producao = "2027-03-27")))
+
+        assertEquals("007654", json["U_lote_producao"])
+        assertEquals("2027-03-27", json["U_validade_producao"])
+        val detalhe: OrdemProducaoDetalhe = mapper.readValue("""{"U_validade_producao":"2027-03-27T00:00:00Z"}""")
+        assertEquals("2027-03-27T00:00:00Z", detalhe.U_validade_producao)
     }
 
     @Test
