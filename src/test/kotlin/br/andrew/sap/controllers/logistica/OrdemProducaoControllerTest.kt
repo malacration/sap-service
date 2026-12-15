@@ -55,6 +55,23 @@ class OrdemProducaoControllerTest {
     }
 
     @Test
+    fun `tipo vira or de startswith no ItemNo e periodo filtra o lancamento`() {
+        assertEquals(
+            "\$filter=(ProductionOrderStatus eq 'boposPlanned') and (startswith(ItemNo, 'INS') or startswith(ItemNo, 'PDC'))" +
+                " and PostingDate ge '2026-12-01' and PostingDate le '2026-12-15'",
+            controller.filtro(listOf("PLANEJADA"), listOf("ins", "PDC", "INS"),
+                java.time.LocalDate.of(2026, 12, 1), java.time.LocalDate.of(2026, 12, 15)).toString()
+        )
+    }
+
+    @Test
+    fun `tipo fora da lista e recusado`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            controller.filtro(null, listOf("INS') or 1 eq 1 or ('x"))
+        }
+    }
+
+    @Test
     fun `status fora do enum e recusado`() {
         assertThrows(IllegalArgumentException::class.java) {
             controller.filtro(listOf("boposPlanned' or 1 eq 1 or 'x"))
