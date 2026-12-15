@@ -38,6 +38,7 @@ enum class Condicao(val value: String) {
                 "("+value.map { EQUAL.get(coluna,"'${it}'") }
                         .joinToString(" or ")+")"
             }
+            STARTS_WITH -> "("+value.map { STARTS_WITH.get(coluna,"'${it}'") }.joinToString(" or ")+")"
             else -> "Tipo de dado é invalido para a condição"
         }
     }

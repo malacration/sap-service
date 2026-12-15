@@ -18,6 +18,8 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import org.slf4j.LoggerFactory
 import org.springframework.data.domain.Page
 import org.springframework.data.domain.Pageable
+import org.springframework.format.annotation.DateTimeFormat
+import java.time.LocalDate
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.http.converter.HttpMessageNotReadableException
@@ -43,11 +45,18 @@ class OrdemProducaoController(
 
     /**
      * Ordens de producao da mais nova para a mais antiga. `status` aceita varios valores
-     * (PLANEJADA, LIBERADA, FECHADA, CANCELADA ou o nome do SAP); vazio traz todos.
+     * (PLANEJADA, LIBERADA, FECHADA, CANCELADA ou o nome do SAP); vazio traz todos. `tipo` e o prefixo
+     * do produto (INS, PDC, PAC) e `de`/`ate` o periodo de lancamento; ausentes nao filtram.
      */
     @GetMapping("")
-    fun listar(@RequestParam(required = false) status: List<String>?, page: Pageable): Page<OrdemProducao> {
-        return service.get(filtro(status), OrderBy("AbsoluteEntry", Order.DESC), page)
+    fun listar(
+        @RequestParam(required = false) status: List<String>?,
+        @RequestParam(required = false) tipo: List<String>?,
+        @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) de: LocalDate?,
+        @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) ate: LocalDate?,
+        page: Pageable,
+    ): Page<OrdemProducao> {
+        return service.get(filtro(status, tipo, de, ate), OrderBy("AbsoluteEntry", Order.DESC), page)
             .tryGetPageValues(page)
     }
 
@@ -151,12 +160,24 @@ class OrdemProducaoController(
             .associate { it["ItemCode"].toString() to it["ItemName"]?.toString() }
     }
 
-    fun filtro(status: List<String>?): Filter {
+    fun filtro(status: List<String>?, tipo: List<String>? = null, de: LocalDate? = null, ate: LocalDate? = null): Filter {
+        val filtro = Filter()
         val valores = status.orEmpty().filter { it.isNotBlank() }
             .map { StatusOrdemProducao.from(it.trim()).sap }
             .distinct()
-        if (valores.isEmpty())
-            return Filter()
-        return Filter(Predicate("ProductionOrderStatus", valores, Condicao.IN))
+        if (valores.isNotEmpty())
+            filtro.add(Predicate("ProductionOrderStatus", valores, Condicao.IN))
+        // Tipo vai direto pro $filter: so passa prefixo conhecido.
+        val prefixos = tipo.orEmpty().filter { it.isNotBlank() }.map { it.trim().uppercase() }.distinct()
+        prefixos.forEach { require(it in TIPOS_PRODUTO) { "Tipo de produto inválido: $it" } }
+        if (prefixos.isNotEmpty())
+            filtro.add(Predicate("ItemNo", prefixos, Condicao.STARTS_WITH))
+        de?.let { filtro.add(Predicate("PostingDate", it.toString(), Condicao.GREAT_EQUAL)) }
+        ate?.let { filtro.add(Predicate("PostingDate", it.toString(), Condicao.LESS_EQUAL)) }
+        return filtro
+    }
+
+    companion object {
+        val TIPOS_PRODUTO = setOf("INS", "PDC", "PAC")
     }
 }
