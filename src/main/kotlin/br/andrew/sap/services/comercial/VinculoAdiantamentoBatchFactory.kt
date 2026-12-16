@@ -31,6 +31,20 @@ private val SUFIXO_AUDITORIA = DateTimeFormatter.ofPattern("yyMMddHHmmssSSS")
 fun codigoAuditoriaAdiantamento(prefixo: String, contrato: Int, docEntry: Int, agora: LocalDateTime) =
     "$prefixo$contrato-$docEntry-${agora.format(SUFIXO_AUDITORIA)}"
 
+private const val LIMITE_COMENTARIO = 254
+private const val LIMITE_MEMO = 50
+
+/**
+ * ODPI Comments holds 254 characters and SL refuses the whole changeset above it. The link
+ * identification is kept; the advance's previous comments are cut first.
+ */
+fun comentarioVinculo(anterior: String?, identificacao: String): String {
+    val id = identificacao.take(LIMITE_COMENTARIO)
+    val espaco = LIMITE_COMENTARIO - id.length - 2
+    val previo = anterior?.trim()?.takeIf { it.isNotEmpty() && espaco > 0 }?.take(espaco)
+    return listOfNotNull(previo, id).joinToString("; ")
+}
+
 /** Only builds a changeset; callers must revalidate all snapshots while holding the contract lock. */
 @Service
 class VinculoAdiantamentoBatchFactory(
@@ -55,7 +69,7 @@ class VinculoAdiantamentoBatchFactory(
         val substituidos = antigos.joinToString(", ") { "Nº ${it.docNum} (DocEntry ${it.docEntry})" }
         val identificacao = "Vinculado ao contrato $contrato por ${log.U_UsuarioId} em ${log.U_Data} ${log.U_Hora}" +
             if (substituidos.isEmpty()) "" else "; substitui $substituidos"
-        val observacao = listOfNotNull(novo.comments?.takeIf { it.isNotBlank() }, identificacao).joinToString("; ")
+        val observacao = comentarioVinculo(novo.comments, identificacao)
         val lote = BatchList().add(BatchMethod.PATCH, VinculoAdiantamentoPatch(novoEntry, contrato, observacao), downPayments)
         antigos.forEach { lote.add(BatchMethod.PATCH, DownPaymentUnsetVendaFutura(it), downPayments) }
         antigos.forEach { antigo ->
@@ -63,7 +77,7 @@ class VinculoAdiantamentoBatchFactory(
                 it.U_TX_DocEntryRef = antigo.docEntry
                 it.U_TX_DocTypeRef = 203
                 it.comments = "Substituido pelo adiantamento ${novo.docNum} (DocEntry $novoEntry) no contrato $contrato"
-                it.journalMemo = it.comments
+                it.journalMemo = it.comments?.take(LIMITE_MEMO)
             }
             lote.add(BatchMethod.POST, devolucao, creditNotes)
         }

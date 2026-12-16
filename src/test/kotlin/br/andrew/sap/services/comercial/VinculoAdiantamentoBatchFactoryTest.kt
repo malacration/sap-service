@@ -51,4 +51,21 @@ class VinculoAdiantamentoBatchFactoryTest {
         assertThrows<IllegalArgumentException> { factory.montar(1, novo, listOf(antigo, antigo), log) }
         assertThrows<IllegalArgumentException> { factory.montar(2, novo, emptyList(), log) }
     }
+
+    @Test
+    fun `comentario do adiantamento novo cabe em 254 caracteres e mantem a identificacao do vinculo`() {
+        whenever(downPayments.devolucaoAdiantamentoVendaFutura(any())).thenAnswer { CreditNotes(it.arguments[0] as Document) }
+        novo.comments = "PIX pago ".repeat(40)
+        val antigos = (3..12).map { e -> Document("C1", "2027-01-01", listOf(), "1").also { it.docEntry = e; it.docNum = "${e}0" } }
+        val itens = factory.montar(1, novo, antigos, log).toList()
+        val comentario = JacksonMappers.kotlin().readTree(JacksonMappers.kotlin().writeValueAsString(itens[0].payload))
+            .get("Comments").textValue()
+        assertTrue(comentario.length <= 254, "${comentario.length}")
+        assertTrue(comentario.contains("Vinculado ao contrato 1"))
+        itens.filter { it.payload is CreditNotes }.forEach { assertTrue((it.payload as CreditNotes).journalMemo!!.length <= 50) }
+
+        assertEquals("ok; Vinculado", comentarioVinculo(" ok ", "Vinculado"))
+        assertEquals("Vinculado", comentarioVinculo(null, "Vinculado"))
+        assertEquals(254, comentarioVinculo("x", "y".repeat(300)).length)
+    }
 }
