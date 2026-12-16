@@ -1,6 +1,7 @@
 package br.andrew.sap.controllers.comercial
 
 import br.andrew.sap.model.authentication.User
+import br.andrew.sap.services.comercial.DevolucaoAdiantamentoService
 import br.andrew.sap.services.comercial.PedidoVinculoAdiantamento
 import br.andrew.sap.services.comercial.PreviaVinculoAdiantamento
 import br.andrew.sap.services.comercial.VinculoAdiantamentoService
@@ -28,6 +29,8 @@ import org.springframework.web.server.ResponseStatusException
  *    replaced and why not), customer/branch candidates with eligibility and reasons, balance;
  *  - POST {id}/adiantamentos/vincular  queues the link/replace (202 + operation; 200 when it is
  *    already done);
+ *  - POST {id}/adiantamento/{docEntry}/devolver  queues the return of one open, unpaid advance
+ *    (unlink + ORIN sequence "Cancelado" + audit), idempotent;
  *  - GET  {id}/adiantamentos/operacoes/{operacao}  state of any queued contract operation.
  *
  * rules.yml opens /contrato-venda-futura/ GETs to every salesperson, so the role is checked here too.
@@ -37,6 +40,7 @@ import org.springframework.web.server.ResponseStatusException
 class VinculoAdiantamentoController(
     private val vinculo: VinculoAdiantamentoService,
     private val operacoes: ExecutorOperacoesVendaFutura,
+    private val devolucao: DevolucaoAdiantamentoService,
 ) {
 
     @GetMapping("/{id}/adiantamentos/candidatos")
@@ -57,6 +61,15 @@ class VinculoAdiantamentoController(
         val solicitante = LiberacaoContratoController.solicitante(auth)
         return resposta(operacoes.iniciar(VinculoAdiantamentoService.operacao(id, novo), "VINCULO_ADIANTAMENTO", id, solicitante.nome) {
             vinculo.executar(id, pedido, solicitante)
+        })
+    }
+
+    @PostMapping("/{id}/adiantamento/{docEntry}/devolver")
+    fun devolver(@PathVariable id: Int, @PathVariable docEntry: Int, auth: Authentication): ResponseEntity<OperacaoVendaFutura> {
+        exigirPapelAdiantamento(auth)
+        val solicitante = LiberacaoContratoController.solicitante(auth)
+        return resposta(operacoes.iniciar(DevolucaoAdiantamentoService.operacao(id, docEntry), "DEVOLUCAO_ADIANTAMENTO", id, solicitante.nome) {
+            devolucao.executar(id, docEntry, solicitante)
         })
     }
 
