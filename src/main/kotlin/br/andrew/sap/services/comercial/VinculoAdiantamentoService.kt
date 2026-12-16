@@ -100,8 +100,23 @@ class VinculoAdiantamentoService(
         }
     }
 
-    fun previa(idContrato: Int, substituir: List<Int>): PreviaVinculoAdiantamento =
-        avaliar(idContrato, substituir.distinct(), novo = null).previa
+    /**
+     * Synchronous: one SL GET + one BankPlus check per open advance and one SL GET per eligible
+     * candidate. The timing log is for the HMG measurement against the ~1.6 s proxy limit; if it is
+     * exceeded, the preview moves into an asynchronous operation like the link itself.
+     */
+    fun previa(idContrato: Int, substituir: List<Int>): PreviaVinculoAdiantamento {
+        val inicio = System.nanoTime()
+        val previa = avaliar(idContrato, substituir.distinct(), novo = null).previa
+        val ms = (System.nanoTime() - inicio) / 1_000_000
+        if (ms > LIMITE_PROXY_MS)
+            logger.warn("Previa de vinculo do contrato {} levou {} ms ({} adiantamentos, {} candidatos): acima do limite do proxy",
+                idContrato, ms, previa.adiantamentos.size, previa.candidatos.size)
+        else
+            logger.info("Previa de vinculo do contrato {} levou {} ms ({} adiantamentos, {} candidatos)",
+                idContrato, ms, previa.adiantamentos.size, previa.candidatos.size)
+        return previa
+    }
 
     /** Worker body: lock -> fresh revalidation -> idempotency -> one changeset -> documents. */
     fun executar(idContrato: Int, pedido: PedidoVinculoAdiantamento, solicitante: Solicitante): List<DocumentoGerado> {
@@ -313,6 +328,7 @@ class VinculoAdiantamentoService(
     }
 
     companion object {
+        private const val LIMITE_PROXY_MS = 1_500L
         fun operacao(contrato: Int, novo: Int) = "vinculo-$contrato-$novo"
     }
 }
