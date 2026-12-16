@@ -193,7 +193,7 @@ class ContratoVendaFuturaController(
         val boletosEmAberto = adiantamentoService.getByContratoVendaFutura(docEntryVendaFutura)
             .filter { it.DocumentStatus == DocumentStatus.bost_Open }
         if(boletosEmAberto.size > 0)
-            throw Exception("Existe boletos em abertos")
+            throw Exception("Existem adiantamentos em aberto")
 
         val adiantamentosPagos = adiantamentoService.adiantamentosAbertos(contrato.U_cardCode,docEntryVendaFutura)
         if(adiantamentosPagos.size > 0)

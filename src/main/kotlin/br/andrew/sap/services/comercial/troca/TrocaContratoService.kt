@@ -197,7 +197,7 @@ class TrocaContratoService(
 
         if (contratoService.temTituloVencidoNoContrato(contrato.U_cardCode, id)) {
             regras += RegraLiberacaoContrato.INADIMPLENCIA_CONTRATO
-            avisos += "O contrato tem boleto vencido: a troca precisa de liberacao de inadimplencia."
+            avisos += "O contrato tem adiantamento vencido: a troca precisa de liberacao de inadimplencia."
         }
 
         val disponiveis = try {
@@ -296,7 +296,7 @@ class TrocaContratoService(
         val classificados = classificacaoAdiantamentos.classificar(id)
         val validos = classificados.filter { it.classe() != ClasseAdiantamento.CANCELADO && it.classe() != ClasseAdiantamento.DEVOLVIDO }
         if (validos.isEmpty()) {
-            avisos += "O contrato ainda nao tem boleto valido: a diferenca de R$ $diferenca fica para \"Emitir boletos\"."
+            avisos += "O contrato ainda nao tem adiantamento valido: a diferenca de R$ $diferenca fica para \"Gerar adiantamentos\"."
             return
         }
         val hoje = LocalDate.now(clock)
@@ -324,14 +324,14 @@ class TrocaContratoService(
             acumulado = acumulado.add(boleto.DocTotal)
         }
         if (acumulado < abatimento) {
-            erros += "Valor insuficiente nos boletos em aberto e sem pagamento para abater R$ $abatimento " +
-                "(disponivel R$ $acumulado). Boletos pagos ou parcialmente pagos nao sao devolvidos pela troca."
+            erros += "Valor insuficiente nos adiantamentos em aberto e sem pagamento para abater R$ $abatimento " +
+                "(disponivel R$ $acumulado). Adiantamentos pagos ou parcialmente pagos nao sao devolvidos pela troca."
             return
         }
         val documentos = adiantamentoService.getByContratoVendaFutura(id).associateBy { it.docEntry }
         escolhidos.forEach { b ->
             val doc = documentos[b.DocEntry]
-                ?: throw IllegalStateException("Boleto ${b.DocNum} do contrato nao encontrado para devolucao")
+                ?: throw IllegalStateException("Adiantamento ${b.DocNum} do contrato nao encontrado para devolucao")
             cancelar += doc
             previaCancelar += BoletoTroca(b.DocEntry, b.DocNum, b.DocTotal, data(b.DocDueDate).toString())
         }

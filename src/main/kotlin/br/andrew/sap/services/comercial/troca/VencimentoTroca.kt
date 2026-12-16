@@ -33,11 +33,11 @@ data class VencimentoTroca(
                 return VencimentoTroca(original, null, exigeLiberacao = false)
             return if (liberacao != null)
                 VencimentoTroca(null, original, true, erro =
-                    "O boleto que a troca substitui venceu em ${original.format(BR)}: a liberacao de inadimplencia " +
+                    "O adiantamento que a troca substitui venceu em ${original.format(BR)}: a liberacao de inadimplencia " +
                         "precisa informar o novo vencimento. Peca ao liberador um codigo com o novo vencimento.")
             else
                 VencimentoTroca(null, original, true, aviso =
-                    "O boleto que a troca substitui venceu em ${original.format(BR)}: a troca precisa de liberacao " +
+                    "O adiantamento que a troca substitui venceu em ${original.format(BR)}: a troca precisa de liberacao " +
                         "de inadimplencia com o novo vencimento.")
         }
     }
