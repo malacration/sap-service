@@ -402,6 +402,18 @@ class DownPaymentService(env: SapEnvrioment,
             ?.mapNotNull { it.DocEntry } ?: listOf()
     }
 
+    /**
+     * Parcelas de [valor] pela condicao de pagamento do contrato (ou do pedido de origem) a partir de
+     * [inicio] - a mesma regra de "Gerar adiantamentos" quando o contrato nao tem adiantamento valido.
+     * Usada pela troca quando o contrato nao tem adiantamento em aberto para servir de referencia.
+     */
+    fun vencimentosPelaCondicao(contrato: Contrato, valor: BigDecimal, inicio: LocalDate): List<PaymentDueDates> {
+        val condicao = contrato.U_condicaoPagamento
+            ?: buscaPedidoOrigem(contrato)?.tryGetValue<OrderSales>()?.paymentGroupCode
+            ?: throw IllegalStateException("Contrato sem condicao de pagamento para calcular o vencimento")
+        return HandlePaymentTermsLines(paymentService.getParcelas(condicao)).calculaVencimentos(valor.toString(), inicio, 0)
+    }
+
     fun createAdiantamentoBycontrato(contrato: Contrato, carenciaDias: Int, saldo: BigDecimal,
                                    ultimoVencimento: LocalDate?, verificar: () -> Unit) {
         val order = try {

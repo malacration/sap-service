@@ -281,7 +281,8 @@ class TrocaContratoService(
     }
 
     /**
-     * Diferenca positiva: boleto complementar com o vencimento do ultimo boleto valido do contrato.
+     * Diferenca positiva: boleto complementar com o vencimento do ultimo boleto EM ABERTO do contrato;
+     * sem boleto em aberto (todos pagos), pela condicao de pagamento a partir de hoje.
      * Diferenca negativa: devolve boletos em aberto SEM pagamento (classe ABERTO) ate cobrir o
      * abatimento e emite o residual. Boleto pago ou parcialmente pago nunca e devolvido pela troca.
      * Contrato sem boleto valido nao gera nem devolve nada: o saldo sai em "Emitir boletos".
@@ -302,7 +303,22 @@ class TrocaContratoService(
         val hoje = LocalDate.now(clock)
 
         if (diferenca.signum() > 0) {
-            val original = validos.maxOf { data(it.DocDueDate) }
+            // referencia so de adiantamento ainda em aberto: com os pagos (contrato quitado meses
+            // depois da assinatura) a data do passado exigia liberacao de inadimplencia sem divida
+            // nenhuma e o boleto novo ja nascia "vencido" pela U_vencimento_original
+            val emAberto = classificados.filter {
+                (it.classe() == ClasseAdiantamento.ABERTO || it.classe() == ClasseAdiantamento.PARCIAL) && it.DocStatus == "O"
+            }
+            if (emAberto.isEmpty()) {
+                adiantamentoService.vencimentosPelaCondicao(contrato, diferenca, hoje).forEach { parcela ->
+                    val venc = VencimentoTroca(parcela.dueDate, null, exigeLiberacao = false)
+                    emitir += novoBoleto(contrato, parcela.value, venc)
+                    previaEmitir += BoletoTroca(null, null, parcela.value, parcela.dueDate.toString(), null)
+                }
+                avisos += "O contrato nao tem adiantamento em aberto: o complemento vence pela condicao de pagamento a partir de hoje."
+                return
+            }
+            val original = emAberto.maxOf { data(it.DocDueDate) }
             val venc = vencimento(original, hoje, inadimplencia, regras, erros, avisos, detalhes) ?: run {
                 previaEmitir += BoletoTroca(null, null, diferenca, null, original.toString())
                 return

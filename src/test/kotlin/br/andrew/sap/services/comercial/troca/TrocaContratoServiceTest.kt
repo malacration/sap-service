@@ -40,6 +40,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.mockito.kotlin.any
+import org.mockito.kotlin.eq
 import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.doReturn
@@ -143,6 +144,39 @@ class TrocaContratoServiceTest {
         assertEquals("2027-01-26", previa.boletosEmitir.single().vencimento)
         assertTrue(previa.podeConfirmar)
         verify(freteService).freteUnitario(2, 36, 416.0)
+    }
+
+    @Test
+    fun `contrato com todos os adiantamentos pagos - complemento vence pela condicao a partir de hoje, sem liberacao`() {
+        carrega(contrato())
+        // pago no passado: antes a data de 2026-06 exigia liberacao de inadimplencia e o boleto novo
+        // nascia com U_vencimento_original vencido
+        whenever(classificacao.classificar(658)).doReturn(listOf(
+            AdiantamentoContrato(6808, 6808, "20260610", BigDecimal("23082.24"), "N", "C", BigDecimal("23082.24"), BigDecimal.ZERO, 0)))
+        whenever(adiantamentos.vencimentosPelaCondicao(any(), any(), eq(LocalDate.of(2026, 12, 16)))).thenAnswer {
+            listOf(br.andrew.sap.model.payment.PaymentDueDates(it.getArgument<BigDecimal>(1), LocalDate.of(2027, 1, 15)))
+        }
+
+        val previa = service.previa(PedidoTroca("658", listOf(), listOf(produto(10.0))), vendedor)
+
+        assertTrue(previa.erros.isEmpty(), previa.erros.toString())
+        assertTrue(previa.liberacoesFaltantes.isEmpty(), previa.liberacoesFaltantes.toString())
+        assertEquals("2027-01-15", previa.boletosEmitir.single().vencimento)
+        assertNull(previa.boletosEmitir.single().vencimentoOriginal)
+        assertTrue(previa.podeConfirmar)
+    }
+
+    @Test
+    fun `complemento com adiantamento em aberto ja vencido continua exigindo liberacao`() {
+        carrega(contrato())
+        whenever(classificacao.classificar(658)).doReturn(listOf(
+            AdiantamentoContrato(6808, 6808, "20260610", BigDecimal("23082.24"), "N", "C", BigDecimal("23082.24"), BigDecimal.ZERO, 0),
+            boleto(6900, "500", "20261201")))
+
+        val previa = service.previa(PedidoTroca("658", listOf(), listOf(produto(10.0))), vendedor)
+
+        assertEquals(listOf("INADIMPLENCIA_CONTRATO"), previa.liberacoesFaltantes)
+        verify(adiantamentos, never()).vencimentosPelaCondicao(any(), any(), any())
     }
 
     @Test
