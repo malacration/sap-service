@@ -183,6 +183,39 @@ class TrocaContratoServiceTest {
     }
 
     @Test
+    fun `localidade gravada no contrato e usada sem consultar o pedido`() {
+        assertEquals(36, service.garanteLocalidade(contrato()))
+        verify(orderService, never()).getById(any<Int>())
+    }
+
+    @Test
+    fun `contrato sem localidade resolve pelo endereco do pedido de origem e guarda a regiao vigente`() {
+        val c = contrato().also { it.U_Localidade = null }
+        whenever(orderService.getById(79769)).doReturn(OData(linkedMapOf("value" to
+            """{"CardCode":"C0001","BPL_IDAssignedToInvoice":"2","DocumentLines":[],"ShipToCode":"FAZENDA"}""")))
+        whenever(freteService.localidadeDoEndereco("C0001", "FAZENDA", br.andrew.sap.model.sap.partner.AddresType.bo_ShipTo)).doReturn(40)
+        whenever(freteService.regiaoVigente(2)).doReturn(br.andrew.sap.model.sap.cadastro.Regiao().also { it.Code = "R-NORTE" })
+
+        assertEquals(40, service.garanteLocalidade(c))
+        assertEquals(40, c.U_Localidade)
+        assertEquals("R-NORTE", c.U_RegiaoCode)
+    }
+
+    @Test
+    fun `contrato sem localidade e sem como resolver mostra a causa real`() {
+        val c = contrato().also { it.U_Localidade = null }
+        whenever(orderService.getById(79769)).doReturn(OData(linkedMapOf("value" to
+            """{"CardCode":"C0001","BPL_IDAssignedToInvoice":"2","DocumentLines":[],"ShipToCode":"FAZENDA"}""")))
+        whenever(freteService.localidadeDoEndereco(any(), anyOrNull(), any()))
+            .thenThrow(RuntimeException("O endereco de entrega 'FAZENDA' do cliente C0001 nao possui localidade cadastrada"))
+
+        val erro = assertThrows<Exception> { service.garanteLocalidade(c) }
+        assertTrue(erro.message!!.contains("nao possui localidade de entrega"), erro.message)
+        assertTrue(erro.message!!.contains("'FAZENDA'"), erro.message)
+        assertNull(c.U_Localidade)
+    }
+
+    @Test
     fun `troca so de entrada e permitida`() {
         carrega(contrato())
         val previa = service.previa(PedidoTroca("658", listOf(), listOf(produto(10.0))), vendedor)
