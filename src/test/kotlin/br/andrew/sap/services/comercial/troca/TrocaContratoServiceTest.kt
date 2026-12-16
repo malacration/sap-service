@@ -279,6 +279,29 @@ class TrocaContratoServiceTest {
     }
 
     @Test
+    fun `previa nao pega a trava do contrato e a troca grava dentro dela, verificando antes do SAP`() {
+        carrega(contrato())
+        val trava = mock<TravaContratoVendaFutura>()
+        val ordem = mutableListOf<String>()
+        whenever(trava.executar<List<br.andrew.sap.services.batch.BatchResponse>>(any(), any())).thenAnswer {
+            ordem += "trava"
+            @Suppress("UNCHECKED_CAST")
+            (it.getArgument<Any>(1) as (() -> Unit) -> List<br.andrew.sap.services.batch.BatchResponse>).invoke { ordem += "verificar" }
+        }
+        whenever(batch.run(any<BatchList>())).thenAnswer { ordem += "sap"; listOf<br.andrew.sap.services.batch.BatchResponse>() }
+        val comTrava = TrocaContratoService(contratoService, orderService, invoiceService, creditNotesService, itemService,
+            comissaoService, freteService, condicao, adiantamentos, classificacao, liberacao, trava, batch,
+            DescontoTrocaService(LimiteDescontoService(comissaoService, prazos)), registroDesconto)
+        val pedido = PedidoTroca("658", listOf(), listOf(produto(10.0)))
+
+        comTrava.previa(pedido, vendedor)
+        verify(trava, never()).executar<Any>(any(), any())
+
+        comTrava.executar(pedido, vendedor)
+        assertEquals(listOf("trava", "verificar", "sap"), ordem)
+    }
+
+    @Test
     fun `retirada nao calcula frete nem consulta regiao`() {
         carrega(contrato(frete = 0.0, tipo = "RETIRADA"))
         val previa = service.previa(PedidoTroca("658", listOf(), listOf(produto(10.0))), vendedor)
