@@ -1,0 +1,281 @@
+package br.andrew.sap.services.security.liberacao
+
+import br.andrew.sap.services.integracao.TelegramRequestService
+import br.andrew.sap.services.security.TravaOtpService
+import org.slf4j.LoggerFactory
+import org.springframework.beans.factory.annotation.Value
+import org.springframework.stereotype.Service
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.LocalDate
+import java.util.Base64
+import java.util.UUID
+
+/** Quem pede ou usa a liberacao. `id` e o que amarra o nonce; `nome` so vai para log e aviso. */
+data class Solicitante(val id: String, val nome: String)
+
+data class LiberacaoEmitida(
+    val nonce: String,
+    val regra: String,
+    val contrato: Int,
+    val expiraEm: String,
+    val limite: Double? = null,
+    val vencimento: String? = null,
+)
+
+/** Liberacoes reservadas para uma gravacao. So existe entre reservar() e consumir()/liberar(). */
+class ReservaLiberacao internal constructor(
+    val token: String,
+    val contrato: Int,
+    internal val porHash: Map<String, Liberacao>,
+) {
+    val liberacoes: Map<RegraLiberacaoContrato, Liberacao> =
+        porHash.values.associateBy { it.regraEnum() }
+
+    fun de(regra: RegraLiberacaoContrato): Liberacao? = liberacoes[regra]
+}
+
+/**
+ * Liberacao por OTP + nonce das acoes de um contrato de venda futura (frete digitado, inadimplencia,
+ * desconto acima do limite).
+ *
+ * Fluxo:
+ *  1. o liberador gera o codigo em GET /trava/otp?regra=X&contrato=N (o papel exigido e o da regra) e
+ *     o backend grava quem gerou (registrarEmissao);
+ *  2. quem faz a troca digita o codigo; trocarCodigo valida (janela atual ou anterior, amarrado ao
+ *     contrato), impede reuso do codigo e devolve um nonce aleatorio de 256 bits;
+ *  3. a previa da troca so confere o nonce (exigir); a gravacao reserva (reservar), grava no SAP e
+ *     so entao consome (consumir). Se a gravacao falhar a reserva e desfeita (liberar).
+ *
+ * O nonce fica preso a contrato + usuario + regra + operacao, expira em `ttl` e so existe um ativo
+ * por combinacao. Codigo e nonce nunca vao para log nem Telegram.
+ */
+@Service
+class LiberacaoContratoService(
+    private val store: LiberacaoStore,
+    private val otpService: TravaOtpService,
+    private val telegram: TelegramRequestService,
+    @Value("\${venda-futura.liberacao.ttl-minutos:30}") private val ttlMinutos: Long,
+    @Value("\${venda-futura.liberacao.reserva-minutos:5}") private val reservaMinutos: Long,
+    @Value("\${venda-futura.liberacao.max-falhas:5}") private val maxFalhas: Long,
+    @Value("\${venda-futura.liberacao.bloqueio-minutos:10}") private val bloqueioMinutos: Long,
+    @Value("\${venda-futura.liberacao.intervalo-solicitacao-segundos:60}") private val intervaloSolicitacao: Long,
+) {
+    private val log = LoggerFactory.getLogger(LiberacaoContratoService::class.java)
+    private val random = SecureRandom()
+    internal var clock: Clock = Clock.systemUTC()
+
+    val ttl: Duration get() = Duration.ofMinutes(ttlMinutos)
+
+    /** Chamado pelo GET /trava/otp. Sem esse registro o codigo nao pode ser trocado (falha fechada). */
+    fun registrarEmissao(regra: RegraLiberacaoContrato, contrato: Int, janela: Long, liberador: Solicitante,
+                         limite: Double? = null, vencimento: LocalDate? = null) {
+        if (limite != null && (limite < 0.0 || limite > 100.0))
+            throw IllegalArgumentException("O teto de desconto deve estar entre 0 e 100%")
+        if (limite != null && regra != RegraLiberacaoContrato.DESCONTO_CONTRATO)
+            throw IllegalArgumentException("Teto de desconto so se aplica a regra ${RegraLiberacaoContrato.DESCONTO_CONTRATO}")
+        if (vencimento != null && regra != RegraLiberacaoContrato.INADIMPLENCIA_CONTRATO)
+            throw IllegalArgumentException("Novo vencimento so se aplica a regra ${RegraLiberacaoContrato.INADIMPLENCIA_CONTRATO}")
+        if (vencimento != null && vencimento.isBefore(LocalDate.now(clock)))
+            throw IllegalArgumentException("O novo vencimento nao pode estar no passado")
+        val emissao = EmissaoOtp(liberador.id, liberador.nome, Instant.now(clock).toString(), limite, vencimento?.toString())
+        // duas janelas: o codigo vale na janela em que nasceu e na seguinte
+        store.registrarEmissao(regra.name, contrato, janela, emissao, Duration.ofSeconds(otpService.janelaSegundos * 2 + 30))
+    }
+
+    fun trocarCodigo(contrato: Int, regraCodigo: String, codigo: String?, solicitante: Solicitante): LiberacaoEmitida {
+        val regra = RegraLiberacaoContrato.exigir(regraCodigo)
+        if (store.falhas(contrato, regra.name) >= maxFalhas)
+            throw IllegalStateException("Muitas tentativas de codigo invalido para este contrato. Aguarde $bloqueioMinutos minutos e peca um novo codigo.")
+
+        val epoch = Instant.now(clock).epochSecond
+        val janela = otpService.janelaDoCodigo(regra.name, codigo, contrato.toString(), epoch)
+        if (janela == null) {
+            store.registrarFalha(contrato, regra.name, Duration.ofMinutes(bloqueioMinutos))
+            log.warn("Codigo de liberacao invalido: contrato {} regra {} usuario {}", contrato, regra, solicitante.id)
+            throw IllegalArgumentException("Codigo de liberacao invalido ou expirado para este contrato.")
+        }
+        val emissao = store.emissao(regra.name, contrato, janela)
+            ?: throw IllegalArgumentException("Codigo de liberacao nao reconhecido. Peca ao liberador um novo codigo.")
+
+        val nonce = novoNonce()
+        val agora = Instant.now(clock)
+        val liberacao = Liberacao(
+            contrato = contrato,
+            usuario = solicitante.id,
+            regra = regra.name,
+            operacao = OPERACAO_TROCA,
+            emitidoEm = agora.toString(),
+            expiraEm = agora.plus(ttl).toString(),
+            geradoPorId = emissao.geradoPorId,
+            geradoPorNome = emissao.geradoPorNome,
+            limite = emissao.limite,
+            vencimento = emissao.vencimento,
+        )
+        val emitido = store.emitir(hash(nonce), liberacao, ttl, janela,
+            Duration.ofSeconds(otpService.janelaSegundos * 2 + 30))
+        if (!emitido)
+            throw IllegalStateException("Este codigo ja foi usado. Peca ao liberador o proximo codigo.")
+
+        log.info("Liberacao {} emitida: contrato {} usuario {} (codigo gerado por {})",
+            regra, contrato, solicitante.id, emissao.geradoPorId)
+        avisar("Liberacao ${regra.name} aceita no contrato $contrato: ${solicitante.nome} usou o codigo gerado por ${emissao.geradoPorNome}")
+        return LiberacaoEmitida(nonce, regra.name, contrato, liberacao.expiraEm, liberacao.limite, liberacao.vencimento)
+    }
+
+    /**
+     * Avisa quem libera que existe um pedido. So contrato, filial, regra, quem pediu e o detalhe que o
+     * front monta (valor pretendido) - nenhum dado do cliente.
+     */
+    fun solicitar(contrato: Int, filial: Int?, regraCodigo: String, detalhe: String?, solicitante: Solicitante) {
+        val regra = RegraLiberacaoContrato.exigir(regraCodigo)
+        val nova = store.marcarSolicitacao(contrato, solicitante.id, regra.name, Duration.ofSeconds(intervaloSolicitacao))
+        if (!nova)
+            throw IllegalStateException("Ja existe uma solicitacao recente desta liberacao. Aguarde o liberador.")
+        val texto = detalhe
+            ?.replace(Regex("[\\r\\n<>]+"), " ")
+            ?.trim()
+            ?.take(200)
+            ?.takeIf { it.isNotEmpty() }
+        log.info("Solicitacao de liberacao {}: contrato {} usuario {}", regra, contrato, solicitante.id)
+        avisar(buildString {
+            append("Solicitacao de liberacao ${regra.name} (${regra.descricao}): ${solicitante.nome} pede codigo para o contrato $contrato")
+            filial?.let { append(", filial $it") }
+            texto?.let { append(". Detalhe: $it") }
+            append(". Gere em Aprovacoes > Liberacao de Trava.")
+        })
+    }
+
+    /**
+     * Confere, sem reservar nem consumir, que existe nonce valido para cada regra exigida. Usado pela
+     * previa e antes de reservar. Nonce de outra regra, contrato ou usuario e ignorado.
+     */
+    fun exigir(contrato: Int, usuario: String, nonces: List<String>?,
+               regras: Set<RegraLiberacaoContrato>): Map<RegraLiberacaoContrato, Liberacao> =
+        resolver(contrato, usuario, nonces, regras).mapValues { it.value.second }
+
+    fun faltantes(contrato: Int, usuario: String, nonces: List<String>?,
+                  regras: Set<RegraLiberacaoContrato>): Set<RegraLiberacaoContrato> {
+        if (regras.isEmpty()) return emptySet()
+        val validas = validas(contrato, usuario, nonces)
+        return regras.filterNot { validas.containsKey(it) }.toSet()
+    }
+
+    fun reservar(contrato: Int, usuario: String, nonces: List<String>?,
+                 regras: Set<RegraLiberacaoContrato>): ReservaLiberacao {
+        val token = UUID.randomUUID().toString()
+        if (regras.isEmpty()) return ReservaLiberacao(token, contrato, emptyMap())
+        val resolvidas = resolver(contrato, usuario, nonces, regras)
+        val porHash = resolvidas.values.associate { it.first to it.second }
+        when (store.reservar(porHash.keys.toList(), token, Duration.ofMinutes(reservaMinutos))) {
+            is ResultadoReserva.Ok -> Unit
+            is ResultadoReserva.Inexistente ->
+                throw IllegalStateException("A liberacao expirou ou ja foi usada. Peca um novo codigo.")
+            is ResultadoReserva.JaReservado ->
+                throw IllegalStateException("Esta liberacao ja esta sendo usada em outra gravacao deste contrato. Aguarde e tente de novo.")
+        }
+        return ReservaLiberacao(token, contrato, porHash)
+    }
+
+    /**
+     * Uso unico: apaga os nonces depois da gravacao no SAP. `detalhes` e o valor liberado por regra
+     * (frete digitado, desconto, vencimento) - vai para log e aviso, para consulta posterior.
+     */
+    fun consumir(reserva: ReservaLiberacao, usuarioNome: String,
+                 detalhes: Map<RegraLiberacaoContrato, String> = emptyMap()) {
+        reserva.porHash.forEach { (hash, liberacao) ->
+            try {
+                store.consumir(hash, liberacao, reserva.token)
+            } catch (e: Exception) {
+                // A gravacao ja aconteceu; o nonce ainda expira pelo TTL. Nao desfaz a troca por isso.
+                log.error("Nao foi possivel consumir a liberacao {} do contrato {}", liberacao.regra, reserva.contrato, e)
+            }
+            val detalhe = detalhes[liberacao.regraEnum()]
+            log.info("Liberacao {} usada: contrato {} usuario {} gerado por {} detalhe {}",
+                liberacao.regra, reserva.contrato, liberacao.usuario, liberacao.geradoPorId, detalhe ?: "-")
+            avisar("Liberacao ${liberacao.regra} usada no contrato ${reserva.contrato} por $usuarioNome " +
+                "(codigo gerado por ${liberacao.geradoPorNome})" + (detalhe?.let { ": $it" } ?: ""))
+        }
+    }
+
+    fun liberar(reserva: ReservaLiberacao) {
+        reserva.porHash.keys.forEach { hash ->
+            runCatching { store.liberar(hash, reserva.token) }
+                .onFailure { log.warn("Nao foi possivel desfazer a reserva de liberacao do contrato {}", reserva.contrato, it) }
+        }
+    }
+
+    /** Reserva, executa a gravacao e consome; desfaz a reserva se a gravacao lancar. */
+    fun <T> executar(contrato: Int, solicitante: Solicitante, nonces: List<String>?,
+                     regras: Set<RegraLiberacaoContrato>,
+                     detalhes: (ReservaLiberacao) -> Map<RegraLiberacaoContrato, String> = { emptyMap() },
+                     gravacao: (ReservaLiberacao) -> T): T {
+        val reserva = reservar(contrato, solicitante.id, nonces, regras)
+        val resultado = try {
+            gravacao(reserva)
+        } catch (e: Throwable) {
+            liberar(reserva)
+            throw e
+        }
+        consumir(reserva, solicitante.nome, detalhes(reserva))
+        return resultado
+    }
+
+    fun cancelar(contrato: Int, regraCodigo: String, solicitante: Solicitante) {
+        val regra = RegraLiberacaoContrato.exigir(regraCodigo)
+        store.cancelar(contrato, solicitante.id, regra.name)
+        log.info("Liberacao {} cancelada: contrato {} usuario {}", regra, contrato, solicitante.id)
+    }
+
+    private fun validas(contrato: Int, usuario: String, nonces: List<String>?): Map<RegraLiberacaoContrato, Pair<String, Liberacao>> =
+        nonces.orEmpty()
+            .filter { it.isNotBlank() }
+            .distinct()
+            .mapNotNull { nonce ->
+                val h = hash(nonce.trim())
+                store.buscar(h)?.let { h to it }
+            }
+            .filter { (_, l) ->
+                l.contrato == contrato && l.usuario == usuario && l.operacao == OPERACAO_TROCA &&
+                    RegraLiberacaoContrato.from(l.regra) != null &&
+                    runCatching { Instant.parse(l.expiraEm).isAfter(Instant.now(clock)) }.getOrDefault(false)
+            }
+            .associateBy { it.second.regraEnum() }
+
+    private fun resolver(contrato: Int, usuario: String, nonces: List<String>?,
+                         regras: Set<RegraLiberacaoContrato>): Map<RegraLiberacaoContrato, Pair<String, Liberacao>> {
+        if (regras.isEmpty()) return emptyMap()
+        val validas = validas(contrato, usuario, nonces)
+        val faltando = regras.filterNot { validas.containsKey(it) }
+        if (faltando.isNotEmpty())
+            throw LiberacaoNecessariaException(faltando.toSet())
+        return validas.filterKeys { it in regras }
+    }
+
+    private fun novoNonce(): String {
+        val bytes = ByteArray(32)
+        random.nextBytes(bytes)
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+    }
+
+    private fun avisar(mensagem: String) {
+        runCatching { telegram.send(mensagem) }
+    }
+
+    companion object {
+        const val OPERACAO_TROCA = "TROCA"
+
+        fun hash(nonce: String): String =
+            MessageDigest.getInstance("SHA-256").digest(nonce.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+    }
+}
+
+/** A acao precisa de liberacao que nao veio (ou expirou). A mensagem lista o que falta. */
+class LiberacaoNecessariaException(val regras: Set<RegraLiberacaoContrato>) : RuntimeException(
+    "Esta operacao precisa de liberacao: " + regras.joinToString("; ") { "${it.descricao} (${it.name})" } +
+        ". Solicite o codigo e informe-o antes de confirmar."
+)

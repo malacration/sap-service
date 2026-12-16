@@ -63,6 +63,13 @@ roles:
       actions: ["put"]
     - url: "/contrato-venda-futura/emitir-boletos/*"
       actions: ["get"]
+    # Liberacao por codigo (OTP -> nonce) da troca: pedir o codigo, troca-lo por nonce e descartar.
+    - url: "/contrato-venda-futura/*/liberacao"
+      actions: ["post"]
+    - url: "/contrato-venda-futura/*/liberacao/solicitacao"
+      actions: ["post"]
+    - url: "/contrato-venda-futura/*/liberacao/*"
+      actions: ["delete"]
     - url: "/business-partners/cientes"
       actions: ["get"]
     - url: "/business-partners/*"
@@ -137,6 +144,13 @@ roles:
       actions: ["put"]
     - url: "/contrato-venda-futura/emitir-boletos/*"
       actions: ["get"]
+    # Liberacao por codigo (OTP -> nonce) da troca: pedir o codigo, troca-lo por nonce e descartar.
+    - url: "/contrato-venda-futura/*/liberacao"
+      actions: ["post"]
+    - url: "/contrato-venda-futura/*/liberacao/solicitacao"
+      actions: ["post"]
+    - url: "/contrato-venda-futura/*/liberacao/*"
+      actions: ["delete"]
     - url: "/future-sales/pedidos/*"
       actions: ["get"]
     - url: "/business-partners/**"
@@ -471,6 +485,28 @@ roles:
     - url: "/trava/otp"
       actions: ["get"]
     - url: "/trava/regras"
+      actions: ["get"]
+    - url: "/trava/regras/permitidas"
+      actions: ["get"]
+
+  # Papeis que geram o codigo de UMA regra de contrato de venda futura (TRAVA_REGRA.U_Papel).
+  # O rules.yml so abre a tela e o endpoint; quem confere o papel da regra pedida e o TravaOtpController.
+  otp_frete_digitacao:
+    - url: "/trava/otp"
+      actions: ["get"]
+    - url: "/trava/regras/permitidas"
+      actions: ["get"]
+
+  libera_inadimplencia_contrato:
+    - url: "/trava/otp"
+      actions: ["get"]
+    - url: "/trava/regras/permitidas"
+      actions: ["get"]
+
+  libera_desconto_contrato:
+    - url: "/trava/otp"
+      actions: ["get"]
+    - url: "/trava/regras/permitidas"
       actions: ["get"]
 
   # Download em lote do DANFE e do XML das NF-e de saida (Financeiro > Notas e XML em lote).

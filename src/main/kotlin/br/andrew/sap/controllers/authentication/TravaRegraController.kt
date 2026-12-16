@@ -49,12 +49,14 @@ data class RegraDto(
     val descricao: String? = null,
     val ordem: Int? = null,
     val ativo: Boolean? = null,
+    val papel: String? = null,
 ) {
     fun toEntity() = TravaRegra(
         Code = codigo?.trim()?.uppercase(),
         U_Descricao = descricao,
         U_Ordem = ordem,
         U_Ativo = if (ativo == false) "N" else "Y",
+        U_Papel = papel?.trim()?.lowercase()?.takeIf { it.isNotEmpty() },
     )
 
     companion object {
@@ -63,6 +65,7 @@ data class RegraDto(
             descricao = r.U_Descricao,
             ordem = r.U_Ordem,
             ativo = r.U_Ativo != "N",
+            papel = r.U_Papel,
         )
     }
 }
