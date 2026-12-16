@@ -32,6 +32,7 @@ data class ContextoVinculo(
 ) {
     init {
         require(tolerancia >= BigDecimal.ZERO && tolerancia <= spreadMaximo)
+        require(cliente.isNotBlank() && contaControle.isNotBlank())
     }
 }
 
@@ -63,6 +64,7 @@ data class AdiantamentoParaSubstituir(
     val pago: BigDecimal,
     val pagoCabecalho: BigDecimal,
     val pagoParcelas: BigDecimal,
+    val parcelasVerificadas: Boolean,
     val apropriado: BigDecimal,
     val conciliado: Boolean,
     val bankplusVerificado: Boolean,
@@ -74,6 +76,7 @@ fun avaliarAdiantamentoParaSubstituir(antigo: AdiantamentoParaSubstituir): List<
     if (antigo.cancelado || antigo.devolvido || !antigo.aberto) add("Adiantamento nao esta aberto")
     if (antigo.pago.compareTo(BigDecimal.ZERO) != 0 || antigo.pagoCabecalho.compareTo(BigDecimal.ZERO) != 0 ||
         antigo.pagoParcelas.compareTo(BigDecimal.ZERO) != 0) add("Adiantamento possui pagamento")
+    if (!antigo.parcelasVerificadas) add("Parcelas nao puderam ser verificadas")
     if (antigo.apropriado.compareTo(BigDecimal.ZERO) != 0 || antigo.conciliado) add("Adiantamento ja utilizado")
     if (!antigo.bankplusVerificado || antigo.boletosStatus.any { it?.trim()?.equals("Cancelado", ignoreCase = true) != true }) add("Boleto bancario nao cancelado ou nao verificado")
     if (antigo.pixValido) add("PIX ainda valido")

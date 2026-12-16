@@ -11,7 +11,7 @@ class ElegibilidadeVinculoAdiantamentoTest {
     private val contexto = ContextoVinculo(1, "C1", 2, "CONTA", v("100.00"), true, v("0.10"), v("1.00"))
     private val candidato = CandidatoVinculo(2, "C1", 2, true, false, false, v("100.00"), v("100.00"),
         true, v("0.00"), false, null, false, "CONTA")
-    private val antigo = AdiantamentoParaSubstituir(false, false, true, v("0.00"), v("0.00"), v("0.00"),
+    private val antigo = AdiantamentoParaSubstituir(false, false, true, v("0.00"), v("0.00"), v("0.00"), true,
         v("0.00"), false, true, emptyList(), false)
 
     @Test
@@ -39,6 +39,7 @@ class ElegibilidadeVinculoAdiantamentoTest {
     fun `tolerancia deve caber no spread`() {
         assertThrows<IllegalArgumentException> { contexto.copy(tolerancia = v("1.01")) }
         assertThrows<IllegalArgumentException> { contexto.copy(tolerancia = v("-0.01")) }
+        assertThrows<IllegalArgumentException> { contexto.copy(contaControle = "") }
     }
 
     @Test
@@ -47,6 +48,7 @@ class ElegibilidadeVinculoAdiantamentoTest {
         assertTrue(avaliarAdiantamentoParaSubstituir(antigo.copy(boletosStatus = listOf("Cancelado"))).isEmpty())
         listOf(
             antigo.copy(pago = v("0.01")), antigo.copy(pagoCabecalho = v("0.01")), antigo.copy(pagoParcelas = v("0.01")),
+            antigo.copy(parcelasVerificadas = false),
             antigo.copy(apropriado = v("0.01")), antigo.copy(conciliado = true),
             antigo.copy(pixValido = true), antigo.copy(bankplusVerificado = false),
             antigo.copy(boletosStatus = listOf(null)), antigo.copy(boletosStatus = listOf("Aguardando Cancelamento")),
