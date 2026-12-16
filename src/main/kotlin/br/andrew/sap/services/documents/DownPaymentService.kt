@@ -414,6 +414,17 @@ class DownPaymentService(env: SapEnvrioment,
         return HandlePaymentTermsLines(paymentService.getParcelas(condicao)).calculaVencimentos(valor.toString(), inicio, 0)
     }
 
+    fun parcelasEmissao(contrato: Contrato, order: OrderSales, saldo: BigDecimal, ultimoVencimento: LocalDate?,
+                        carenciaDias: Int): List<PaymentDueDates> =
+        if (ultimoVencimento != null)
+            listOf(PaymentDueDates(saldo, ultimoVencimento))
+        else {
+            val termos = HandlePaymentTermsLines(
+                paymentService.getParcelas(contrato.U_condicaoPagamento ?: order.paymentGroupCode
+                    ?: throw Exception("Erro ao pegar da condição de pagamento")))
+            termos.calculaVencimentos(saldo.toString(), LocalDate.now(), carenciaDias)
+        }
+
     /** Returns warnings for the user: an ODPI created whose boleto BankPlus did not register. */
     fun createAdiantamentoBycontrato(contrato: Contrato, carenciaDias: Int, saldo: BigDecimal,
                                    ultimoVencimento: LocalDate?, verificar: () -> Unit): List<String> {
@@ -422,19 +433,20 @@ class DownPaymentService(env: SapEnvrioment,
         } catch (e: Exception) {
             throw Exception("O pedido do contrato nao foi encontrado")
         }
-        val parcelas = if (ultimoVencimento != null)
-            listOf(PaymentDueDates(saldo, ultimoVencimento))
-        else {
-            val termos = HandlePaymentTermsLines(
-                paymentService.getParcelas(contrato.U_condicaoPagamento ?: order.paymentGroupCode
-                    ?: throw Exception("Erro ao pegar da condição de pagamento")))
-            termos.calculaVencimentos(saldo.toString(), LocalDate.now(), carenciaDias)
-        }
+        val parcelas = parcelasEmissao(contrato, order, saldo, ultimoVencimento, carenciaDias)
         val avisos = mutableListOf<String>()
         parcelas.forEach {
-            verificar()
-            val adiantamento = this.adiantamentosVendaFuturaSave(contrato,it,order)
-            verificar()
+            val adiantamento = try {
+                verificar()
+                this.adiantamentosVendaFuturaSave(contrato,it,order).also { verificar() }
+            } catch (e: Exception) {
+                // an earlier installment may already exist without a boleto: do not lose that warning
+                if (avisos.isNotEmpty()) {
+                    logger.warn("Emissao do contrato {} interrompida; pendencias ja geradas: {}", contrato.DocEntry, avisos)
+                    e.addSuppressed(IllegalStateException("Pendencias ja geradas: " + avisos.joinToString(" | ")))
+                }
+                throw e
+            }
             try{
                 bankplus.geraBoletos(
                     adiantamento.getBPL_IDAssignedToInvoice().toInt(),

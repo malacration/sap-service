@@ -26,6 +26,7 @@ import org.mockito.Mockito.mock
 import br.andrew.sap.model.sap.documents.base.Document
 import br.andrew.sap.infrastructure.odata.Parameter
 import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.spy
@@ -163,6 +164,23 @@ class DownPaymentServiceCondicaoFormaTest {
 
         assertEquals(1, avisos.size)
         assertTrue(avisos.single().contains("Nº 90") && avisos.single().contains("data invalida"), avisos.single())
+    }
+
+    @Test
+    fun `parcela seguinte que falha leva junto o aviso do boleto que faltou na anterior`() {
+        val odata = OData(linkedMapOf("value" to OData().mapper.writeValueAsString(pedido(13, null))))
+        whenever(orderService.getById(99)).doReturn(odata)
+        val salvo = Document("C0001", "2027-01-16", listOf(), "2").also { it.docEntry = 9; it.docNum = "90" }
+        doReturn(salvo).doThrow(RuntimeException("SL fora")).whenever(service).adiantamentosVendaFuturaSave(eq(contrato), any(), any())
+        whenever(bankPlus.geraBoletos(any(), any(), any(), any(), any())).thenThrow(RuntimeException("data invalida"))
+        doReturn(listOf(PaymentDueDates(BigDecimal("50"), LocalDate.of(2027, 1, 16)), PaymentDueDates(BigDecimal("50"), LocalDate.of(2027, 2, 16))))
+            .whenever(service).parcelasEmissao(any(), any(), any(), anyOrNull(), any())
+
+        val e = assertThrows<RuntimeException> {
+            service.createAdiantamentoBycontrato(contrato, 0, BigDecimal("100"), null) { }
+        }
+        assertEquals("SL fora", e.message)
+        assertTrue(e.suppressed.single().message!!.contains("DocEntry 9"), e.suppressed.single().message)
     }
 
     @Test
