@@ -11,6 +11,7 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor
 import org.springframework.stereotype.Component
 import java.time.Duration
 import java.time.OffsetDateTime
+import java.util.UUID
 import java.util.concurrent.Executor
 
 @Configuration
@@ -54,15 +55,17 @@ class ExecutorOperacoesVendaFutura(
             return Submissao(existente, false)
         if (existente == null && trava.ocupado(contrato))
             throw ContratoOcupadoException("Ja existe uma operacao em andamento para este contrato")
-        val operacao = OperacaoVendaFutura(id, tipo, contrato, SituacaoOperacao.PENDENTE, usuario, "Aguardando execucao")
-        if (existente == null) {
-            if (!store.criar(operacao)) return Submissao(store.buscar(id) ?: operacao, false)
-        } else store.salvar(operacao)
+        val operacao = OperacaoVendaFutura(id, tipo, contrato, SituacaoOperacao.PENDENTE, usuario, "Aguardando execucao",
+            execucao = UUID.randomUUID().toString())
+        // Two retries of the same failed operation (double click, two tabs): only one wins the
+        // ERRO -> PENDENTE swap and is queued; the other just gets the current state.
+        val registrada = if (existente == null) store.criar(operacao) else store.substituir(existente, operacao)
+        if (!registrada) return Submissao(store.buscar(id) ?: operacao, false)
         try {
             executor.execute { executar(operacao, acao) }
         } catch (e: Exception) {
             val erro = operacao.com(SituacaoOperacao.ERRO, "Fila de operacoes cheia; tente novamente em instantes")
-            store.salvar(erro)
+            store.substituir(operacao, erro)
             return Submissao(erro, true)
         }
         return Submissao(store.buscar(id) ?: operacao, true)
@@ -75,7 +78,10 @@ class ExecutorOperacoesVendaFutura(
 
     private fun executar(operacao: OperacaoVendaFutura, acao: () -> List<DocumentoGerado>) {
         val executando = operacao.com(SituacaoOperacao.EXECUTANDO, "Em execucao")
-        store.salvar(executando)
+        if (!store.substituir(operacao, executando)) {
+            logger.info("Operacao {} foi assumida por outra execucao; esta nao roda", operacao.id)
+            return
+        }
         val final = try {
             val documentos = acao()
             executando.com(SituacaoOperacao.CONCLUIDO, "Concluido", documentos)
@@ -93,7 +99,8 @@ class ExecutorOperacoesVendaFutura(
                 "Tente novamente: a nova tentativa confere no SAP o que ja foi gravado antes de escrever.")
         }
         try {
-            store.salvar(final)
+            if (!store.substituir(executando, final))
+                logger.warn("Operacao {} mudou durante a execucao; o resultado {} nao sobrescreve o estado novo", operacao.id, final)
         } catch (e: Exception) {
             logger.error("Nao foi possivel registrar o resultado da operacao {}: {}", operacao.id, final, e)
         }

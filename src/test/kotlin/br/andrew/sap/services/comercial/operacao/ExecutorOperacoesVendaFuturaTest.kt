@@ -8,10 +8,12 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.mockito.kotlin.any
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.whenever
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.data.redis.core.StringRedisTemplate
+import org.springframework.data.redis.core.script.RedisScript
 import java.time.OffsetDateTime
 import java.util.concurrent.Executor
 
@@ -91,5 +93,57 @@ class ExecutorOperacoesVendaFuturaTest {
         whenever(provider.ifAvailable).thenReturn(template)
         whenever(template.opsForValue()).thenThrow(RuntimeException("redis fora"))
         assertThrows<OperacaoIndisponivelException> { RedisOperacaoStore(provider).buscar("x") }
+    }
+
+    @Test
+    fun `duas repeticoes da operacao com erro - so uma e enfileirada`() {
+        val ex = executor(direto = false)
+        val erro = OperacaoVendaFutura("op-7", "VINCULO", 1, SituacaoOperacao.ERRO, "Fulano", execucao = "antiga")
+        store.salvar(erro)
+        val pendente = erro.com(SituacaoOperacao.PENDENTE).copy(execucao = "a")
+        assertTrue(store.substituir(erro, pendente))
+        assertFalse(store.substituir(erro, erro.com(SituacaoOperacao.PENDENTE).copy(execucao = "b")))
+        assertEquals("a", store.buscar("op-7")!!.execucao)
+
+        store.salvar(erro)
+        ex.iniciar("op-7", "VINCULO", 1, "Fulano") { emptyList() }
+        val segunda = ex.iniciar("op-7", "VINCULO", 1, "Fulano") { emptyList() }
+        assertFalse(segunda.nova)
+        assertEquals(1, pendentes.size)
+    }
+
+    @Test
+    fun `execucao que perdeu a vez nao roda nem sobrescreve o estado mais novo`() {
+        var execucoes = 0
+        val ex = executor(direto = false)
+        ex.iniciar("op-8", "VINCULO", 1, "Fulano") { execucoes++; emptyList() }
+        val maisNova = store.buscar("op-8")!!.copy(execucao = "outra", mensagem = "nova")
+        store.salvar(maisNova)
+        pendentes.single().run()
+        assertEquals(0, execucoes)
+        assertEquals(maisNova, store.buscar("op-8"))
+    }
+
+    @Test
+    fun `resultado nao sobrescreve estado trocado durante a execucao`() {
+        val r = executor().iniciar("op-9", "VINCULO", 1, "Fulano") {
+            val atual = store.buscar("op-9")!!
+            store.salvar(atual.copy(execucao = "outra"))
+            throw ContratoOcupadoException("Operacao em andamento")
+        }
+        assertEquals(SituacaoOperacao.EXECUTANDO, store.buscar("op-9")!!.situacao)
+        assertEquals("outra", store.buscar("op-9")!!.execucao)
+        assertTrue(r.nova)
+    }
+
+    @Test
+    fun `substituir no redis usa o script de compare-and-set`() {
+        val template = mock<StringRedisTemplate>()
+        val provider = mock<ObjectProvider<StringRedisTemplate>>()
+        whenever(provider.ifAvailable).thenReturn(template)
+        whenever(template.execute(any<RedisScript<Long>>(), any<List<String>>(), any<String>(), any<String>(), any<String>(), any<String>()))
+            .thenReturn(0L)
+        val op = OperacaoVendaFutura("x", "VINCULO", 1, SituacaoOperacao.ERRO, "F")
+        assertFalse(RedisOperacaoStore(provider).substituir(op, op.com(SituacaoOperacao.PENDENTE)))
     }
 }
