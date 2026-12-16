@@ -61,7 +61,11 @@ interface LiberacaoStore {
 
     fun buscar(hash: String): Liberacao?
 
-    /** Reserva todos ou nenhum. A reserva impede que dois envios simultaneos usem o mesmo nonce. */
+    /**
+     * Reserva todos ou nenhum. A reserva impede que dois envios simultaneos usem o mesmo nonce e dura
+     * o que resta do nonce (`ttl` so quando o nonce nao tem expiracao): reserva presa por falha depois
+     * da gravacao expira junto com o nonce, que nao volta a valer.
+     */
     fun reservar(hashes: List<String>, token: String, ttl: Duration): ResultadoReserva
 
     /** Apaga o nonce (uso unico), a reserva e o indice. Chamado so depois da gravacao no SAP dar certo. */

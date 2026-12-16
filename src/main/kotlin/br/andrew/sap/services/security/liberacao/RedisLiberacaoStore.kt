@@ -144,7 +144,10 @@ class RedisLiberacaoStore(
             Long::class.java
         )
 
-        /** KEYS em pares (nonce, reserva). ARGV: 1 ttl da reserva (ms), 2 token. Tudo ou nada. */
+        /**
+         * KEYS em pares (nonce, reserva). ARGV: 1 ttl da reserva (ms) para nonce sem expiracao, 2 token.
+         * Tudo ou nada. A reserva vale o PTTL restante do nonce.
+         */
         val SCRIPT_RESERVAR = DefaultRedisScript(
             """
             for i = 1, #KEYS, 2 do
@@ -156,7 +159,11 @@ class RedisLiberacaoStore(
                 end
             end
             for i = 1, #KEYS, 2 do
-                redis.call('SET', KEYS[i + 1], ARGV[2], 'PX', ARGV[1])
+                local ttl = redis.call('PTTL', KEYS[i])
+                if ttl <= 0 then
+                    ttl = tonumber(ARGV[1])
+                end
+                redis.call('SET', KEYS[i + 1], ARGV[2], 'PX', ttl)
             end
             return 1
             """.trimIndent(),

@@ -88,6 +88,16 @@ class RedisLiberacaoStoreIT {
     }
 
     @Test
+    fun `reserva dura o que resta do nonce`() {
+        store.emitir("h1", lib(), Duration.ofMinutes(30), 1, Duration.ofMinutes(5))
+        assertEquals(ResultadoReserva.Ok, store.reservar(listOf("h1"), "t1", Duration.ofMinutes(5)))
+        val nonce = template.getExpire(RedisLiberacaoStore.chaveNonce("h1"))!!
+        val reserva = template.getExpire(RedisLiberacaoStore.chaveReserva("h1"))!!
+        assertTrue(reserva > 300, "nao e mais o ttl fixo de 5 minutos: $reserva")
+        assertTrue(kotlin.math.abs(nonce - reserva) <= 1, "nonce $nonce reserva $reserva")
+    }
+
+    @Test
     fun `consumir apaga o nonce mesmo com a reserva expirada`() {
         store.emitir("h1", lib(), Duration.ofMinutes(30), 1, Duration.ofMinutes(5))
         store.consumir("h1", lib(), "token-que-nao-reservou")

@@ -132,6 +132,20 @@ class LiberacaoContratoServiceTest {
     }
 
     @Test
+    fun `gravacao sem resposta do SAP nao devolve o nonce`() {
+        val n = nonce()
+        assertThrows<org.springframework.web.client.ResourceAccessException> {
+            service.executar(658, vendedor, listOf(n), setOf(RegraLiberacaoContrato.FRETE_TROCA)) {
+                throw org.springframework.web.client.ResourceAccessException("Read timed out")
+            }
+        }
+        assertEquals(1, store.reservas.size, "fica reservado ate expirar com o nonce")
+        assertThrows<IllegalStateException> {
+            service.executar(658, vendedor, listOf(n), setOf(RegraLiberacaoContrato.FRETE_TROCA)) { "segunda" }
+        }
+    }
+
+    @Test
     fun `um nonce ativo por contrato usuario e regra - o novo substitui o anterior`() {
         val primeiro = service.trocarCodigo(658, "FRETE_TROCA", codigo(RegraLiberacaoContrato.FRETE_TROCA, 658, janela - 1), vendedor).nonce
         val segundo = nonce()

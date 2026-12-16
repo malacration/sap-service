@@ -237,7 +237,12 @@ class LiberacaoContratoService(
         val resultado = try {
             gravacao(reserva)
         } catch (e: Throwable) {
-            liberar(reserva)
+            // sem resposta do SAP (timeout) a gravacao pode ter acontecido: nao devolve o nonce. A
+            // reserva expira junto com ele e o usuario pede um novo codigo se a troca nao entrou.
+            if (resultadoIncerto(e))
+                log.warn("Gravacao sem resposta no contrato {}: a liberacao fica reservada ate expirar", contrato)
+            else
+                liberar(reserva)
             throw e
         }
         consumir(reserva, solicitante.nome, detalhes(reserva))
@@ -289,6 +294,11 @@ class LiberacaoContratoService(
         const val OPERACAO_TROCA = "TROCA"
         /** Teto de tentativas por contrato + regra = maxFalhas x este fator (somando os usuarios). */
         const val FATOR_TENTATIVAS_CONTRATO = 4
+
+        internal fun resultadoIncerto(e: Throwable): Boolean =
+            generateSequence(e) { it.cause }.take(10).any {
+                it is org.springframework.web.client.ResourceAccessException || it is java.net.SocketTimeoutException
+            }
 
         fun hash(nonce: String): String =
             MessageDigest.getInstance("SHA-256").digest(nonce.toByteArray(Charsets.UTF_8))
