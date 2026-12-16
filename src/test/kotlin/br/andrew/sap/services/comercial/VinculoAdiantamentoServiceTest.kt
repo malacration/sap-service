@@ -77,7 +77,7 @@ class VinculoAdiantamentoServiceTest {
         whenever(candidatos.consultar(1)).thenReturn(listOf(
             snapshot(3, "1000.00", contrato = 1, pago = "0", aberto = true),
             snapshot(7, "1000.00")))
-        whenever(boletos.consultar(3)).thenReturn(listOf(StatusBoletoAdiantamento("123", "Cancelado")))
+        whenever(boletos.consultar(3, 1)).thenReturn(listOf(StatusBoletoAdiantamento("123", "Cancelado")))
         odpi(3, "1000.00")
         odpi(7, "1000.00")
         whenever(downPayments.devolucaoAdiantamentoVendaFutura(any())).thenAnswer { CreditNotes(it.arguments[0] as Document) }
@@ -138,16 +138,16 @@ class VinculoAdiantamentoServiceTest {
     @Test
     fun `antigo com boleto ativo, banco fora do ar ou pix valido nao pode ser substituido`() {
         cenarioSubstituicao()
-        whenever(boletos.consultar(3)).thenReturn(listOf(StatusBoletoAdiantamento("123", "Confirmado")))
+        whenever(boletos.consultar(3, 1)).thenReturn(listOf(StatusBoletoAdiantamento("123", "Confirmado")))
         val ativo = service().previa(1, listOf(3))
         assertFalse(ativo.adiantamentos.single().substituivel)
         assertTrue(ativo.adiantamentos.single().motivos.any { it.contains("Boleto ativo no banco (Confirmado") })
         assertTrue(ativo.erros.isNotEmpty())
 
-        whenever(boletos.consultar(3)).thenThrow(RuntimeException("odbc"))
+        whenever(boletos.consultar(3, 1)).thenThrow(RuntimeException("odbc"))
         assertFalse(service().previa(1, listOf(3)).adiantamentos.single().substituivel)
 
-        doReturn(emptyList<StatusBoletoAdiantamento>()).whenever(boletos).consultar(3)
+        doReturn(emptyList<StatusBoletoAdiantamento>()).whenever(boletos).consultar(3, 1)
         odpi(3, "1000.00", pix = ",\"U_pix_reference\":\"abc\",\"U_pix_consultar_ate\":\"2999-01-01T00:00:00-03:00\"")
         val pix = service().previa(1, listOf(3))
         assertTrue(pix.adiantamentos.single().motivos.any { it.contains("PIX ainda valido") })

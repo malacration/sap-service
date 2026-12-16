@@ -180,7 +180,7 @@ class VinculoAdiantamentoService(
                 val snapshot = snapshots[linha.DocEntry]
                 if (snapshot == null) motivos += "Adiantamento nao encontrado no cliente e filial do contrato"
                 else {
-                    val (verificado, lidos) = try { true to boletos.consultar(linha.DocEntry) } catch (e: Exception) {
+                    val (verificado, lidos) = try { true to boletos.consultar(linha.DocEntry, snapshot.filial) } catch (e: Exception) {
                         logger.warn("BankPlus indisponivel para o adiantamento {}", linha.DocEntry, e)
                         false to emptyList()
                     }

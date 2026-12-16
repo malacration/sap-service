@@ -61,7 +61,7 @@ class DevolucaoAdiantamentoService(
 
         val snapshot = candidatos.consultar(contrato).firstOrNull { it.docEntry == docEntry }
             ?: throw IllegalStateException("O adiantamento DocEntry $docEntry nao e do cliente e da filial do contrato")
-        val (verificado, status) = try { true to boletos.consultar(docEntry) } catch (e: Exception) {
+        val (verificado, status) = try { true to boletos.consultar(docEntry, snapshot.filial) } catch (e: Exception) {
             logger.warn("BankPlus indisponivel para o adiantamento {}", docEntry, e)
             false to emptyList()
         }

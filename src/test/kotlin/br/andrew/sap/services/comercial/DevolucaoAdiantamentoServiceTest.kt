@@ -60,7 +60,7 @@ class DevolucaoAdiantamentoServiceTest {
         odpi()
         semDevolucao()
         whenever(candidatos.consultar(1)).thenReturn(listOf(snapshot()))
-        whenever(boletos.consultar(3)).thenReturn(listOf(StatusBoletoAdiantamento("123", "Cancelado")))
+        whenever(boletos.consultar(3, 1)).thenReturn(listOf(StatusBoletoAdiantamento("123", "Cancelado")))
         whenever(downPayments.devolucaoAdiantamentoVendaFutura(any())).thenAnswer { CreditNotes(it.arguments[0] as Document) }
     }
 
@@ -108,9 +108,9 @@ class DevolucaoAdiantamentoServiceTest {
     @Test
     fun `boleto ativo ou banco fora do ar bloqueia`() {
         cenarioOk()
-        whenever(boletos.consultar(3)).thenReturn(listOf(StatusBoletoAdiantamento("123", "Aguardando Cancelamento")))
+        whenever(boletos.consultar(3, 1)).thenReturn(listOf(StatusBoletoAdiantamento("123", "Aguardando Cancelamento")))
         assertTrue(assertThrows<IllegalStateException> { service.executar(1, 3, solicitante) }.message!!.contains("Aguardando Cancelamento"))
-        doThrow(RuntimeException("odbc")).whenever(boletos).consultar(3)
+        doThrow(RuntimeException("odbc")).whenever(boletos).consultar(3, 1)
         assertTrue(assertThrows<IllegalStateException> { service.executar(1, 3, solicitante) }.message!!.contains("Nao foi possivel consultar o boleto"))
         verify(batch, never()).run(any<BatchList>())
     }
