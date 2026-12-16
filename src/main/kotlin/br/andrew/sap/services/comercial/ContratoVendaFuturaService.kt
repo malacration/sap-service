@@ -141,11 +141,10 @@ class ContratoVendaFuturaService(restTemplate: RestTemplate,
     }
 
     fun adiantamentoComplementarVendaFuturaWithoutSave(contrato: Contrato, valor: BigDecimal): Document {
-        val boletos = adiantamentoService.getByContratoVendaFutura(
-            contrato.DocEntry?: throw Exception("O id do contrato nao pode ser n ullo"),
-            OrderBy(mapOf("DocDueDate" to Order.DESC,"DocEntry" to Order.DESC)))
-        val dataVencimento = boletos.first().calcularDataDeVencimento()
-        return adiantamentoService.adiantamentosVendaFuturaWithoutSave(contrato,PaymentDueDates(valor,dataVencimento.toLocalDate()))
+        val id = contrato.DocEntry ?: throw Exception("O id do contrato nao pode ser nulo")
+        val vencimento = adiantamentoService.getLastInstallment(id)
+            ?: throw Exception("O contrato nao possui adiantamento valido para determinar o vencimento")
+        return adiantamentoService.adiantamentosVendaFuturaWithoutSave(contrato,PaymentDueDates(valor,LocalDate.parse(vencimento)))
     }
 
     fun adiantamentosAhCancelar(contrato: Contrato, resultado: BigDecimal): List<Document> {

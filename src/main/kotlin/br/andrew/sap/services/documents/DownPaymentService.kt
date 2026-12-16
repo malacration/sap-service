@@ -158,8 +158,7 @@ class DownPaymentService(env: SapEnvrioment,
      * Vencimento (yyyy-MM-dd) do ultimo boleto valido do contrato; nulo quando nao ha nenhum.
      * Ignora o cancelado (Cancelled == tYES) e o devolvido: o estorno de PIX expirado devolve
      * sem desligar do contrato.
-     * shortcut: olha so a primeira pagina (20 boletos, os de maior vencimento); com 20 devolvidos
-     * seguidos devolve nulo e o VFET vence no dia, como antes. Producao tem no maximo 5 por contrato.
+     * A consulta percorre todas as paginas, inclusive quando a primeira so tem titulos invalidos.
      */
     fun getLastInstallment(contratoId: Int): String? {
         return getByContratoVendaFutura(contratoId, OrderBy("DocDueDate",Order.DESC))
@@ -176,7 +175,7 @@ class DownPaymentService(env: SapEnvrioment,
         val filter = Filter(
             Predicate("U_venda_futura",id,Condicao.EQUAL)
         )
-        return get(filter,orderBy).tryGetValues()
+        return getAllNextBy(get(filter,orderBy), Document::class.java)
     }
 
     fun getByContratoVendaFuturaStatus(id: Int, jurosMoraPercent: Double = 0.0): List<BoletoVf> {

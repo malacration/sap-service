@@ -193,6 +193,31 @@ class DownPaymentServiceCondicaoFormaTest {
     }
 
     @Test
+    fun `busca ultima parcela valida na segunda pagina`() {
+        val first = OData(linkedMapOf("value" to OData().mapper.writeValueAsString(
+            (1..20).map { boleto(it, "2027-05-10", cancelado = true) }), "odata.nextLink" to "next"))
+        val second = OData(linkedMapOf("value" to OData().mapper.writeValueAsString(listOf(boleto(21, "2027-01-16")))))
+        doReturn(first).whenever(service).get(any(), any(), any())
+        doReturn(second).whenever(service).next(first)
+        stubDevolvidos()
+
+        assertEquals("2027-01-16", service.getLastInstallment(713))
+        verify(service).next(first)
+    }
+
+    @Test
+    fun `todas as paginas sem parcela valida`() {
+        val first = OData(linkedMapOf("value" to OData().mapper.writeValueAsString(
+            (1..20).map { boleto(it, "2027-05-10", cancelado = true) }), "odata.nextLink" to "next"))
+        val second = OData(linkedMapOf("value" to OData().mapper.writeValueAsString(listOf(boleto(21, "2027-01-16", cancelado = true)))))
+        doReturn(first).whenever(service).get(any(), any(), any())
+        doReturn(second).whenever(service).next(first)
+
+        assertNull(service.getLastInstallment(713))
+        verify(service).next(first)
+    }
+
+    @Test
     fun `GET do pedido falha - usa condicao do contrato e forma configurada`() {
         contrato.U_condicaoPagamento = 21
         //4xx do SAP convertido por getById; checked para o Mockito (getById sem @Throws), dai o thenAnswer
