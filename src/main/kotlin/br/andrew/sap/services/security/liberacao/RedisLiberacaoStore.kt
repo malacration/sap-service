@@ -95,12 +95,16 @@ class RedisLiberacaoStore(
         }
     }
 
-    override fun registrarFalha(contrato: Int, regra: String, ttl: Duration): Long = redis {
-        it.execute(SCRIPT_INCR_COM_TTL, listOf(chaveFalhas(contrato, regra)), ttl.toMillis().toString()) ?: 0L
+    override fun registrarFalha(contrato: Int, regra: String, usuario: String?, ttl: Duration): Long = redis {
+        it.execute(SCRIPT_INCR_COM_TTL, listOf(chaveFalhas(contrato, regra, usuario)), ttl.toMillis().toString()) ?: 0L
     }
 
-    override fun falhas(contrato: Int, regra: String): Long = redis {
-        it.opsForValue().get(chaveFalhas(contrato, regra))?.toLongOrNull() ?: 0L
+    override fun falhas(contrato: Int, regra: String, usuario: String?): Long = redis {
+        it.opsForValue().get(chaveFalhas(contrato, regra, usuario))?.toLongOrNull() ?: 0L
+    }
+
+    override fun limparFalhas(contrato: Int, regra: String, usuario: String) {
+        redis { it.delete(chaveFalhas(contrato, regra, usuario)) }
     }
 
     override fun marcarSolicitacao(contrato: Int, usuario: String, regra: String, ttl: Duration): Boolean = redis {
@@ -115,7 +119,8 @@ class RedisLiberacaoStore(
         fun chaveNonce(hash: String) = "${PREFIXO}nonce:$hash"
         fun chaveReserva(hash: String) = "${PREFIXO}reserva:$hash"
         fun chaveAtiva(contrato: Int, usuario: String, regra: String) = "${PREFIXO}ativa:$contrato:$regra:$usuario"
-        fun chaveFalhas(contrato: Int, regra: String) = "${PREFIXO}falhas:$contrato:$regra"
+        fun chaveFalhas(contrato: Int, regra: String, usuario: String? = null) =
+            if (usuario == null) "${PREFIXO}falhas:$contrato:$regra" else "${PREFIXO}falhas:$contrato:$regra:u:$usuario"
         fun chaveSolicitacao(contrato: Int, usuario: String, regra: String) = "${PREFIXO}solicitacao:$contrato:$regra:$usuario"
 
         /**

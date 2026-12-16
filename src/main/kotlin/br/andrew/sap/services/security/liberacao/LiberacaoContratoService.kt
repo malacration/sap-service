@@ -98,13 +98,17 @@ class LiberacaoContratoService(
 
     fun trocarCodigo(contrato: Int, regraCodigo: String, codigo: String?, solicitante: Solicitante): LiberacaoEmitida {
         val regra = RegraLiberacaoContrato.exigir(regraCodigo)
-        if (store.falhas(contrato, regra.name) >= maxFalhas)
+        // conta ANTES de validar (INCR atomico): rajada em paralelo nao ganha mais tentativas. Por
+        // usuario, para um vendedor nao bloquear o contrato dos outros; e um teto maior por contrato.
+        val bloqueio = Duration.ofMinutes(bloqueioMinutos)
+        val doUsuario = store.registrarFalha(contrato, regra.name, solicitante.id, bloqueio)
+        val doContrato = store.registrarFalha(contrato, regra.name, null, bloqueio)
+        if (doUsuario > maxFalhas || doContrato > maxFalhas * FATOR_TENTATIVAS_CONTRATO)
             throw IllegalStateException("Muitas tentativas de codigo invalido para este contrato. Aguarde $bloqueioMinutos minutos e peca um novo codigo.")
 
         val epoch = Instant.now(clock).epochSecond
         val janela = otpService.janelaDoCodigo(regra.name, codigo, contrato.toString(), epoch)
         if (janela == null) {
-            store.registrarFalha(contrato, regra.name, Duration.ofMinutes(bloqueioMinutos))
             log.warn("Codigo de liberacao invalido: contrato {} regra {} usuario {}", contrato, regra, solicitante.id)
             throw IllegalArgumentException("Codigo de liberacao invalido ou expirado para este contrato.")
         }
@@ -130,6 +134,7 @@ class LiberacaoContratoService(
             Duration.ofSeconds(otpService.janelaSegundos * 2 + 30))
         if (!emitido)
             throw IllegalStateException("Este codigo ja foi usado. Peca ao liberador o proximo codigo.")
+        runCatching { store.limparFalhas(contrato, regra.name, solicitante.id) }
 
         log.info("Liberacao {} emitida: contrato {} usuario {} (codigo gerado por {})",
             regra, contrato, solicitante.id, emissao.geradoPorId)
@@ -282,6 +287,8 @@ class LiberacaoContratoService(
 
     companion object {
         const val OPERACAO_TROCA = "TROCA"
+        /** Teto de tentativas por contrato + regra = maxFalhas x este fator (somando os usuarios). */
+        const val FATOR_TENTATIVAS_CONTRATO = 4
 
         fun hash(nonce: String): String =
             MessageDigest.getInstance("SHA-256").digest(nonce.toByteArray(Charsets.UTF_8))

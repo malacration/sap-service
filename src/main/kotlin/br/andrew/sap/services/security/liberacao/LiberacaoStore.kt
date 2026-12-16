@@ -73,9 +73,14 @@ interface LiberacaoStore {
     /** Apaga o nonce ativo de contrato + usuario + regra, se existir. */
     fun cancelar(contrato: Int, usuario: String, regra: String)
 
-    /** Conta uma tentativa de codigo errado e devolve o total da janela de bloqueio. */
-    fun registrarFalha(contrato: Int, regra: String, ttl: Duration): Long
-    fun falhas(contrato: Int, regra: String): Long
+    /**
+     * Conta uma tentativa de codigo (atomico, ANTES de validar) e devolve o total da janela de bloqueio.
+     * `usuario` nulo = contador do contrato inteiro (teto mais alto, contra varios usuarios).
+     */
+    fun registrarFalha(contrato: Int, regra: String, usuario: String?, ttl: Duration): Long
+    fun falhas(contrato: Int, regra: String, usuario: String?): Long
+    /** Codigo aceito: zera o contador do usuario. */
+    fun limparFalhas(contrato: Int, regra: String, usuario: String)
 
     /** Marca uma solicitacao para nao repetir o aviso em sequencia. false = ja havia uma recente. */
     fun marcarSolicitacao(contrato: Int, usuario: String, regra: String, ttl: Duration): Boolean

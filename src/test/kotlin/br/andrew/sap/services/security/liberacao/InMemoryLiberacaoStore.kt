@@ -65,11 +65,17 @@ class InMemoryLiberacaoStore : LiberacaoStore {
         ativas.remove("$contrato:$regra:$usuario")?.let { nonces.remove(it) }
     }
 
-    override fun registrarFalha(contrato: Int, regra: String, ttl: Duration): Long {
-        check(); return falhasPor.merge("$contrato:$regra", 1L, Long::plus)!!
+    override fun registrarFalha(contrato: Int, regra: String, usuario: String?, ttl: Duration): Long {
+        check(); return falhasPor.merge("$contrato:$regra:${usuario ?: "*"}", 1L, Long::plus)!!
     }
 
-    override fun falhas(contrato: Int, regra: String): Long { check(); return falhasPor["$contrato:$regra"] ?: 0L }
+    override fun falhas(contrato: Int, regra: String, usuario: String?): Long {
+        check(); return falhasPor["$contrato:$regra:${usuario ?: "*"}"] ?: 0L
+    }
+
+    override fun limparFalhas(contrato: Int, regra: String, usuario: String) {
+        check(); falhasPor.remove("$contrato:$regra:$usuario")
+    }
 
     override fun marcarSolicitacao(contrato: Int, usuario: String, regra: String, ttl: Duration): Boolean {
         check(); return solicitacoes.add("$contrato:$regra:$usuario")

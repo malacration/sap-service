@@ -104,9 +104,14 @@ class RedisLiberacaoStoreIT {
         store.cancelar(658, "V1", "FRETE_TROCA")
         assertNull(store.buscar("h1"))
 
-        assertEquals(1L, store.registrarFalha(658, "FRETE_TROCA", Duration.ofMinutes(10)))
-        assertEquals(2L, store.registrarFalha(658, "FRETE_TROCA", Duration.ofMinutes(10)))
-        assertEquals(2L, store.falhas(658, "FRETE_TROCA"))
+        assertEquals(1L, store.registrarFalha(658, "FRETE_TROCA", "V1", Duration.ofMinutes(10)))
+        assertEquals(2L, store.registrarFalha(658, "FRETE_TROCA", "V1", Duration.ofMinutes(10)))
+        assertEquals(1L, store.registrarFalha(658, "FRETE_TROCA", "V2", Duration.ofMinutes(10)), "por usuario")
+        assertEquals(1L, store.registrarFalha(658, "FRETE_TROCA", null, Duration.ofMinutes(10)), "contador do contrato")
+        assertEquals(2L, store.falhas(658, "FRETE_TROCA", "V1"))
+        store.limparFalhas(658, "FRETE_TROCA", "V1")
+        assertEquals(0L, store.falhas(658, "FRETE_TROCA", "V1"))
+        assertEquals(1L, store.falhas(658, "FRETE_TROCA", "V2"))
 
         assertTrue(store.marcarSolicitacao(658, "V1", "FRETE_TROCA", Duration.ofMinutes(1)))
         assertFalse(store.marcarSolicitacao(658, "V1", "FRETE_TROCA", Duration.ofMinutes(1)))

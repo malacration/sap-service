@@ -109,6 +109,29 @@ class LiberacaoContratoServiceTest {
     }
 
     @Test
+    fun `tentativa conta antes de validar, por usuario, e o codigo certo zera o contador`() {
+        repeat(4) { assertThrows<IllegalArgumentException> { service.trocarCodigo(658, "FRETE_TROCA", "000000", vendedor) } }
+        assertEquals(4L, store.falhas(658, "FRETE_TROCA", "V1"))
+
+        // outro vendedor nao herda o bloqueio do primeiro
+        val outro = Solicitante("V2", "Outro")
+        service.trocarCodigo(658, "FRETE_TROCA", codigo(RegraLiberacaoContrato.FRETE_TROCA, 658), outro)
+        assertEquals(0L, store.falhas(658, "FRETE_TROCA", "V2"))
+        assertEquals(5L, store.falhas(658, "FRETE_TROCA", null), "o contador do contrato soma todos")
+    }
+
+    @Test
+    fun `teto por contrato barra a soma de varios usuarios`() {
+        repeat(20) { i ->
+            assertThrows<IllegalArgumentException> { service.trocarCodigo(658, "FRETE_TROCA", "000000", Solicitante("U$i", "U")) }
+        }
+        val erro = assertThrows<IllegalStateException> {
+            service.trocarCodigo(658, "FRETE_TROCA", codigo(RegraLiberacaoContrato.FRETE_TROCA, 658), vendedor)
+        }
+        assertTrue(erro.message!!.contains("Muitas tentativas"))
+    }
+
+    @Test
     fun `um nonce ativo por contrato usuario e regra - o novo substitui o anterior`() {
         val primeiro = service.trocarCodigo(658, "FRETE_TROCA", codigo(RegraLiberacaoContrato.FRETE_TROCA, 658, janela - 1), vendedor).nonce
         val segundo = nonce()
