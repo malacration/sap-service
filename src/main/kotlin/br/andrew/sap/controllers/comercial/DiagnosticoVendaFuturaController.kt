@@ -35,6 +35,13 @@ class DiagnosticoVendaFuturaController(private val service: DiagnosticoVendaFutu
         return service.comissoesSemTetoDesconto()
     }
 
+    /** Devolucoes de entrega nao apropriadas que ficaram sem conciliar (ex.: contrato 658). */
+    @GetMapping("devolucoes-entrega-pendentes")
+    fun devolucoesEntregaPendentes(@RequestParam(required = false) contrato: Int?, auth: Authentication): List<Map<String, Any?>> {
+        exigeAdmin(auth)
+        return service.devolucoesEntregaPendentes(contrato)
+    }
+
     private fun exigeAdmin(auth: Authentication) {
         if (auth !is User || !auth.isAdmin())
             throw ResponseStatusException(HttpStatus.FORBIDDEN, "Voce nao tem permissao para acessar este recurso.")

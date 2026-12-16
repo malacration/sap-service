@@ -533,6 +533,14 @@ roles:
     - url: "/contrato-venda-futura/*/adiantamento/*/devolver"
       actions: ["post"]
 
+  # Devolucao de nota de entrega de venda futura nao apropriada pelo portal (aba Entregas do contrato).
+  # O controller confere o papel e a filial da nota de novo.
+  vf_devolucao_entrega:
+    - url: "/contrato-venda-futura/**"
+      actions: ["get"]
+    - url: "/contrato-venda-futura/*/entregas/*/devolucoes"
+      actions: ["post"]
+
   # Download em lote do DANFE e do XML das NF-e de saida (Financeiro > Notas e XML em lote).
   # Perfil proprio: quem baixa nota de todos os clientes nao precisa ser vendedor nem cobranca.
   nota_fiscal_lote:

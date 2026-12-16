@@ -80,6 +80,7 @@ class ContratoVendaFuturaController(
     val logger = LoggerFactory.getLogger(ContratoVendaFuturaController::class.java)
 
     @Autowired lateinit var emissaoAdiantamento: EmissaoAdiantamentoVendaFuturaService
+    @Autowired lateinit var devolucaoEntregaService: br.andrew.sap.services.comercial.devolucao.DevolucaoEntregaVendaFuturaService
 
     @GetMapping("")
     fun get(
@@ -203,18 +204,14 @@ class ContratoVendaFuturaController(
     }
 
 
+    /**
+     * Libera a nota para a devolucao feita no SAP: cancela so a conciliacao nota x reclassificacao
+     * (VFET). Antes exigia uma unica conciliacao na nota e, na segunda devolucao, a conciliacao com a
+     * primeira devolucao travava o fluxo. Ver DevolucaoEntregaVendaFuturaService.liberarParaDevolucao.
+     */
     @GetMapping("/devolver/{docEntry}")
     fun devolver(@PathVariable docEntry : Int): List<RecomNum> {
-        val recomNums = internalReconciliationsService.reconciliacaoByDocument(docEntry,13)
-
-        if(recomNums.isEmpty())
-            throw Exception("Nao existe conciliacao para o documento, proceda com a devolucao no SAP! [$docEntry]")
-        if(recomNums.size != 1)
-            throw Exception("Nao pode existir mais de uma reconciliacao para esse documento! [$docEntry]")
-        invoiceService.update("{ \"U_conciliar_automatico\" : \"0\", \"U_vf_estornada\" : \"1\"}",docEntry.toString())
-        internalReconciliationsService
-            .serviceCancel("{ \"InternalReconciliationParams\": { \"ReconNum\": \"${recomNums.first().ReconNum}\"} }")
-        return recomNums
+        return devolucaoEntregaService.liberarParaDevolucao(docEntry)
     }
 
     data class BaixaComSpreadRequest(val spread: Double)

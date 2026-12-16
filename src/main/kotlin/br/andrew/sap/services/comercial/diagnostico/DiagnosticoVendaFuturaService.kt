@@ -69,6 +69,19 @@ class DiagnosticoVendaFuturaService(private val odbc: OdbcClient) {
     fun comissoesSemTetoDesconto(): List<Map<String, Any?>> =
         odbc.consultar(SqlResource.carregar("odbc/diagnostico-comissao-sem-teto-desconto.sql"), emptyMap(), LIMITE_LINHAS).rows
 
+    /**
+     * Devolucoes de entrega nao apropriadas sem a conciliacao nota + VFDV x VFET (somente leitura,
+     * para conferencia do financeiro). Diferenca = nota + VFDV - VFET; zero e acerto direto.
+     */
+    fun devolucoesEntregaPendentes(contrato: Int?): List<Map<String, Any?>> =
+        odbc.consultar(SqlResource.carregar("odbc/diagnostico-devolucao-entrega-pendente.sql"),
+            mapOf("contrato" to (contrato ?: 0)), LIMITE_LINHAS).rows.map { linha ->
+            val nota = linha["SaldoNota"]?.toString()?.toBigDecimal() ?: java.math.BigDecimal.ZERO
+            val vfdv = linha["SaldoVfdv"]?.toString()?.toBigDecimal() ?: java.math.BigDecimal.ZERO
+            val vfet = linha["SaldoVfet"]?.toString()?.toBigDecimal() ?: java.math.BigDecimal.ZERO
+            linha + ("Diferenca" to nota + vfdv - vfet)
+        }
+
     companion object {
         const val LIMITE_LINHAS = 5000
 

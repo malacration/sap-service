@@ -57,6 +57,12 @@ class ConciliacaoVendaFuturaSchedule(
                     // deste lancamento e a entrega dele (mesma chave da trava no SAP).
                     inoviceService.get(invoiceFilter).tryGetValues<Invoice>()
                         .filter { memoReclassificacaoEntrega(it) == journalReclassificado.memo }
+                        // nota com devolucao: apropriar o total consumiria adiantamento da mercadoria
+                        // devolvida; o que sobrou da entrega e acertado na baixa manual
+                        .filter { invoice ->
+                            (invoice.U_vf_estornada != 1).also { if (!it)
+                                logger.warn("Entrega NF ${invoice.docNum} do contrato [${invoice.U_venda_futura}] tem devolucao; apropriacao automatica nao feita") }
+                        }
                         .forEach { invoice ->
                         // adiantamento que nao cobre a nota fica para a baixa com spread; sobra de
                         // centavos ate a tolerancia e absorvida como ganho
