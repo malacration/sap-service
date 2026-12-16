@@ -170,15 +170,47 @@ class TrocaContratoServiceTest {
     }
 
     @Test
-    fun `complemento com adiantamento em aberto ja vencido continua exigindo liberacao`() {
+    fun `complemento com o ultimo adiantamento em aberto ja vencido vence pela condicao, sem liberacao nem vencimento original`() {
         carrega(contrato())
         whenever(classificacao.classificar(658)).doReturn(listOf(
             AdiantamentoContrato(6808, 6808, "20260610", BigDecimal("23082.24"), "N", "C", BigDecimal("23082.24"), BigDecimal.ZERO, 0),
             boleto(6900, "500", "20261201")))
+        whenever(adiantamentos.vencimentosPelaCondicao(any(), any(), eq(LocalDate.of(2026, 12, 16)))).thenAnswer {
+            listOf(br.andrew.sap.model.payment.PaymentDueDates(it.getArgument<BigDecimal>(1), LocalDate.of(2027, 1, 15)))
+        }
+
+        val previa = service.previa(PedidoTroca("658", listOf(), listOf(produto(10.0))), vendedor)
+
+        assertTrue(previa.liberacoesFaltantes.isEmpty(), previa.liberacoesFaltantes.toString())
+        assertEquals("2027-01-15", previa.boletosEmitir.single().vencimento)
+        assertNull(previa.boletosEmitir.single().vencimentoOriginal)
+    }
+
+    @Test
+    fun `divida real do contrato continua exigindo a liberacao, mas o complemento nao herda o vencimento`() {
+        carrega(contrato())
+        whenever(classificacao.classificar(658)).doReturn(listOf(boleto(6900, "500", "20261201")))
+        whenever(contratoService.temTituloVencidoNoContrato(any(), eq(658))).doReturn(true)
+        whenever(adiantamentos.vencimentosPelaCondicao(any(), any(), any())).thenAnswer {
+            listOf(br.andrew.sap.model.payment.PaymentDueDates(it.getArgument<BigDecimal>(1), LocalDate.of(2027, 1, 15)))
+        }
 
         val previa = service.previa(PedidoTroca("658", listOf(), listOf(produto(10.0))), vendedor)
 
         assertEquals(listOf("INADIMPLENCIA_CONTRATO"), previa.liberacoesFaltantes)
+        assertNull(previa.boletosEmitir.single().vencimentoOriginal)
+    }
+
+    @Test
+    fun `complemento com adiantamento em aberto a vencer usa o vencimento dele`() {
+        carrega(contrato())
+        whenever(classificacao.classificar(658)).doReturn(listOf(boleto(6900, "500", "20261201"), boleto(6901, "500", "20270110")))
+
+        val previa = service.previa(PedidoTroca("658", listOf(), listOf(produto(10.0))), vendedor)
+
+        assertTrue(previa.liberacoesFaltantes.isEmpty(), previa.liberacoesFaltantes.toString())
+        assertEquals("2027-01-10", previa.boletosEmitir.single().vencimento)
+        assertNull(previa.boletosEmitir.single().vencimentoOriginal)
         verify(adiantamentos, never()).vencimentosPelaCondicao(any(), any(), any())
     }
 

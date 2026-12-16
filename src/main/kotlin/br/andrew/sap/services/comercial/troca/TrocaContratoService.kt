@@ -291,8 +291,10 @@ class TrocaContratoService(
     }
 
     /**
-     * Diferenca positiva: boleto complementar com o vencimento do ultimo boleto EM ABERTO do contrato;
-     * sem boleto em aberto (todos pagos), pela condicao de pagamento a partir de hoje.
+     * Diferenca positiva: boleto complementar com o vencimento do ultimo boleto EM ABERTO do contrato,
+     * se ainda nao venceu; sem boleto em aberto (todos pagos) ou com ele ja vencido, pela condicao de
+     * pagamento a partir de hoje. O complemento nunca exige liberacao de inadimplencia nem leva
+     * U_vencimento_original: divida real do contrato ja exige a liberacao pelo titulo vencido.
      * Diferenca negativa: devolve boletos em aberto SEM pagamento (classe ABERTO) ate cobrir o
      * abatimento e emite o residual. Boleto pago ou parcialmente pago nunca e devolvido pela troca.
      * Contrato sem boleto valido nao gera nem devolve nada: o saldo sai em "Emitir boletos".
@@ -319,22 +321,21 @@ class TrocaContratoService(
             val emAberto = classificados.filter {
                 (it.classe() == ClasseAdiantamento.ABERTO || it.classe() == ClasseAdiantamento.PARCIAL) && it.DocStatus == "O"
             }
-            if (emAberto.isEmpty()) {
+            val referencia = emAberto.maxOfOrNull { data(it.DocDueDate) }
+            if (referencia == null || referencia.isBefore(hoje)) {
                 adiantamentoService.vencimentosPelaCondicao(contrato, diferenca, hoje).forEach { parcela ->
                     val venc = VencimentoTroca(parcela.dueDate, null, exigeLiberacao = false)
                     emitir += novoBoleto(contrato, parcela.value, venc)
                     previaEmitir += BoletoTroca(null, null, parcela.value, parcela.dueDate.toString(), null)
                 }
-                avisos += "O contrato nao tem adiantamento em aberto: o complemento vence pela condicao de pagamento a partir de hoje."
+                avisos += if (referencia == null)
+                    "O contrato nao tem adiantamento em aberto: o complemento vence pela condicao de pagamento a partir de hoje."
+                else "O ultimo adiantamento em aberto ja venceu: o complemento vence pela condicao de pagamento a partir de hoje."
                 return
             }
-            val original = emAberto.maxOf { data(it.DocDueDate) }
-            val venc = vencimento(original, hoje, inadimplencia, regras, erros, avisos, detalhes) ?: run {
-                previaEmitir += BoletoTroca(null, null, diferenca, null, original.toString())
-                return
-            }
+            val venc = VencimentoTroca(referencia, null, exigeLiberacao = false)
             emitir += novoBoleto(contrato, diferenca, venc)
-            previaEmitir += BoletoTroca(null, null, diferenca, venc.data.toString(), venc.original?.toString())
+            previaEmitir += BoletoTroca(null, null, diferenca, referencia.toString(), null)
             return
         }
 
