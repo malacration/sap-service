@@ -14,8 +14,10 @@ class AdiantamentoContratoServiceTest {
     @Test
     fun `classifica e calcula o valor considerado`() {
         val cases = listOf(
-            snapshot(cancelado = "Y") to (ClasseAdiantamento.CANCELADO to "0"),
-            snapshot(devolvido = 1, pago = "100") to (ClasseAdiantamento.DEVOLVIDO to "0"),
+            snapshot(cancelado = "Y", devolvido = 1, pago = "20") to (ClasseAdiantamento.CANCELADO to "0"),
+            snapshot(devolvido = 1) to (ClasseAdiantamento.DEVOLVIDO to "0"),
+            snapshot(devolvido = 1, pago = "20") to (ClasseAdiantamento.DEVOLVIDO to "20"),
+            snapshot(devolvido = 1, pago = "100") to (ClasseAdiantamento.DEVOLVIDO to "100"),
             snapshot(apropriado = "1") to (ClasseAdiantamento.APROPRIADO to "100.00"),
             snapshot(pago = "99.99") to (ClasseAdiantamento.PAGO to "100.00"),
             snapshot(pago = "20") to (ClasseAdiantamento.PARCIAL to "100.00"),

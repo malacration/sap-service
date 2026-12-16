@@ -30,7 +30,8 @@ data class AdiantamentoContrato(
     }
 
     fun valorConsiderado(): BigDecimal = when (classe()) {
-        ClasseAdiantamento.CANCELADO, ClasseAdiantamento.DEVOLVIDO -> BigDecimal.ZERO
+        ClasseAdiantamento.CANCELADO -> BigDecimal.ZERO
+        ClasseAdiantamento.DEVOLVIDO -> Pago
         else -> DocTotal
     }
 }
