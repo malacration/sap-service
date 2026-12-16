@@ -53,6 +53,18 @@ class CandidatosVinculoAdiantamentoServiceTest {
     }
 
     @Test
+    fun `evidencia de fatura vem do lancamento contabil e do pagamento`() {
+        val comLancamento = snapshotCandidato(linha() + mapOf("TransId" to 99, "LancamentoExiste" to 1))
+        assertEquals(EvidenciaFaturaAdiantamento(99, true, true), comLancamento.evidenciaFatura())
+        val semLancamento = snapshotCandidato(linha() + mapOf("TransId" to 99, "LancamentoExiste" to 0))
+        assertFalse(semLancamento.evidenciaFatura().lancamentoExiste)
+        assertEquals(null, snapshotCandidato(linha()).evidenciaFatura().transId)
+        assertFalse(snapshotCandidato(linha() + ("Pago" to "10.00")).evidenciaFatura().pago)
+        val sql = requireNotNull(javaClass.getResource("/odbc/vinculo-adiantamentos-candidatos.sql")).readText()
+        assertTrue(sql.contains("LEFT JOIN \"OJDT\" J ON J.\"TransId\" = D.\"TransId\""))
+    }
+
+    @Test
     fun `consulta restringe candidatos ao cliente e filial e usa recebimentos ativos`() {
         val sql = requireNotNull(javaClass.getResource("/odbc/vinculo-adiantamentos-candidatos.sql")).readText()
         assertTrue(sql.contains("D.\"CardCode\" = C.\"U_cardCode\""))

@@ -86,4 +86,28 @@ class EmissaoAdiantamentoVendaFuturaServiceTest {
 
         verify(downPayments).createAdiantamentoBycontrato(any(), eq(0), eq(BigDecimal("900.00")), isNull(), any())
     }
+
+    @Test
+    fun `vencimento yyyyMMdd das SQLQueries e aceito na emissao e na previa`() {
+        val contratos = mock<ContratoVendaFuturaService>()
+        val classificacao = mock<AdiantamentoContratoService>()
+        val downPayments = mock<DownPaymentService>()
+        val redis = mock<ObjectProvider<StringRedisTemplate>>()
+        val service = EmissaoAdiantamentoVendaFuturaService(contratos, classificacao, downPayments, TravaContratoVendaFutura(redis))
+        val contrato = Contrato(10, "C1", mutableListOf(Item("A", "A", 1000.0, 1.0, 1000.0, 0.0, 1.0, "UN")), 1, "Cliente", 1)
+            .also { it.DocEntry = 1 }
+        whenever(contratos.getById(1)).thenReturn(OData(linkedMapOf("value" to OData().mapper.writeValueAsString(contrato))))
+        whenever(classificacao.classificar(1)).thenReturn(listOf(linha(1, "400", "0").copy(DocDueDate = "20270315")))
+
+        service.emitir(1)
+        verify(downPayments).createAdiantamentoBycontrato(any(), eq(0), eq(BigDecimal("600.00")), eq(LocalDate.parse("2027-03-15")), any())
+        assertEquals("2027-03-15", service.previa(1).adiantamentos.single().vencimento)
+    }
+
+    @Test
+    fun `dataSap aceita os dois formatos`() {
+        assertEquals(LocalDate.parse("2027-03-15"), dataSap("20270315"))
+        assertEquals(LocalDate.parse("2027-03-15"), dataSap("2027-03-15T00:00:00"))
+        assertEquals(LocalDate.parse("2027-03-15"), dataSap(" 2027-03-15 "))
+    }
 }

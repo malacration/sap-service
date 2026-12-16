@@ -12,7 +12,13 @@ data class SnapshotCandidatoVinculo(
     val contratoAtual: Int?, val devolvido: Boolean, val apropriado: BigDecimal,
     val parcelas: Int, val naoQuitadas: Int, val parcelasInvalidas: Int, val pagoParcelas: BigDecimal,
     val conciliacoes: Int, val outrasConciliacoes: Int, val outroPedidoAberto: Boolean,
+    val transId: Int? = null, val lancamentoExiste: Boolean = false,
 ) {
+    /** Same paid rule as [avaliarCandidatoVinculo]; feeds the DownPaymentType fallback evidence. */
+    fun quitado(): Boolean = pago >= total - BigDecimal("0.01") && parcelas > 0 && naoQuitadas == 0 && parcelasInvalidas == 0
+
+    fun evidenciaFatura(): EvidenciaFaturaAdiantamento = EvidenciaFaturaAdiantamento(transId, lancamentoExiste, quitado())
+
     fun candidato(tipoEhFatura: Boolean): CandidatoVinculo = CandidatoVinculo(
         docEntry, cliente, filial, tipoEhFatura, cancelado, devolvido, total, pago,
         parcelas > 0 && naoQuitadas == 0 && parcelasInvalidas == 0, apropriado, outrasConciliacoes > 0,
@@ -48,5 +54,6 @@ internal fun snapshotCandidato(row: Map<String, Any?>): SnapshotCandidatoVinculo
         numero("DocTotal"), numero("PaidToDate"), numero("Pago"), cancelado, aberto,
         row["CtlAccount"]?.toString().orEmpty(), opcionalInteiro("U_venda_futura"), inteiro("Devolvido") != 0,
         numero("Apropriado"), inteiro("Parcelas"), inteiro("NaoQuitadas"), inteiro("ParcelasInvalidas"), numero("PagoParcelas"),
-        inteiro("Conciliacoes"), inteiro("OutrasConciliacoes"), outroPedidoAberto)
+        inteiro("Conciliacoes"), inteiro("OutrasConciliacoes"), outroPedidoAberto,
+        opcionalInteiro("TransId"), row["LancamentoExiste"]?.toString()?.trim()?.toBigDecimal()?.intValueExact() == 1)
 }

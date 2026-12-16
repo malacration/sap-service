@@ -4,7 +4,6 @@ import br.andrew.sap.model.self.vendafutura.Contrato
 import br.andrew.sap.services.documents.DownPaymentService
 import org.springframework.stereotype.Service
 import java.math.BigDecimal
-import java.time.LocalDate
 
 data class AdiantamentoEmissaoResumo(
     val docEntry: Int,
@@ -23,7 +22,7 @@ data class PreviaEmissaoAdiantamento(
 
 fun previaEmissao(total: BigDecimal, adiantamentos: List<AdiantamentoContrato>): PreviaEmissaoAdiantamento {
     val linhas = adiantamentos.map {
-        AdiantamentoEmissaoResumo(it.DocEntry, it.DocNum, it.DocDueDate, it.DocTotal, it.classe(), it.valorConsiderado())
+        AdiantamentoEmissaoResumo(it.DocEntry, it.DocNum, it.vencimento().toString(), it.DocTotal, it.classe(), it.valorConsiderado())
     }
     return PreviaEmissaoAdiantamento(total, total - linhas.sumOf { it.valorConsiderado }, linhas)
 }
@@ -47,7 +46,7 @@ class EmissaoAdiantamentoVendaFuturaService(
         require(saldo > BigDecimal("0.01")) { "O contrato nao possui saldo para gerar adiantamentos" }
         val vencimento = lista.firstOrNull {
             it.classe() != ClasseAdiantamento.CANCELADO && it.classe() != ClasseAdiantamento.DEVOLVIDO
-        }?.DocDueDate?.let { LocalDate.parse(it.take(10)) }
+        }?.vencimento()
         adiantamentos.createAdiantamentoBycontrato(contrato, 0, saldo, vencimento, verificar)
     }
 }

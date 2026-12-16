@@ -5,7 +5,8 @@ WITH "Candidatos" AS (
     WHERE C."DocEntry" = :contrato
 )
 SELECT D."DocEntry", D."DocNum", D."DocDate", D."CardCode", D."BPLId", D."DocTotal",
-       D."PaidToDate", D."CANCELED", D."DocStatus", D."CtlAccount", D."U_venda_futura",
+       D."PaidToDate", D."CANCELED", D."DocStatus", D."CtlAccount", D."U_venda_futura", D."TransId",
+       CASE WHEN J."TransId" IS NULL THEN 0 ELSE 1 END AS "LancamentoExiste",
        D."U_TX_DocTypeRef", D."U_TX_DocEntryRef", P."DocStatus" AS "PedidoStatus",
        P."CANCELED" AS "PedidoCancelado", D."PedidoContrato",
        COALESCE(PG."Pago", 0) AS "Pago", COALESCE(PG."PagamentosInvalidos", 0) AS "PagamentosInvalidos", COALESCE(A."Apropriado", 0) AS "Apropriado", COALESCE(A."ApropriacoesInvalidas", 0) AS "ApropriacoesInvalidas",
@@ -14,6 +15,7 @@ SELECT D."DocEntry", D."DocNum", D."DocDate", D."CardCode", D."BPLId", D."DocTot
        COALESCE(RC."Conciliacoes", 0) AS "Conciliacoes", COALESCE(RC."OutrasConciliacoes", 0) AS "OutrasConciliacoes",
        CASE WHEN DV."BaseEntry" IS NULL THEN 0 ELSE 1 END AS "Devolvido"
 FROM "Candidatos" D
+LEFT JOIN "OJDT" J ON J."TransId" = D."TransId"
 LEFT JOIN "ORDR" P ON D."U_TX_DocTypeRef" = 17 AND P."DocEntry" = D."U_TX_DocEntryRef"
 LEFT JOIN (
     SELECT L."DocEntry", SUM(L."SumApplied") AS "Pago",

@@ -5,6 +5,8 @@ import br.andrew.sap.services.abstracts.SqlQueriesService
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import org.springframework.stereotype.Service
 import java.math.BigDecimal
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 
 enum class ClasseAdiantamento { CANCELADO, DEVOLVIDO, APROPRIADO, PAGO, PARCIAL, ABERTO }
 
@@ -35,11 +37,21 @@ data class AdiantamentoContrato(
         else -> ClasseAdiantamento.ABERTO
     }
 
+    /** SQLQueries may return the date as yyyyMMdd or as an ISO date-time. */
+    fun vencimento(): LocalDate = dataSap(DocDueDate)
+
     fun valorConsiderado(): BigDecimal = when (classe()) {
         ClasseAdiantamento.CANCELADO -> BigDecimal.ZERO
         ClasseAdiantamento.DEVOLVIDO -> Pago
         else -> DocTotal
     }
+}
+
+/** Accepts both yyyyMMdd (SQLQueries) and ISO yyyy-MM-dd[...] (Service Layer / sap-odbc). */
+fun dataSap(valor: String): LocalDate {
+    val v = valor.trim()
+    return if (v.length >= 8 && v.take(8).all { it.isDigit() }) LocalDate.parse(v.take(8), DateTimeFormatter.BASIC_ISO_DATE)
+    else LocalDate.parse(v.take(10))
 }
 
 @Service
