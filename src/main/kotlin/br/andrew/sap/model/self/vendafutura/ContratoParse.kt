@@ -31,6 +31,7 @@ class ContratoParse {
                 it.U_Localidade = localidade
                 it.U_RegiaoCode = regiaoCode
                 it.U_condicaoPagamento = doc.paymentGroupCode
+                it.U_tipoFrete = TipoFrete.doIncoterms(doc.incotermsEfetivo()).name
             }
         }
 

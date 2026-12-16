@@ -157,6 +157,10 @@ class LiberacaoContratoService(
                regras: Set<RegraLiberacaoContrato>): Map<RegraLiberacaoContrato, Liberacao> =
         resolver(contrato, usuario, nonces, regras).mapValues { it.value.second }
 
+    /** Liberacoes validas entre os nonces enviados, sem exigir nenhuma. Nao reserva nem consome. */
+    fun disponiveis(contrato: Int, usuario: String, nonces: List<String>?): Map<RegraLiberacaoContrato, Liberacao> =
+        validas(contrato, usuario, nonces).mapValues { it.value.second }
+
     fun faltantes(contrato: Int, usuario: String, nonces: List<String>?,
                   regras: Set<RegraLiberacaoContrato>): Set<RegraLiberacaoContrato> {
         if (regras.isEmpty()) return emptySet()

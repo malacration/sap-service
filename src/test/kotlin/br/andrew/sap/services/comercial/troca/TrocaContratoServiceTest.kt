@@ -1,0 +1,294 @@
+package br.andrew.sap.services.comercial.troca
+
+import br.andrew.sap.infrastructure.odata.OData
+import br.andrew.sap.model.sap.documents.DocumentTypes
+import br.andrew.sap.model.sap.documents.OrderSales
+import br.andrew.sap.model.sap.documents.base.AdditionalExpenses
+import br.andrew.sap.model.sap.documents.base.Document
+import br.andrew.sap.model.sap.documents.base.Product
+import br.andrew.sap.model.self.vendafutura.Contrato
+import br.andrew.sap.model.self.vendafutura.Item
+import br.andrew.sap.model.self.vendafutura.ItemTroca
+import br.andrew.sap.model.self.vendafutura.PedidoTroca
+import br.andrew.sap.model.sistema.Comissao
+import br.andrew.sap.services.batch.BatchList
+import br.andrew.sap.services.batch.BatchService
+import br.andrew.sap.services.comercial.AdiantamentoContrato
+import br.andrew.sap.services.comercial.AdiantamentoContratoService
+import br.andrew.sap.services.comercial.CondicaoPagamentoContratoService
+import br.andrew.sap.services.comercial.ContratoVendaFuturaService
+import br.andrew.sap.services.comercial.FreteContratoService
+import br.andrew.sap.services.comercial.TravaContratoVendaFutura
+import br.andrew.sap.services.documents.CreditNotesService
+import br.andrew.sap.services.documents.DownPaymentService
+import br.andrew.sap.services.documents.InvoiceService
+import br.andrew.sap.services.documents.OrdersService
+import br.andrew.sap.services.integracao.TelegramRequestService
+import br.andrew.sap.services.pricing.ComissaoService
+import br.andrew.sap.services.pricing.LimiteDescontoService
+import br.andrew.sap.services.security.TravaOtpService
+import br.andrew.sap.services.security.liberacao.InMemoryLiberacaoStore
+import br.andrew.sap.services.security.liberacao.LiberacaoContratoService
+import br.andrew.sap.services.security.liberacao.LiberacaoNecessariaException
+import br.andrew.sap.services.security.liberacao.RegraLiberacaoContrato
+import br.andrew.sap.services.security.liberacao.Solicitante
+import br.andrew.sap.services.stock.ItemsService
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
+import org.springframework.beans.factory.support.StaticListableBeanFactory
+import org.springframework.data.domain.PageImpl
+import org.springframework.data.redis.core.StringRedisTemplate
+import java.math.BigDecimal
+import java.time.Clock
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+
+class TrocaContratoServiceTest {
+
+    private val contratoService = mock<ContratoVendaFuturaService>()
+    private val orderService = mock<OrdersService>()
+    private val invoiceService = mock<InvoiceService>()
+    private val creditNotesService = mock<CreditNotesService>()
+    private val itemService = mock<ItemsService>()
+    private val comissaoService = mock<ComissaoService>()
+    private val freteService = mock<FreteContratoService>()
+    private val condicao = mock<CondicaoPagamentoContratoService>()
+    private val adiantamentos = mock<DownPaymentService>()
+    private val classificacao = mock<AdiantamentoContratoService>()
+    private val batch = mock<BatchService>()
+    private val otp = TravaOtpService("segredo", 120, 6)
+    private val store = InMemoryLiberacaoStore()
+    private val liberacao = LiberacaoContratoService(store, otp, mock<TelegramRequestService>(), 30, 5, 5, 10, 60)
+    private val trava = TravaContratoVendaFutura(StaticListableBeanFactory().getBeanProvider(StringRedisTemplate::class.java))
+    private val service = TrocaContratoService(contratoService, orderService, invoiceService, creditNotesService, itemService,
+        comissaoService, freteService, condicao, adiantamentos, classificacao, liberacao, trava, batch,
+        DescontoTrocaService(LimiteDescontoService(comissaoService))).also {
+        it.clock = Clock.fixed(Instant.parse("2026-12-16T15:00:00Z"), ZoneId.of("America/Porto_Velho"))
+    }
+    private val vendedor = Solicitante("V1", "Vendedor")
+
+    init {
+        whenever(orderService.getByContrato(any<Contrato>(), any())).doReturn(PageImpl(listOf()))
+        whenever(invoiceService.getAll(any<Class<Document>>(), any())).doReturn(listOf())
+        whenever(creditNotesService.getAll(any<Class<Document>>(), any())).doReturn(listOf())
+        whenever(comissaoService.getByIdTabela(any())).doReturn(Comissao("1", 5.0).also { it.U_desconto = 12.0 })
+        whenever(itemService.getPriceBase(any<String>(), any())).doReturn(53.0)
+        whenever(classificacao.classificar(any())).doReturn(listOf())
+        whenever(adiantamentos.adiantamentosVendaFuturaWithoutSave(any(), any(), anyOrNull())).thenAnswer {
+            val p = it.getArgument<br.andrew.sap.model.payment.PaymentDueDates>(1)
+            Document("C0001", p.dueDate.toString(), listOf(Product("ADT", p.value.toString(), "1", 0)), "2")
+        }
+        whenever(adiantamentos.devolucaoAdiantamentoVendaFutura(any())).thenAnswer {
+            br.andrew.sap.model.sap.documents.CreditNotes(it.getArgument<Document>(0))
+        }
+        whenever(freteService.freteUnitario(any(), any(), any())).thenAnswer {
+            FreteTabela("FABRICA", 36, 322.0, 200, 6.35, 1.0, it.getArgument(2), 50, BigDecimal("21.4470"))
+        }
+    }
+
+    private fun contrato(qtd: Double = 400.0, frete: Double = 2880.0, tipo: String? = "ENTREGA") =
+        Contrato(79769, "C0001", mutableListOf(Item("A", "Racao", 52.91, qtd, 53.0, 0.0, 1.0, "SC").also { it.LineId = 0 }),
+            1, "Cliente", 2, frete).also {
+            it.DocEntry = 658
+            it.U_Localidade = 36
+            it.U_tipoFrete = tipo
+            it.U_condicaoPagamento = 1
+        }
+
+    private fun carrega(c: Contrato) {
+        whenever(contratoService.getById("658")).doReturn(OData(linkedMapOf("value" to OData().mapper.writeValueAsString(c))))
+    }
+
+    private fun produto(qtd: Double, desconto: Double = 0.0) = Product("B", qtd.toString(), "53.0", 0).also {
+        it.ItemDescription = "Racao B"; it.MeasureUnit = "SC"; it.PriceList = 1
+        it.U_preco_negociado = 53.0; it.DiscountPercent = desconto
+    }
+
+    private fun boleto(docEntry: Int, total: String, venc: String, pago: String = "0") =
+        AdiantamentoContrato(docEntry, docEntry, venc, BigDecimal(total), "N", "O", BigDecimal(pago), BigDecimal.ZERO, 0)
+
+    private fun nonce(regra: RegraLiberacaoContrato, vencimento: LocalDate? = null): String {
+        val janela = otp.janelaAtual()
+        liberacao.registrarEmissao(regra, 658, janela, Solicitante("L", "Liberador"), vencimento = vencimento)
+        return liberacao.trocarCodigo(658, regra.name, otp.gerar(regra.name, janela, "658"), vendedor).nonce
+    }
+
+    @Test
+    fun `1 sai e 17 entram - cobra frete so de 16 e o complementar mantem o vencimento do boleto`() {
+        carrega(contrato())
+        whenever(classificacao.classificar(658)).doReturn(listOf(boleto(6808, "23082.24", "20270126")))
+
+        val previa = service.previa(PedidoTroca("658", listOf(ItemTroca("A", 1.0, 52.91)), listOf(produto(17.0))), vendedor)
+
+        assertTrue(previa.erros.isEmpty(), previa.erros.toString())
+        assertEquals(0, BigDecimal("16").compareTo(previa.freteAdicionado!!.quantidade))
+        assertEquals(BigDecimal("343.15"), previa.diferencaFrete)
+        assertEquals(BigDecimal("3223.15"), previa.freteNovo)
+        assertEquals(previa.diferencaProdutos.add(previa.diferencaFrete), previa.diferencaTotal)
+        assertEquals("2027-01-26", previa.boletosEmitir.single().vencimento)
+        assertTrue(previa.podeConfirmar)
+        verify(freteService).freteUnitario(2, 36, 416.0)
+    }
+
+    @Test
+    fun `troca so de entrada e permitida`() {
+        carrega(contrato())
+        val previa = service.previa(PedidoTroca("658", listOf(), listOf(produto(10.0))), vendedor)
+        assertTrue(previa.erros.isEmpty(), previa.erros.toString())
+        assertEquals(0, BigDecimal("10").compareTo(previa.quantidadeAdicionada))
+    }
+
+    @Test
+    fun `remocao abate pelo residual e devolve so boleto em aberto sem pagamento`() {
+        carrega(contrato(qtd = 30.0, frete = 180.0))
+        whenever(classificacao.classificar(658)).doReturn(listOf(
+            boleto(1, "500", "20270110", pago = "100"),
+            boleto(2, "300", "20270105"),
+            boleto(3, "400", "20270101")))
+        whenever(adiantamentos.getByContratoVendaFutura(any(), any())).doReturn(listOf(1, 2, 3).map { id ->
+            Document("C0001", "2027-01-01", listOf(), "2").also { it.docEntry = id }
+        })
+
+        val previa = service.previa(PedidoTroca("658", listOf(ItemTroca("A", 10.0, 52.91)), listOf()), vendedor)
+
+        assertTrue(previa.erros.isEmpty(), previa.erros.toString())
+        assertEquals(BigDecimal("120.00"), previa.freteNovo)
+        // abatimento 529,10 + 60 = 589,10: devolve o 2 (300) e o 3 (400), nunca o 1 (parcialmente pago)
+        assertEquals(listOf(2, 3), previa.boletosCancelar.map { it.docEntry })
+        val residual = previa.boletosEmitir.single()
+        assertEquals(BigDecimal("110.90"), residual.valor)
+        assertEquals("2027-01-01", residual.vencimento, "menor vencimento entre os devolvidos, sem renovar")
+    }
+
+    @Test
+    fun `nao remove quantidade ja entregue`() {
+        carrega(contrato(qtd = 30.0, frete = 180.0))
+        val entrega = Document("C0001", null, listOf(Product("A", "25", "1", 0)), "2").also {
+            it.docObjectCode = DocumentTypes.oInvoices; it.U_entrega_vf = 1
+            it.documentAdditionalExpenses = mutableListOf(AdditionalExpenses.frete(150.0))
+        }
+        whenever(invoiceService.getAll(any<Class<Document>>(), any())).doReturn(listOf(entrega))
+
+        val previa = service.previa(PedidoTroca("658", listOf(ItemTroca("A", 10.0, 52.91)), listOf()), vendedor)
+
+        assertTrue(previa.erros.any { it.contains("ja foram entregues 25") }, previa.erros.toString())
+        assertFalse(previa.podeConfirmar)
+    }
+
+    @Test
+    fun `contrato inadimplente exige liberacao e nao grava sem ela`() {
+        carrega(contrato())
+        whenever(contratoService.temTituloVencidoNoContrato("C0001", 658)).doReturn(true)
+
+        val pedido = PedidoTroca("658", listOf(), listOf(produto(10.0)))
+        val previa = service.previa(pedido, vendedor)
+        assertEquals(listOf("INADIMPLENCIA_CONTRATO"), previa.liberacoesFaltantes)
+        assertFalse(previa.podeConfirmar)
+
+        assertThrows<LiberacaoNecessariaException> { service.executar(pedido, vendedor) }
+        verify(batch, never()).run(any<BatchList>())
+    }
+
+    @Test
+    fun `boleto substituido ja vencido nunca vira hoje + 5 - usa o vencimento da liberacao e guarda o original`() {
+        carrega(contrato(qtd = 30.0, frete = 180.0))
+        whenever(classificacao.classificar(658)).doReturn(listOf(boleto(5336, "2385", "20261206")))
+        whenever(adiantamentos.getByContratoVendaFutura(any(), any())).doReturn(listOf(
+            Document("C0001", "2026-12-06", listOf(), "2").also { it.docEntry = 5336 }))
+        val pedido = PedidoTroca("658", listOf(ItemTroca("A", 10.0, 52.91)), listOf())
+
+        val semLiberacao = service.previa(pedido, vendedor)
+        assertEquals(listOf("INADIMPLENCIA_CONTRATO"), semLiberacao.liberacoesFaltantes)
+        assertNull(semLiberacao.boletosEmitir.single().vencimento)
+
+        val n = nonce(RegraLiberacaoContrato.INADIMPLENCIA_CONTRATO, LocalDate.of(2026, 12, 30))
+        val comLiberacao = service.previa(PedidoTroca("658", pedido.itemSaida, listOf(), liberacoes = listOf(n)), vendedor)
+        assertTrue(comLiberacao.podeConfirmar, comLiberacao.toString())
+        assertEquals("2026-12-30", comLiberacao.boletosEmitir.single().vencimento)
+        assertEquals("2026-12-06", comLiberacao.boletosEmitir.single().vencimentoOriginal)
+    }
+
+    @Test
+    fun `frete digitado exige a liberacao, que e consumida so depois da gravacao`() {
+        carrega(contrato())
+        val sem = service.previa(PedidoTroca("658", listOf(), listOf(produto(10.0)), freteManualPorUnidade = 1.0), vendedor)
+        assertEquals(listOf("FRETE_TROCA"), sem.liberacoesFaltantes)
+        verify(freteService, never()).freteUnitario(any(), any(), any())
+
+        val n = nonce(RegraLiberacaoContrato.FRETE_TROCA)
+        val pedido = PedidoTroca("658", listOf(), listOf(produto(10.0)), liberacoes = listOf(n), freteManualPorUnidade = 1.0)
+        service.executar(pedido, vendedor)
+
+        val enviado = argumentCaptor<BatchList>()
+        verify(batch).run(enviado.capture())
+        assertTrue(store.nonces.isEmpty(), "uso unico")
+        assertThrows<LiberacaoNecessariaException> { service.executar(pedido, vendedor) }
+    }
+
+    @Test
+    fun `falha no SAP nao consome a liberacao`() {
+        carrega(contrato())
+        whenever(batch.run(any<BatchList>())).thenThrow(RuntimeException("SAP recusou"))
+        val n = nonce(RegraLiberacaoContrato.FRETE_TROCA)
+        val pedido = PedidoTroca("658", listOf(), listOf(produto(10.0)), liberacoes = listOf(n), freteManualPorUnidade = 1.0)
+
+        assertThrows<RuntimeException> { service.executar(pedido, vendedor) }
+        assertEquals(1, store.nonces.size)
+    }
+
+    @Test
+    fun `desconto acima do limite da comissao exige liberacao de desconto`() {
+        carrega(contrato())
+        val previa = service.previa(PedidoTroca("658", listOf(), listOf(produto(10.0, desconto = 17.0))), vendedor)
+        assertEquals(listOf("DESCONTO_CONTRATO"), previa.liberacoesFaltantes)
+        assertTrue(previa.avisos.any { it.contains("17.00%") && it.contains("12.00%") }, previa.avisos.toString())
+    }
+
+    @Test
+    fun `retirada nao calcula frete nem consulta regiao`() {
+        carrega(contrato(frete = 0.0, tipo = "RETIRADA"))
+        val previa = service.previa(PedidoTroca("658", listOf(), listOf(produto(10.0))), vendedor)
+        assertTrue(previa.erros.isEmpty(), previa.erros.toString())
+        assertEquals(BigDecimal("0.00"), previa.freteNovo)
+        verify(freteService, never()).freteUnitario(any(), any(), any())
+    }
+
+    @Test
+    fun `contrato antigo resolve o tipo pelo Incoterms do pedido de origem`() {
+        carrega(contrato(tipo = null))
+        val pedido = OrderSales("C0001", "2026-10-08", listOf()).also { it.Incoterms = 9 }
+        whenever(orderService.getById(79769)).doReturn(OData(linkedMapOf("value" to OData().mapper.writeValueAsString(pedido))))
+
+        val previa = service.previa(PedidoTroca("658", listOf(), listOf(produto(10.0))), vendedor)
+
+        assertEquals("RETIRADA", previa.tipoFrete)
+        assertTrue(previa.erros.any { it.contains("retirada com valor de frete") }, previa.erros.toString())
+    }
+
+    @Test
+    fun `entrega com frete zero e bloqueada`() {
+        carrega(contrato(frete = 0.0))
+        val previa = service.previa(PedidoTroca("658", listOf(), listOf(produto(10.0))), vendedor)
+        assertTrue(previa.erros.any { it.contains("Contrato de entrega sem valor de frete") })
+        assertThrows<IllegalStateException> { service.executar(PedidoTroca("658", listOf(), listOf(produto(10.0))), vendedor) }
+    }
+
+    @Test
+    fun `data das SQLQueries sem separador e aceita`() {
+        assertEquals(LocalDate.of(2027, 1, 26), service.data("20270126"))
+        assertEquals(LocalDate.of(2027, 1, 26), service.data("2027-01-26T00:00:00Z"))
+    }
+}

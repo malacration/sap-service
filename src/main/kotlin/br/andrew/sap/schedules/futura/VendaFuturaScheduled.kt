@@ -10,6 +10,7 @@ import br.andrew.sap.model.sap.documents.base.Document
 import br.andrew.sap.model.sap.partner.AddresType
 import br.andrew.sap.model.self.vendafutura.ContratoParse
 import br.andrew.sap.services.security.AuthService
+import br.andrew.sap.services.comercial.AvisoTipoFreteContratoService
 import br.andrew.sap.services.comercial.ContratoVendaFuturaService
 import br.andrew.sap.services.comercial.FreteContratoService
 import br.andrew.sap.services.abstracts.SqlQueriesService
@@ -50,6 +51,7 @@ class VendaFuturaScheduled(
     val bankplus : BankPlusService,
     val orderService : OrdersService,
     val freteContratoService : FreteContratoService,
+    val avisoTipoFrete : AvisoTipoFreteContratoService,
     @Value("\${venda-futura.utilizacao:-1}") val idUtilizacao : Long,
     @Value("\${venda-futura.filiais:-2}") val filiais : List<Int>,
     @Value("\${venda-futura.carencia:7}") val carenciaDias : Int,
@@ -70,7 +72,8 @@ class VendaFuturaScheduled(
             orderService.get(Filter("DocEntry",it.DocEntry!!,Condicao.EQUAL))
                 .tryGetValues<Document>().forEach { order ->
                     val (localidade, regiao) = destinoDoPedido(order)
-                    contratoService.saveOnly(ContratoParse.parse(order, localidade, regiao))
+                    val contrato = contratoService.saveOnly(ContratoParse.parse(order, localidade, regiao))
+                    avisoTipoFrete.avisar(contrato)
                     orderService.close(order.docEntry.toString())
                 }
             }}

@@ -104,6 +104,8 @@ open class Document(val CardCode : String,
     var U_assinatura : String = "0"
     var U_rd_station : String? = null
     var U_venda_futura: Int? = null
+    /** Vencimento do boleto vencido que a troca de venda futura substituiu (yyyy-MM-dd). */
+    var U_vencimento_original: String? = null
     var U_entrega_vf: Int = 0
     var U_vf_estornada: Int = 0
     var U_legado_vf : String = "0"

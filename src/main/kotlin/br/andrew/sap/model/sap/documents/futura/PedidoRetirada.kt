@@ -1,5 +1,7 @@
 package br.andrew.sap.model.sap.documents.futura
 
+import br.andrew.sap.services.comercial.troca.FreteResidualContrato
+
 import br.andrew.sap.model.sap.documents.DocumentTypes
 import br.andrew.sap.model.sap.documents.Quotation
 import br.andrew.sap.model.sap.documents.base.Document
@@ -89,32 +91,11 @@ class PedidoRetirada(
     fun freteResidual(contrato: Contrato, quantidadeRetirada: BigDecimal, entregasFaturadas: List<Document>): Double? {
         if(contrato.U_valorFrete <= 0)
             return null
-
-        // Devolucao de adiantamento tem so linhas com BaseType 203. Em producao (24/11/2026): 799 notas de
-        // credito com linha base-203, todas puras, nenhuma mista, e nenhuma nota de saida com base-203.
-        // O filtro e por DOCUMENTO para casar com a SBO_SP_VALIDACAO_VENDA_FUTURA (NOT EXISTS em RIN1
-        // BaseType = 203, sap-sql-sovis#241). Se surgirem devolucoes mistas, SP e filtro devem passar
-        // a ser por linha juntos.
-        val entregas = entregasFaturadas.filter { doc ->
-            doc.DocumentLines.none { it.BaseType == DocumentTypes.oDownPayments.value }
-        }
-        val freteJaFaturado = entregas.fold(BigDecimal.ZERO) { acc, doc ->
-            acc.plus(doc.freteDespesaAdicional().multiply(BigDecimal(doc.sinalNoContrato())))
-        }
-        val quantidadeJaFaturada = entregas.fold(BigDecimal.ZERO) { acc, doc ->
-            acc.plus(doc.quantidadeProdutos().multiply(BigDecimal(doc.sinalNoContrato())))
-        }
-
-        val freteResidual = BigDecimal(contrato.U_valorFrete.toString()).minus(freteJaFaturado)
-        val quantidadeResidual = BigDecimal(contrato.quantidadeTotal().toString()).minus(quantidadeJaFaturada)
-
-        if(freteResidual.signum() <= 0 || quantidadeResidual.signum() <= 0)
-            return null
-
-        return freteResidual
-            .multiply(quantidadeRetirada)
-            .divide(quantidadeResidual, 2, RoundingMode.HALF_DOWN)
-            .toDouble()
+        // Mesma base que a troca usa para abater frete (FreteResidualContrato). Devolucao de
+        // adiantamento (base 203) fica de fora la, por documento, como na SBO_SP_VALIDACAO_VENDA_FUTURA.
+        return FreteResidualContrato.saldo(contrato.U_valorFrete, contrato.quantidadeTotal(), entregasFaturadas)
+            .freteDe(quantidadeRetirada)
+            ?.toDouble()
     }
 
     fun parse(itemContrato: Item, usage :Int, lineOriginal : DocumentLines?): DocumentLines {

@@ -110,6 +110,9 @@ class ContratoVendaFuturaService(restTemplate: RestTemplate,
      * Verifica a inadimplencia somente nos titulos gerados pelo contrato informado. Titulos
      * vencidos de outros contratos ou de outras vendas do mesmo cliente nao bloqueiam a retirada.
      * A carencia de tres dias e a mesma usada pela regra geral de autorizacao de vendas.
+     *
+     * A v2 da view usa o U_vencimento_original do boleto quando existe: a troca liberada por
+     * inadimplencia emite o boleto novo com outro vencimento, mas o atraso original continua valendo.
      */
     fun temTituloVencidoNoContrato(cardCode: String, idContrato: Int): Boolean {
         if (!bloqueioRetiradaInadimplencia || cardCode.isBlank())
@@ -121,7 +124,7 @@ class ContratoVendaFuturaService(restTemplate: RestTemplate,
             Parameter("dataLimite", "'${LocalDate.now().minusDays(3)}'")
         )
         val resultado = sqlQueriesService
-            .execute("cliente-em-atraso-venda-futura.sql", parametros)
+            .execute(VIEW_TITULO_VENCIDO_CONTRATO, parametros)
             ?.tryGetValues<TituloVencidoDto>()
             ?: throw Exception("Não foi possível validar a inadimplência do contrato $idContrato.")
         return resultado.isNotEmpty()
@@ -180,3 +183,6 @@ class ContratoCabecalho(
     val OrderDocNum : String?,
     val Bplname : String?
 )
+
+/** v2: mesmos parametros da v1, mas considera o vencimento original do boleto reemitido pela troca. */
+const val VIEW_TITULO_VENCIDO_CONTRATO = "cliente-em-atraso-venda-futura-v2.sql"

@@ -5,7 +5,6 @@ import br.andrew.sap.model.sap.documents.DocumentTypes
 import br.andrew.sap.model.sap.documents.base.Document
 import br.andrew.sap.services.stock.ItemsService
 import br.andrew.sap.services.batch.BatchId
-import br.andrew.sap.services.comercial.FreteContratoService
 import br.andrew.sap.services.pricing.ComissaoService
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonInclude
@@ -29,7 +28,7 @@ class Contrato(
     val U_vendedor : Int,
     val U_cardName : String,
     val U_filial  : Int,
-    //var, nao val: a troca recalcula o frete pela regiao vigente (ver troca())
+    //var, nao val: a troca ajusta o frete pela quantidade liquida (ver TrocaContratoService)
     var U_valorFrete  : Double = 0.0,
     dataCriacao : Date = Date()
 ): BatchId {
@@ -62,6 +61,13 @@ class Contrato(
     @JsonProperty("U_status")
     var U_status : Status = Status.aberto
 
+    /**
+     * ENTREGA, RETIRADA ou INDEFINIDO (TipoFrete), a partir do Incoterms do pedido de origem.
+     * Nulo em contrato anterior ao campo: a troca resolve pelo pedido e grava no PUT dela.
+     */
+    @JsonProperty("U_tipoFrete")
+    var U_tipoFrete : String? = null
+
     @JsonProperty("U_valorProdutos")
     var U_valorProdutos : Double = 0.0
         get() {
@@ -81,37 +87,32 @@ class Contrato(
     }
 
     /**
-     * Troca produtos ainda nao retirados por outros, devolvendo a diferenca de valor que o
-     * chamador usa para ajustar os adiantamentos.
+     * Troca produtos ainda nao retirados por outros e devolve a diferenca de valor dos PRODUTOS.
      *
-     * O frete E recalculado aqui. Antes nao era: total() soma U_valorFrete, entao ele aparecia
-     * nos dois lados da subtracao e se cancelava - trocar 20 itens de A por 5 de B mudava a
-     * quantidade (e portanto o frete devido) sem que o contrato registrasse nada.
+     * O frete nao e tocado aqui: ele e ajustado pela quantidade liquida da troca em
+     * TrocaContratoService (remocao pelo frete residual por unidade, adicao pela tabela vigente ou
+     * por valor liberado). A troca nunca recalcula o frete do contrato inteiro.
      *
-     * O recalculo usa a regiao VIGENTE da filial e a tabela de preco de agora, nao a da
-     * assinatura: o preco do frete pode ter mudado entre as duas datas, e a troca e o momento
-     * certo de o contrato absorver isso. Fora da troca nada revaloriza sozinho.
-     *
-     * @param freteContratoService nulo so em teste que nao exercita frete; em producao sempre vem.
+     * Quantidade ja entregue e validada antes (TrocaContratoService); aqui so o limite contratado.
      */
-    fun troca(pedidoTroca: PedidoTroca, itemService: ItemsService, comissaoService: ComissaoService,
-              freteContratoService: FreteContratoService? = null): BigDecimal {
-        val valorOriginal = total()
-        pedidoTroca.itemSaida.forEach { saida ->
-            itens.firstOrNull { it.U_itemCode == saida.itemCode && it.U_quantity < saida.quantidade }?.also{
+    fun troca(pedidoTroca: PedidoTroca, itemService: ItemsService, comissaoService: ComissaoService): BigDecimal {
+        val valorOriginal = totalProdutos()
+        pedidoTroca.itemSaida.groupBy { it.itemCode }.forEach { (itemCode, saidas) ->
+            var restante = saidas.sumOf { it.quantidade }
+            val linhas = itens.filter { it.U_itemCode == itemCode }
+            if (linhas.sumOf { it.U_quantity } + 0.0001 < restante)
                 throw Exception("Nao e possivel trocar uma quantidade superior ao contrato")
+            linhas.forEach { linha ->
+                if (restante <= 0.0) return@forEach
+                val retirar = minOf(linha.U_quantity, restante)
+                linha.U_quantity -= retirar
+                restante -= retirar
             }
-
-            itens.removeIf { it.U_itemCode == saida.itemCode && it.U_quantity == saida.quantidade }
-
-            itens.firstOrNull { it.U_itemCode == saida.itemCode && it.U_quantity > saida.quantidade }?.also {
-                it.U_quantity -= saida.quantidade
-            }
+            itens.removeIf { it.U_itemCode == itemCode && it.U_quantity <= 0.0001 }
         }
 
         val tableaEx = Exception("IdTabela nao pode ser nulo")
         pedidoTroca.itemRecebido.forEach { item ->
-            //TODO pegar o desconto que o vendedor aplicou e aplicar aqui!
             itens.add(ContratoParse.parse(
                 item.aplicaBase(0.0,item.PriceList ?: throw tableaEx,comissaoService.getByIdTabela(item.PriceList!!))
                     .atualizaPrecoBase(itemService).also {
@@ -119,30 +120,7 @@ class Contrato(
                     }
             ))
         }
-        recalculaFrete(freteContratoService)
-
-        val valorFinal = total()
-        return valorFinal.minus(valorOriginal)
-    }
-
-    /**
-     * Refaz o U_valorFrete pela regiao vigente da filial, para a nova quantidade de itens.
-     *
-     * Contrato sem frete (U_valorFrete zero) foi negociado assim e continua assim: recalcular
-     * passaria a cobrar frete que nao estava no contrato, mesmo com U_Localidade preenchida.
-     *
-     * Contrato legado (sem U_Localidade) nao tem destino registrado, entao nao ha o que
-     * calcular - o chamador ja resolve a localidade antes de chegar aqui quando ha frete.
-     *
-     * Falha em qualquer etapa aborta a troca inteira, de proposito: o /troca roda tudo num
-     * BatchList, entao nada e gravado pela metade, e frete que nao pode ser calculado e cadastro
-     * faltando, nao caso a ignorar.
-     */
-    private fun recalculaFrete(freteContratoService: FreteContratoService?) {
-        if(U_valorFrete == 0.0) return
-        val localidade = U_Localidade ?: return
-        val servico = freteContratoService ?: return
-        U_valorFrete = servico.calcula(U_filial, localidade, quantidadeTotal())
+        return totalProdutos().minus(valorOriginal)
     }
 
     /** Base do frete: a formula da regiao multiplica pela quantidade de itens, nao pelo valor. */
@@ -223,6 +201,7 @@ class Contrato(
                 "U_RegiaoCode",
                 "U_condicaoPagamento",
                 "U_status",
+                "U_tipoFrete",
                 "DocNum",
                 "DocEntry",
                 "Series",

@@ -1,0 +1,425 @@
+package br.andrew.sap.services.comercial.troca
+
+import br.andrew.sap.infrastructure.odata.Condicao
+import br.andrew.sap.infrastructure.odata.Filter
+import br.andrew.sap.infrastructure.odata.Predicate
+import br.andrew.sap.model.enums.Cancelled
+import br.andrew.sap.model.payment.PaymentDueDates
+import br.andrew.sap.model.sap.documents.DownPaymentUnsetVendaFutura
+import br.andrew.sap.model.sap.documents.OrderSales
+import br.andrew.sap.model.sap.documents.base.Document
+import br.andrew.sap.model.sap.partner.AddresType
+import br.andrew.sap.model.self.vendafutura.Contrato
+import br.andrew.sap.model.self.vendafutura.PedidoTroca
+import br.andrew.sap.model.self.vendafutura.Status
+import br.andrew.sap.model.self.vendafutura.TipoFrete
+import br.andrew.sap.services.batch.BatchList
+import br.andrew.sap.services.batch.BatchMethod
+import br.andrew.sap.services.batch.BatchResponse
+import br.andrew.sap.services.batch.BatchService
+import br.andrew.sap.services.comercial.AdiantamentoContrato
+import br.andrew.sap.services.comercial.AdiantamentoContratoService
+import br.andrew.sap.services.comercial.ClasseAdiantamento
+import br.andrew.sap.services.comercial.CondicaoPagamentoContratoService
+import br.andrew.sap.services.comercial.ContratoVendaFuturaService
+import br.andrew.sap.services.comercial.FreteContratoService
+import br.andrew.sap.services.comercial.TravaContratoVendaFutura
+import br.andrew.sap.services.documents.CreditNotesService
+import br.andrew.sap.services.documents.DownPaymentService
+import br.andrew.sap.services.documents.InvoiceService
+import br.andrew.sap.services.documents.OrdersService
+import br.andrew.sap.services.pricing.ComissaoService
+import br.andrew.sap.services.security.liberacao.Liberacao
+import br.andrew.sap.services.security.liberacao.LiberacaoContratoService
+import br.andrew.sap.services.security.liberacao.LiberacaoIndisponivelException
+import br.andrew.sap.services.security.liberacao.LiberacaoNecessariaException
+import br.andrew.sap.services.security.liberacao.RegraLiberacaoContrato
+import br.andrew.sap.services.security.liberacao.Solicitante
+import br.andrew.sap.services.stock.ItemsService
+import org.slf4j.LoggerFactory
+import org.springframework.stereotype.Service
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.time.Clock
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+
+data class BoletoTroca(
+    val docEntry: Int?,
+    val docNum: Int?,
+    val valor: BigDecimal,
+    val vencimento: String?,
+    val vencimentoOriginal: String? = null,
+)
+
+data class SaldoFreteTroca(val freteResidual: BigDecimal, val quantidadeResidual: BigDecimal, val porUnidade: BigDecimal?)
+
+/** Resultado da troca sem gravar: o que a tela mostra antes de confirmar e o que o POST grava. */
+data class PreviaTroca(
+    val contrato: Int,
+    val tipoFrete: String,
+    val quantidadeAtual: BigDecimal,
+    val quantidadeNova: BigDecimal,
+    val quantidadeAdicionada: BigDecimal,
+    val quantidadeRemovida: BigDecimal,
+    val produtosAtual: BigDecimal,
+    val produtosNovo: BigDecimal,
+    val diferencaProdutos: BigDecimal,
+    val freteAtual: BigDecimal,
+    val freteNovo: BigDecimal,
+    val diferencaFrete: BigDecimal,
+    val saldoFrete: SaldoFreteTroca,
+    val freteRemovido: ParteFrete?,
+    val freteAdicionado: ParteFrete?,
+    /** Diferenca de produtos + diferenca de frete = valor do boleto (positivo) ou do abatimento (negativo). */
+    val diferencaTotal: BigDecimal,
+    val boletosCancelar: List<BoletoTroca>,
+    val boletosEmitir: List<BoletoTroca>,
+    val liberacoesNecessarias: List<String>,
+    val liberacoesFaltantes: List<String>,
+    val erros: List<String>,
+    val avisos: List<String>,
+) {
+    val podeConfirmar: Boolean get() = erros.isEmpty() && liberacoesFaltantes.isEmpty()
+}
+
+class PlanoTroca(
+    val contrato: Contrato,
+    val previa: PreviaTroca,
+    val regras: Set<RegraLiberacaoContrato>,
+    val batch: BatchList?,
+    val detalhes: Map<RegraLiberacaoContrato, String>,
+)
+
+/**
+ * Troca de produtos do contrato de venda futura.
+ *
+ * planejar() faz tudo sem gravar (a previa da tela usa o mesmo caminho do POST, entao o que a tela
+ * mostra e o que sera gravado). executar() trava o contrato, replaneja dentro da trava, reserva as
+ * liberacoes, grava num unico batch e so entao consome as liberacoes.
+ */
+@Service
+class TrocaContratoService(
+    private val contratoService: ContratoVendaFuturaService,
+    private val orderService: OrdersService,
+    private val invoiceService: InvoiceService,
+    private val creditNotesService: CreditNotesService,
+    private val itemService: ItemsService,
+    private val comissaoService: ComissaoService,
+    private val freteContratoService: FreteContratoService,
+    private val condicaoPagamentoContratoService: CondicaoPagamentoContratoService,
+    private val adiantamentoService: DownPaymentService,
+    private val classificacaoAdiantamentos: AdiantamentoContratoService,
+    private val liberacaoService: LiberacaoContratoService,
+    private val trava: TravaContratoVendaFutura,
+    private val batchService: BatchService,
+    private val descontoTroca: DescontoTrocaService,
+) {
+    private val log = LoggerFactory.getLogger(TrocaContratoService::class.java)
+    internal var clock: Clock = Clock.systemDefaultZone()
+
+    fun previa(pedido: PedidoTroca, solicitante: Solicitante): PreviaTroca = planejar(pedido, solicitante).previa
+
+    fun executar(pedido: PedidoTroca, solicitante: Solicitante): List<BatchResponse> {
+        val id = pedido.docEntry.trim().toIntOrNull() ?: throw IllegalArgumentException("Contrato invalido: ${pedido.docEntry}")
+        return trava.executar(id) { verificar ->
+            val plano = planejar(pedido, solicitante)
+            if (plano.previa.erros.isNotEmpty())
+                throw IllegalStateException(plano.previa.erros.joinToString(" "))
+            if (plano.previa.liberacoesFaltantes.isNotEmpty())
+                throw LiberacaoNecessariaException(plano.previa.liberacoesFaltantes.map { RegraLiberacaoContrato.exigir(it) }.toSet())
+            val batch = plano.batch ?: throw IllegalStateException("Troca sem gravacao montada")
+            liberacaoService.executar(id, solicitante, pedido.liberacoes, plano.regras, detalhes = { plano.detalhes }) { _ ->
+                verificar()
+                log.info("Enviando ao sap a troca do contrato {} (frete {} -> {}, diferenca {})",
+                    id, plano.previa.freteAtual, plano.previa.freteNovo, plano.previa.diferencaTotal)
+                batchService.run(batch)
+            }
+        }
+    }
+
+    fun planejar(pedido: PedidoTroca, solicitante: Solicitante): PlanoTroca {
+        val contrato = contratoService.getById(pedido.docEntry).tryGetValue<Contrato>()
+        val id = contrato.DocEntry ?: throw IllegalStateException("Contrato sem DocEntry")
+        val erros = mutableListOf<String>()
+        val avisos = mutableListOf<String>()
+        val regras = mutableSetOf<RegraLiberacaoContrato>()
+        val detalhes = mutableMapOf<RegraLiberacaoContrato, String>()
+
+        if (contrato.U_status != Status.aberto)
+            erros += "So contrato aberto pode ser trocado (situacao atual: ${contrato.U_status})."
+        if (pedido.itemSaida.isEmpty() && pedido.itemRecebido.isEmpty())
+            erros += "Informe os itens que saem e/ou entram na troca."
+        if (orderService.getByContrato(contrato).size > 0)
+            erros += "Existe entregas programadas para esse contrato, cancele elas para realizar a troca!"
+
+        val tipo = tipoFrete(contrato, erros)
+        val entregas = entregasFaturadas(id)
+        val saldo = FreteResidualContrato.saldo(contrato.U_valorFrete, contrato.quantidadeTotal(), entregas)
+        validaQuantidadeEntregue(contrato, pedido, entregas, erros)
+
+        if (pedido.itemRecebido.isNotEmpty())
+            capturar(erros) { condicaoPagamentoContratoService.validaPrecosDaTroca(contrato, pedido) }
+
+        val quantidadeAtual = BigDecimal(contrato.quantidadeTotal().toString())
+        val produtosAtual = contrato.totalProdutos().setScale(2, RoundingMode.HALF_UP)
+        val freteAtual = BigDecimal(contrato.U_valorFrete.toString()).setScale(2, RoundingMode.HALF_UP)
+        val totalAtual = contrato.total()
+        val adicionada = pedido.itemRecebido.fold(BigDecimal.ZERO) { acc, it -> acc.add(BigDecimal(it.Quantity.replace(',', '.'))) }
+        val removida = pedido.itemSaida.fold(BigDecimal.ZERO) { acc, it -> acc.add(BigDecimal(it.quantidade.toString())) }
+
+        val descontos = descontoTroca.verificar(contrato, pedido)
+        if (descontos.acimaDoLimite.isNotEmpty()) regras += RegraLiberacaoContrato.DESCONTO_CONTRATO
+
+        capturar(erros) { contrato.troca(pedido, itemService, comissaoService) }
+
+        val frete = FreteTroca.calcular(EntradaFreteTroca(
+            tipo = tipo,
+            freteAtual = freteAtual,
+            quantidadeAtual = quantidadeAtual,
+            quantidadeAdicionada = adicionada,
+            quantidadeRemovida = removida,
+            saldo = saldo,
+            freteManualPorUnidade = pedido.freteManualPorUnidade?.let { BigDecimal(it.toString()) },
+            tabela = { referencia -> freteContratoService.freteUnitario(contrato.U_filial, garanteLocalidade(contrato), referencia) },
+        ))
+        erros += frete.erros
+        avisos += frete.avisos
+        contrato.U_valorFrete = frete.freteNovo.toDouble()
+        if (frete.exigeLiberacaoFrete) {
+            regras += RegraLiberacaoContrato.FRETE_TROCA
+            frete.adicionado?.let { detalhes[RegraLiberacaoContrato.FRETE_TROCA] =
+                "frete digitado R$ ${it.porUnidade}/un x ${it.quantidade} = R$ ${it.total}" }
+        }
+
+        if (contratoService.temTituloVencidoNoContrato(contrato.U_cardCode, id)) {
+            regras += RegraLiberacaoContrato.INADIMPLENCIA_CONTRATO
+            avisos += "O contrato tem boleto vencido: a troca precisa de liberacao de inadimplencia."
+        }
+
+        val disponiveis = try {
+            liberacaoService.disponiveis(id, solicitante.id, pedido.liberacoes)
+        } catch (e: LiberacaoIndisponivelException) {
+            if (!pedido.liberacoes.isNullOrEmpty()) avisos += e.message ?: "Liberacao indisponivel"
+            emptyMap()
+        }
+
+        descontos.acimaDoLimite.forEach { erros += descontos.erroComLiberacao(it, disponiveis[RegraLiberacaoContrato.DESCONTO_CONTRATO]) ?: return@forEach }
+        if (descontos.acimaDoLimite.isNotEmpty()) {
+            avisos += descontos.avisos()
+            detalhes[RegraLiberacaoContrato.DESCONTO_CONTRATO] = descontos.detalhe()
+        }
+
+        val diferencaTotal = contrato.total().subtract(totalAtual).setScale(2, RoundingMode.HALF_UP)
+        val cancelar = mutableListOf<Document>()
+        val emitir = mutableListOf<Document>()
+        val previaCancelar = mutableListOf<BoletoTroca>()
+        val previaEmitir = mutableListOf<BoletoTroca>()
+        if (erros.isEmpty())
+            planejaBoletos(contrato, diferencaTotal, disponiveis[RegraLiberacaoContrato.INADIMPLENCIA_CONTRATO],
+                regras, erros, avisos, detalhes, cancelar, emitir, previaCancelar, previaEmitir)
+
+        val faltantes = regras.filterNot { disponiveis.containsKey(it) }
+        val previa = PreviaTroca(
+            contrato = id,
+            tipoFrete = tipo.name,
+            quantidadeAtual = quantidadeAtual,
+            quantidadeNova = BigDecimal(contrato.quantidadeTotal().toString()),
+            quantidadeAdicionada = adicionada,
+            quantidadeRemovida = removida,
+            produtosAtual = produtosAtual,
+            produtosNovo = contrato.totalProdutos().setScale(2, RoundingMode.HALF_UP),
+            diferencaProdutos = contrato.totalProdutos().setScale(2, RoundingMode.HALF_UP).subtract(produtosAtual),
+            freteAtual = freteAtual,
+            freteNovo = frete.freteNovo.setScale(2, RoundingMode.HALF_UP),
+            diferencaFrete = frete.freteNovo.subtract(freteAtual).setScale(2, RoundingMode.HALF_UP),
+            saldoFrete = SaldoFreteTroca(saldo.freteResidual, saldo.quantidadeResidual, saldo.porUnidade()),
+            freteRemovido = frete.removido,
+            freteAdicionado = frete.adicionado,
+            diferencaTotal = diferencaTotal,
+            boletosCancelar = previaCancelar,
+            boletosEmitir = previaEmitir,
+            liberacoesNecessarias = regras.map { it.name }.sorted(),
+            liberacoesFaltantes = faltantes.map { it.name }.sorted(),
+            erros = erros.distinct(),
+            avisos = avisos.distinct(),
+        )
+        val batch = if (previa.podeConfirmar) BatchList().also { b ->
+            b.add(BatchMethod.PUT, contrato, contratoService)
+            cancelar.forEach {
+                b.add(BatchMethod.PATCH, DownPaymentUnsetVendaFutura(it), adiantamentoService)
+                b.add(BatchMethod.POST, adiantamentoService.devolucaoAdiantamentoVendaFutura(it), creditNotesService)
+            }
+            emitir.forEach { b.add(BatchMethod.POST, it, adiantamentoService) }
+        } else null
+        return PlanoTroca(contrato, previa, regras, batch, detalhes)
+    }
+
+    /**
+     * Diferenca positiva: boleto complementar com o vencimento do ultimo boleto valido do contrato.
+     * Diferenca negativa: devolve boletos em aberto SEM pagamento (classe ABERTO) ate cobrir o
+     * abatimento e emite o residual. Boleto pago ou parcialmente pago nunca e devolvido pela troca.
+     * Contrato sem boleto valido nao gera nem devolve nada: o saldo sai em "Emitir boletos".
+     */
+    private fun planejaBoletos(contrato: Contrato, diferenca: BigDecimal, inadimplencia: Liberacao?,
+                               regras: MutableSet<RegraLiberacaoContrato>, erros: MutableList<String>,
+                               avisos: MutableList<String>, detalhes: MutableMap<RegraLiberacaoContrato, String>,
+                               cancelar: MutableList<Document>, emitir: MutableList<Document>,
+                               previaCancelar: MutableList<BoletoTroca>, previaEmitir: MutableList<BoletoTroca>) {
+        if (diferenca.abs() < CENTAVO) return
+        val id = contrato.DocEntry!!
+        val classificados = classificacaoAdiantamentos.classificar(id)
+        val validos = classificados.filter { it.classe() != ClasseAdiantamento.CANCELADO && it.classe() != ClasseAdiantamento.DEVOLVIDO }
+        if (validos.isEmpty()) {
+            avisos += "O contrato ainda nao tem boleto valido: a diferenca de R$ $diferenca fica para \"Emitir boletos\"."
+            return
+        }
+        val hoje = LocalDate.now(clock)
+
+        if (diferenca.signum() > 0) {
+            val original = validos.maxOf { data(it.DocDueDate) }
+            val venc = vencimento(original, hoje, inadimplencia, regras, erros, avisos, detalhes) ?: run {
+                previaEmitir += BoletoTroca(null, null, diferenca, null, original.toString())
+                return
+            }
+            emitir += novoBoleto(contrato, diferenca, venc)
+            previaEmitir += BoletoTroca(null, null, diferenca, venc.data.toString(), venc.original?.toString())
+            return
+        }
+
+        val abatimento = diferenca.negate()
+        val abertos = classificados
+            .filter { it.classe() == ClasseAdiantamento.ABERTO && it.DocStatus == "O" }
+            .sortedWith(compareByDescending<AdiantamentoContrato> { data(it.DocDueDate) }.thenBy { it.DocTotal })
+        val escolhidos = mutableListOf<AdiantamentoContrato>()
+        var acumulado = BigDecimal.ZERO
+        for (boleto in abertos) {
+            if (acumulado >= abatimento) break
+            escolhidos += boleto
+            acumulado = acumulado.add(boleto.DocTotal)
+        }
+        if (acumulado < abatimento) {
+            erros += "Valor insuficiente nos boletos em aberto e sem pagamento para abater R$ $abatimento " +
+                "(disponivel R$ $acumulado). Boletos pagos ou parcialmente pagos nao sao devolvidos pela troca."
+            return
+        }
+        val documentos = adiantamentoService.getByContratoVendaFutura(id).associateBy { it.docEntry }
+        escolhidos.forEach { b ->
+            val doc = documentos[b.DocEntry]
+                ?: throw IllegalStateException("Boleto ${b.DocNum} do contrato nao encontrado para devolucao")
+            cancelar += doc
+            previaCancelar += BoletoTroca(b.DocEntry, b.DocNum, b.DocTotal, data(b.DocDueDate).toString())
+        }
+        val residual = acumulado.subtract(abatimento).setScale(2, RoundingMode.HALF_UP)
+        if (residual >= CENTAVO) {
+            val original = escolhidos.minOf { data(it.DocDueDate) }
+            val venc = vencimento(original, hoje, inadimplencia, regras, erros, avisos, detalhes) ?: run {
+                previaEmitir += BoletoTroca(null, null, residual, null, original.toString())
+                return
+            }
+            emitir += novoBoleto(contrato, residual, venc)
+            previaEmitir += BoletoTroca(null, null, residual, venc.data.toString(), venc.original?.toString())
+        }
+    }
+
+    private fun vencimento(original: LocalDate, hoje: LocalDate, inadimplencia: Liberacao?,
+                           regras: MutableSet<RegraLiberacaoContrato>, erros: MutableList<String>,
+                           avisos: MutableList<String>, detalhes: MutableMap<RegraLiberacaoContrato, String>): VencimentoTroca? {
+        val v = VencimentoTroca.decidir(original, hoje, inadimplencia)
+        if (v.exigeLiberacao) regras += RegraLiberacaoContrato.INADIMPLENCIA_CONTRATO
+        v.erro?.let { erros += it }
+        v.aviso?.let { avisos += it }
+        if (v.data != null && v.original != null)
+            detalhes[RegraLiberacaoContrato.INADIMPLENCIA_CONTRATO] = "novo vencimento ${v.data} (original ${v.original})"
+        return v.takeIf { it.data != null }
+    }
+
+    private fun novoBoleto(contrato: Contrato, valor: BigDecimal, venc: VencimentoTroca): Document =
+        adiantamentoService.adiantamentosVendaFuturaWithoutSave(contrato, PaymentDueDates(valor, venc.data!!)).also {
+            it.U_vencimento_original = venc.original?.toString()
+        }
+
+    /**
+     * Tipo gravado no contrato; contrato anterior ao campo resolve pelo Incoterms do pedido de origem
+     * e grava no PUT da troca. Pedido sem Incoterms = INDEFINIDO (a troca recusa).
+     */
+    internal fun tipoFrete(contrato: Contrato, erros: MutableList<String>): TipoFrete {
+        TipoFrete.from(contrato.U_tipoFrete)?.let { return it }
+        val tipo = try {
+            val pedido = orderService.getById(contrato.U_orderDocEntry).tryGetValue<OrderSales>()
+            TipoFrete.doIncoterms(pedido.incotermsEfetivo())
+        } catch (e: Exception) {
+            erros += "Nao foi possivel ler o pedido de origem ${contrato.U_orderDocEntry} para saber se o contrato e de entrega ou retirada: ${e.message}"
+            return TipoFrete.INDEFINIDO
+        }
+        contrato.U_tipoFrete = tipo.name
+        return tipo
+    }
+
+    /** F8: a troca nao pode tirar do contrato quantidade que ja foi entregue. */
+    private fun validaQuantidadeEntregue(contrato: Contrato, pedido: PedidoTroca, entregas: List<Document>, erros: MutableList<String>) {
+        val entregue = FreteResidualContrato.entreguePorItem(entregas)
+        pedido.itemSaida.groupBy { it.itemCode }.forEach { (item, saidas) ->
+            val saida = saidas.fold(BigDecimal.ZERO) { acc, it -> acc.add(BigDecimal(it.quantidade.toString())) }
+            val contratado = contrato.itens.filter { it.U_itemCode == item }
+                .fold(BigDecimal.ZERO) { acc, it -> acc.add(BigDecimal(it.U_quantity.toString())) }
+            val jaEntregue = entregue[item] ?: BigDecimal.ZERO
+            val saldo = contratado.subtract(jaEntregue)
+            if (saida > saldo.add(BigDecimal("0.0001")))
+                erros += "Nao e possivel retirar ${saida.stripTrailingZeros().toPlainString()} de $item: ja foram entregues " +
+                    "${jaEntregue.stripTrailingZeros().toPlainString()} de ${contratado.stripTrailingZeros().toPlainString()} " +
+                    "contratados (saldo ${saldo.max(BigDecimal.ZERO).stripTrailingZeros().toPlainString()})."
+        }
+    }
+
+    /**
+     * Notas de entrega (U_entrega_vf = 1) e devolucoes do contrato: a mesma base que a
+     * SBO_SP_VALIDACAO_VENDA_FUTURA usa para o rateio do frete.
+     */
+    private fun entregasFaturadas(idContrato: Int): List<Document> {
+        val filter = Filter(
+            Predicate("Cancelled", Cancelled.tNO, Condicao.EQUAL),
+            Predicate("U_venda_futura", idContrato, Condicao.EQUAL))
+        return invoiceService.getAll(Document::class.java, filter).filter { it.U_entrega_vf == 1 } +
+            creditNotesService.getAll(Document::class.java, filter)
+    }
+
+    /**
+     * Localidade de entrega para o frete da quantidade adicionada. Contrato com frete e sem
+     * localidade (o schedule engole a falha ao resolver o destino) resolve pelo endereco do pedido
+     * original; vai gravado no PUT da troca.
+     */
+    fun garanteLocalidade(contrato: Contrato): Int {
+        contrato.U_Localidade?.let { return it }
+        try {
+            val pedido = orderService.getById(contrato.U_orderDocEntry).tryGetValue<OrderSales>()
+            val localidade = freteContratoService.localidadeDoEndereco(contrato.U_cardCode, pedido.shipToCode, AddresType.bo_ShipTo)
+            contrato.U_RegiaoCode = freteContratoService.regiaoVigente(contrato.U_filial).Code
+            contrato.U_Localidade = localidade
+            return localidade
+        } catch (e: Exception) {
+            throw Exception("O contrato ${contrato.DocEntry} nao possui localidade de entrega e nao foi " +
+                "possivel resolve-la pelo pedido ${contrato.U_orderDocEntry}: ${e.message}")
+        }
+    }
+
+    private fun capturar(erros: MutableList<String>, bloco: () -> Unit) {
+        try {
+            bloco()
+        } catch (e: Exception) {
+            erros += e.message ?: e.toString()
+        }
+    }
+
+    /** As SQLQueries do Service Layer as vezes devolvem a data sem separadores (yyyyMMdd). */
+    internal fun data(valor: String): LocalDate {
+        val v = valor.trim()
+        return if (v.length >= 8 && v.take(8).all { it.isDigit() })
+            LocalDate.parse(v.take(8), DateTimeFormatter.BASIC_ISO_DATE)
+        else LocalDate.parse(v.take(10))
+    }
+
+    companion object {
+        private val CENTAVO = BigDecimal("0.01")
+    }
+}

@@ -30,7 +30,7 @@ class InadimplenciaRetiradaVendaFuturaTest {
         val nome = argumentCaptor<String>()
         val parametros = argumentCaptor<List<Parameter>>()
         verify(sqlQueriesService).execute(nome.capture(), parametros.capture())
-        assertTrue(nome.firstValue == "cliente-em-atraso-venda-futura.sql")
+        assertTrue(nome.firstValue == "cliente-em-atraso-venda-futura-v2.sql")
         assertTrue(parametros.firstValue.any { it.toString() == "cardCode='CLI001'" })
         assertTrue(parametros.firstValue.any { it.toString() == "idContrato=42" })
     }
@@ -67,6 +67,19 @@ class InadimplenciaRetiradaVendaFuturaTest {
         assertTrue(sql.contains("p.\"DueDate\" <= :dataLimite"))
         assertFalse(sql.contains("--"))
         assertFalse(sql.contains("/*"))
+    }
+
+    /** A v2 tem os mesmos parametros da v1 e troca o vencimento da parcela pelo original, quando houver. */
+    @Test
+    fun `v2 usa o vencimento original do boleto reemitido pela troca`() {
+        val v1 = Files.readString(Path.of("src/main/resources/views/cliente-em-atraso-venda-futura.sql"))
+        val v2 = Files.readString(Path.of("src/main/resources/views/cliente-em-atraso-venda-futura-v2.sql"))
+        val parametros = Regex(":[a-zA-Z]+")
+        assertTrue(parametros.findAll(v1).map { it.value }.toSet() == parametros.findAll(v2).map { it.value }.toSet())
+        assertTrue(v2.contains("IFNULL(dp.\"U_vencimento_original\", p.\"DueDate\") <= :dataLimite"))
+        assertTrue(v2.contains("dp.\"U_venda_futura\" = :idContrato"))
+        assertFalse(v2.contains("--"))
+        assertFalse(v2.contains("/*"))
     }
 
     private fun odataComTitulo() = OData(linkedMapOf(
