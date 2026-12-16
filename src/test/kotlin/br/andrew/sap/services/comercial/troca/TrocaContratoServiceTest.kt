@@ -399,25 +399,64 @@ class TrocaContratoServiceTest {
 
     @Test
     fun `previa nao pega a trava do contrato e a troca grava dentro dela, verificando antes do SAP`() {
-        carrega(contrato())
-        val trava = mock<TravaContratoVendaFutura>()
         val ordem = mutableListOf<String>()
+        val comTrava = servicoComOrdem(ordem, liberacao)
+        val pedido = PedidoTroca("658", listOf(), listOf(produto(10.0)))
+
+        comTrava.previa(pedido, vendedor)
+        assertFalse("trava" in ordem)
+
+        ordem.clear()
+        comTrava.executar(pedido, vendedor)
+        // the contract is re-read (and the plan redone) inside the lock, before verificar and SAP
+        assertEquals("trava", ordem.first())
+        assertTrue("ler" in ordem.subList(1, ordem.size), ordem.toString())
+        assertEquals(listOf("verificar", "sap"), ordem.filter { it != "ler" && it != "trava" })
+        assertTrue(ordem.lastIndexOf("ler") < ordem.indexOf("verificar"), ordem.toString())
+    }
+
+    @Test
+    fun `troca com FRETE_TROCA reserva o nonce antes do SAP e consome so depois`() {
+        val ordem = mutableListOf<String>()
+        val gravando = object : br.andrew.sap.services.security.liberacao.LiberacaoStore by store {
+            override fun reservar(hashes: List<String>, token: String, ttl: java.time.Duration) =
+                store.reservar(hashes, token, ttl).also { ordem += "reservar" }
+            override fun consumir(hash: String, liberacao: br.andrew.sap.services.security.liberacao.Liberacao, token: String) {
+                ordem += "consumir"
+                store.consumir(hash, liberacao, token)
+            }
+        }
+        val liberacaoComOrdem = LiberacaoContratoService(gravando, otp, mock<TelegramRequestService>(), 30, 5, 5, 10, 60)
+        val comTrava = servicoComOrdem(ordem, liberacaoComOrdem)
+        val janela = otp.janelaAtual()
+        liberacaoComOrdem.registrarEmissao(RegraLiberacaoContrato.FRETE_TROCA, 658, janela, Solicitante("L", "Liberador"),
+            frete = BigDecimal("1.00"))
+        val n = liberacaoComOrdem.trocarCodigo(658, "FRETE_TROCA", otp.gerar("FRETE_TROCA", janela, "658"), vendedor).nonce
+        ordem.clear()
+
+        comTrava.executar(PedidoTroca("658", listOf(), listOf(produto(10.0)), liberacoes = listOf(n), freteManualPorUnidade = 1.0), vendedor)
+
+        val semLeitura = ordem.filter { it != "ler" }
+        assertEquals(listOf("trava", "reservar", "verificar", "sap", "consumir"), semLeitura)
+        assertTrue(ordem.lastIndexOf("ler") < ordem.indexOf("reservar"), ordem.toString())
+    }
+
+    private fun servicoComOrdem(ordem: MutableList<String>, liberacaoService: LiberacaoContratoService): TrocaContratoService {
+        carrega(contrato())
+        val contratoLido = contratoService.getById("658")
+        whenever(contratoService.getById("658")).thenAnswer { ordem += "ler"; contratoLido }
+        val adiantamentosLidos = classificacao.classificar(658)
+        whenever(classificacao.classificar(658)).thenAnswer { ordem += "ler"; adiantamentosLidos }
+        val trava = mock<TravaContratoVendaFutura>()
         whenever(trava.executar<List<br.andrew.sap.services.batch.BatchResponse>>(any(), any())).thenAnswer {
             ordem += "trava"
             @Suppress("UNCHECKED_CAST")
             (it.getArgument<Any>(1) as (() -> Unit) -> List<br.andrew.sap.services.batch.BatchResponse>).invoke { ordem += "verificar" }
         }
         whenever(batch.run(any<BatchList>())).thenAnswer { ordem += "sap"; listOf<br.andrew.sap.services.batch.BatchResponse>() }
-        val comTrava = TrocaContratoService(contratoService, orderService, invoiceService, creditNotesService, itemService,
-            comissaoService, freteService, condicao, adiantamentos, classificacao, liberacao, trava, batch,
+        return TrocaContratoService(contratoService, orderService, invoiceService, creditNotesService, itemService,
+            comissaoService, freteService, condicao, adiantamentos, classificacao, liberacaoService, trava, batch,
             DescontoTrocaService(LimiteDescontoService(comissaoService, prazos)), registroDesconto)
-        val pedido = PedidoTroca("658", listOf(), listOf(produto(10.0)))
-
-        comTrava.previa(pedido, vendedor)
-        verify(trava, never()).executar<Any>(any(), any())
-
-        comTrava.executar(pedido, vendedor)
-        assertEquals(listOf("trava", "verificar", "sap"), ordem)
     }
 
     @Test
