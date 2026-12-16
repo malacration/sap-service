@@ -119,6 +119,7 @@ class VinculoAdiantamentoServiceTest {
         assertTrue(itens[1].payload is DownPaymentUnsetVendaFutura)
         assertTrue(itens[2].payload is CreditNotes)
         assertEquals("SUBSTITUICAO", (itens[3].payload as VinculoAdiantamentoLog).U_Tipo)
+        assertTrue((itens[3].payload as VinculoAdiantamentoLog).Code.matches(Regex("VA1-7-\\d{15}")))
         assertEquals(7, docs.first().docEntry)
     }
 

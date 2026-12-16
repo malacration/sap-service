@@ -94,7 +94,7 @@ class DevolucaoAdiantamentoService(
             it.journalMemo = it.comments?.take(50)
         }
         val log = VinculoAdiantamentoLog(
-            Code = codigo(contrato, docEntry), U_Contrato = contrato, U_Tipo = "DEVOLUCAO",
+            Code = codigoAuditoriaAdiantamento("DA", contrato, docEntry, agora), U_Contrato = contrato, U_Tipo = "DEVOLUCAO",
             U_NovoEntry = null, U_NovoNum = null, U_NovoValor = null,
             U_Antigos = JacksonMappers.kotlin().writeValueAsString(listOf(mapOf("docEntry" to docEntry, "docNum" to adiantamento.docNum))),
             U_Saldo = BigDecimal(adiantamento.DocTotal ?: "0"), U_Diferenca = BigDecimal.ZERO,
@@ -129,7 +129,6 @@ class DevolucaoAdiantamentoService(
     }
 
     companion object {
-        fun codigo(contrato: Int, docEntry: Int) = "DA$contrato-$docEntry".take(20)
         fun operacao(contrato: Int, docEntry: Int) = "devolucao-$contrato-$docEntry"
     }
 }

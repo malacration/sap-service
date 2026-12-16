@@ -153,4 +153,14 @@ class DevolucaoAdiantamentoServiceTest {
         assertThrows<IllegalStateException> { service.executar(1, 3, solicitante) }
         verify(batch, never()).run(any<BatchList>())
     }
+
+    @Test
+    fun `codigo de auditoria muda a cada operacao`() {
+        cenarioOk()
+        service.executar(1, 3, solicitante)
+        val lote = argumentCaptor<BatchList>()
+        verify(batch).run(lote.capture())
+        val code = (lote.firstValue.toList()[2].payload as VinculoAdiantamentoLog).Code
+        assertTrue(code.matches(Regex("DA1-3-\\d{15}")), code)
+    }
 }

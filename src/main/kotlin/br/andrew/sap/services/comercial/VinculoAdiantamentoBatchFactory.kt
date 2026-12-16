@@ -11,6 +11,8 @@ import br.andrew.sap.services.documents.CreditNotesService
 import br.andrew.sap.services.documents.DownPaymentService
 import org.springframework.stereotype.Service
 import java.math.BigDecimal
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 import tools.jackson.databind.PropertyNamingStrategies
 import tools.jackson.databind.annotation.JsonNaming
 
@@ -18,6 +20,16 @@ import tools.jackson.databind.annotation.JsonNaming
 class VinculoAdiantamentoPatch(private val id: Int, val U_venda_futura: Int, val comments: String) : BatchId {
     override fun getId(): String = id.toString()
 }
+
+private val SUFIXO_AUDITORIA = DateTimeFormatter.ofPattern("yyMMddHHmmssSSS")
+
+/**
+ * Audit Code, unique per operation: the time suffix lets the same pair be linked again after a manual
+ * unlink. Idempotency does not depend on it (the operation id and the SAP state check cover retries).
+ * UDT Code holds 50 characters (LiberacaoDesconto already stores 32-character UUIDs).
+ */
+fun codigoAuditoriaAdiantamento(prefixo: String, contrato: Int, docEntry: Int, agora: LocalDateTime) =
+    "$prefixo$contrato-$docEntry-${agora.format(SUFIXO_AUDITORIA)}"
 
 /** Only builds a changeset; callers must revalidate all snapshots while holding the contract lock. */
 @Service
@@ -31,7 +43,7 @@ class VinculoAdiantamentoBatchFactory(
         val entries = antigos.map { requireNotNull(it.docEntry) { "Adiantamento anterior sem DocEntry" } }
         require(novoEntry !in entries && entries.toSet().size == entries.size) { "Adiantamentos duplicados" }
         require(log.U_Contrato == contrato && log.U_NovoEntry == novoEntry) { "Auditoria nao corresponde a operacao" }
-        require(log.Code.isNotBlank() && log.Code.length <= 20) { "Codigo de auditoria invalido" }
+        require(log.Code.isNotBlank() && log.Code.length <= 50) { "Codigo de auditoria invalido" }
         val novoNumero = requireNotNull(novo.docNum?.toIntOrNull()) { "Adiantamento novo sem DocNum" }
         val novoValor = BigDecimal(requireNotNull(novo.DocTotal) { "Adiantamento novo sem valor" })
         val historico = antigos.map { antigo ->

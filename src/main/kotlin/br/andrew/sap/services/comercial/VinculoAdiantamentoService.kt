@@ -139,7 +139,7 @@ class VinculoAdiantamentoService(
             val antigos = selecionados.map { avaliacao.documentosAntigos[it] ?: error("Adiantamento $it nao lido") }
             val agora = LocalDateTime.now()
             val log = VinculoAdiantamentoLog(
-                Code = codigo(idContrato, novo), U_Contrato = idContrato,
+                Code = codigoAuditoriaAdiantamento("VA", idContrato, novo, agora), U_Contrato = idContrato,
                 U_Tipo = if (antigos.isEmpty()) "VINCULO" else "SUBSTITUICAO",
                 U_NovoEntry = novo, U_NovoNum = null, U_NovoValor = null, U_Antigos = "[]",
                 U_Saldo = previa.saldoNecessario, U_Diferenca = candidato.diferenca,
@@ -313,7 +313,6 @@ class VinculoAdiantamentoService(
     }
 
     companion object {
-        fun codigo(contrato: Int, novo: Int) = "VA$contrato-$novo".take(20)
         fun operacao(contrato: Int, novo: Int) = "vinculo-$contrato-$novo"
     }
 }
