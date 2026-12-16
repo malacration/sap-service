@@ -109,7 +109,9 @@ class VinculoAdiantamentoService(
         val selecionados = pedido.substituirDocEntries
         require(selecionados.toSet().size == selecionados.size) { "Adiantamento a substituir repetido" }
         require(novo !in selecionados) { "O adiantamento novo nao pode ser substituido por ele mesmo" }
-        return trava.executar(idContrato) { verificar ->
+        // The contract lock alone is not enough: two contracts of the same customer can both see the same
+        // free advance. The advance locks (new + replaced) serialize them; SAP is re-read under both.
+        return trava.executar(idContrato) { verificarContrato -> trava.executarAdiantamentos(listOf(novo) + selecionados) { verificarAdiantamentos ->
             val snapshots = candidatos.consultar(idContrato).associateBy { it.docEntry }
             val novoSnapshot = snapshots[novo]
                 ?: throw IllegalStateException("O adiantamento DocEntry $novo nao e do cliente e da filial do contrato")
@@ -120,7 +122,7 @@ class VinculoAdiantamentoService(
             val estado = estadoVinculoAdiantamento(idContrato, novoSnapshot.contratoAtual, selecionados.toSet(), anteriores)
             if (estado == EstadoVinculoAdiantamento.CONCLUIDO) {
                 logger.info("Vinculo do adiantamento {} ao contrato {} ja estava concluido", novo, idContrato)
-                return@executar documentosGerados(novoSnapshot, selecionados)
+                return@executarAdiantamentos documentosGerados(novoSnapshot, selecionados)
             }
             val avaliacao = avaliar(idContrato, selecionados, novo, snapshots)
             val previa = avaliacao.previa
@@ -146,12 +148,24 @@ class VinculoAdiantamentoService(
             val lote = factory.montar(idContrato, novoDocumento, antigos, log)
             // Expiry is not enough for an advance that is about to be returned: check its PIX at the bank.
             antigos.forEach { pix.conferir(it) }
-            verificar()
+            conferirVinculoAtual(novo, null)
+            selecionados.forEach { conferirVinculoAtual(it, idContrato) }
+            verificarContrato()
+            verificarAdiantamentos()
             batch.run(lote)
             val documentos = documentosGerados(novoSnapshot, selecionados)
             registrarDevolucoes(log.Code, documentos)
             documentos
-        }
+        } }
+    }
+
+    /** Last read of U_venda_futura, under the locks and right before the changeset. */
+    private fun conferirVinculoAtual(docEntry: Int, esperado: Int?) {
+        val documento = downPayments.getById(docEntry).tryGetValue<DownPayment>()
+        val atual = documento.U_venda_futura
+        if (atual != esperado)
+            throw IllegalStateException(if (atual == null) "O adiantamento Nº ${documento.docNum} nao esta mais vinculado ao contrato $esperado"
+                else "O adiantamento Nº ${documento.docNum} foi vinculado ao contrato $atual por outra operacao; atualize a previa")
     }
 
     private class Avaliacao(

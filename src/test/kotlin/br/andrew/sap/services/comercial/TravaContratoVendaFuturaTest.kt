@@ -38,4 +38,15 @@ class TravaContratoVendaFuturaTest {
         whenever(operations.setIfAbsent(any<String>(), any<String>(), any<Duration>())).thenReturn(false)
         assertThrows<IllegalStateException> { trava.executar(1) { error("must not run") } }
     }
+
+    @Test
+    fun `trava de adiantamentos e independente do contrato e solta o que pegou quando um ja esta ocupado`() {
+        trava.executar(1) {
+            trava.executarAdiantamentos(listOf(7, 3)) {
+                assertThrows<ContratoOcupadoException> { trava.executar(2) { trava.executarAdiantamentos(listOf(1, 3)) { "nao" } } }
+                assertEquals("livre", trava.executarAdiantamentos(listOf(1)) { "livre" })
+            }
+        }
+        assertEquals("ok", trava.executarAdiantamentos(listOf(1, 3, 7)) { "ok" })
+    }
 }

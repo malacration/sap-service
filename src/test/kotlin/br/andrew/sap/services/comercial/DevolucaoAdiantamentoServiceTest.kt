@@ -134,4 +134,23 @@ class DevolucaoAdiantamentoServiceTest {
         service.executar(1, 3, solicitante)
         verify(batch).run(any<BatchList>())
     }
+
+    @Test
+    fun `adiantamento travado por outra operacao ou desvinculado antes do changeset nao e devolvido`() {
+        cenarioOk()
+        val trava = TravaContratoVendaFutura(mock<ObjectProvider<StringRedisTemplate>>())
+        val comTrava = DevolucaoAdiantamentoService(downPayments, candidatos, boletos, ConferenciaPixAdiantamento(pix), creditNotes, logs,
+            batch, sql, trava)
+        trava.executarAdiantamentos(listOf(3)) {
+            assertThrows<ContratoOcupadoException> { comTrava.executar(1, 3, solicitante) }
+        }
+        verify(batch, never()).run(any<BatchList>())
+
+        val vinculado = downPayments.getById(3)
+        whenever(downPayments.getById(3)).thenReturn(vinculado, OData(linkedMapOf("value" to
+            """{"U_venda_futura":2,"DocEntry":3,"DocNum":"30","DocTotal":"500.00","CardCode":"C1","BPL_IDAssignedToInvoice":"1",
+               "DocumentLines":[],"DocumentInstallments":[{"InstallmentId":1,"Total":500.0}]}""")))
+        assertThrows<IllegalStateException> { service.executar(1, 3, solicitante) }
+        verify(batch, never()).run(any<BatchList>())
+    }
 }

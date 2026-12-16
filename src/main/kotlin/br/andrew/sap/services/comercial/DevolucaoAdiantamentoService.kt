@@ -45,14 +45,15 @@ class DevolucaoAdiantamentoService(
 ) {
     private val logger = LoggerFactory.getLogger(DevolucaoAdiantamentoService::class.java)
 
-    fun executar(contrato: Int, docEntry: Int, solicitante: Solicitante): List<DocumentoGerado> = trava.executar(contrato) { verificar ->
+    fun executar(contrato: Int, docEntry: Int, solicitante: Solicitante): List<DocumentoGerado> =
+        trava.executar(contrato) { verificarContrato -> trava.executarAdiantamentos(listOf(docEntry)) { verificarAdiantamento ->
         val adiantamento = downPayments.getById(docEntry).tryGetValue<DownPayment>()
         val vinculo = adiantamento.U_venda_futura
         val devolucoes = devolucoes(docEntry)
         if (devolucoes.isNotEmpty()) {
             if (vinculo == null) {
                 logger.info("Adiantamento {} do contrato {} ja estava devolvido", docEntry, contrato)
-                return@executar devolucoes.map { documento(it) }
+                return@executarAdiantamentos devolucoes.map { documento(it) }
             }
             throw IllegalStateException("O adiantamento Nº ${adiantamento.docNum} ja tem devolucao mas continua vinculado ao contrato $vinculo; confira no SAP")
         }
@@ -102,7 +103,11 @@ class DevolucaoAdiantamentoService(
             .add(BatchMethod.PATCH, DownPaymentUnsetVendaFutura(adiantamento), downPayments)
             .add(BatchMethod.POST, devolucao, creditNotes)
             .add(BatchMethod.POST, log, logs)
-        verificar()
+        val atual = downPayments.getById(docEntry).tryGetValue<DownPayment>().U_venda_futura
+        if (atual != contrato)
+            throw IllegalStateException("O adiantamento Nº ${adiantamento.docNum} mudou de contrato durante a operacao; atualize a tela")
+        verificarContrato()
+        verificarAdiantamento()
         batch.run(lote)
         val geradas = devolucoes(docEntry).map { documento(it) }
         if (geradas.isNotEmpty())
@@ -112,7 +117,7 @@ class DevolucaoAdiantamentoService(
                 logger.warn("Nao foi possivel registrar a devolucao {} na auditoria {}", geradas, log.Code, e)
             }
         geradas
-    }
+    } }
 
     private fun devolucoes(docEntry: Int): List<Int> =
         sql.execute("devolucao-adiantamento.sql", Parameter("docEntry", docEntry))

@@ -65,11 +65,15 @@ class VinculoAdiantamentoServiceTest {
             false, aberto, "CONTA", contrato, false, BigDecimal.ZERO, 1, if (BigDecimal(pago) >= BigDecimal(total)) 0 else 1, 0,
             BigDecimal(pago), 0, 0, false, transId, lancamento)
 
-    private fun odpi(entry: Int, total: String, tipo: String? = "dptInvoice", pix: String = "") {
+    private fun odpi(entry: Int, total: String, tipo: String? = "dptInvoice", pix: String = "", contrato: Int? = null) =
+        whenever(downPayments.getById(entry)).thenReturn(odpiOData(entry, total, tipo, pix, contrato))
+
+    private fun odpiOData(entry: Int, total: String, tipo: String? = "dptInvoice", pix: String = "", contrato: Int? = null): OData {
         val tipoJson = tipo?.let { "\"DownPaymentType\":\"$it\"," } ?: ""
-        whenever(downPayments.getById(entry)).thenReturn(OData(linkedMapOf("value" to
-            """{$tipoJson"DocEntry":$entry,"DocNum":"${entry * 10}","DocTotal":"$total","CardCode":"C1","BPL_IDAssignedToInvoice":"1",
-               "DocumentLines":[],"DocumentInstallments":[{"InstallmentId":1,"Total":$total$pix}]}""")))
+        val vinculo = contrato?.let { "\"U_venda_futura\":$it," } ?: ""
+        return OData(linkedMapOf("value" to
+            """{$tipoJson$vinculo"DocEntry":$entry,"DocNum":"${entry * 10}","DocTotal":"$total","CardCode":"C1","BPL_IDAssignedToInvoice":"1",
+               "DocumentLines":[],"DocumentInstallments":[{"InstallmentId":1,"Total":$total$pix}]}"""))
     }
 
     private fun aberto(entry: Int, total: String) =
@@ -82,7 +86,7 @@ class VinculoAdiantamentoServiceTest {
             snapshot(3, "1000.00", contrato = 1, pago = "0", aberto = true),
             snapshot(7, "1000.00")))
         whenever(boletos.consultar(3, 1)).thenReturn(listOf(StatusBoletoAdiantamento("123", "Cancelado")))
-        odpi(3, "1000.00")
+        odpi(3, "1000.00", contrato = 1)
         odpi(7, "1000.00")
         whenever(downPayments.devolucaoAdiantamentoVendaFutura(any())).thenAnswer { CreditNotes(it.arguments[0] as Document) }
     }
@@ -152,7 +156,7 @@ class VinculoAdiantamentoServiceTest {
         assertFalse(service().previa(1, listOf(3)).adiantamentos.single().substituivel)
 
         doReturn(emptyList<StatusBoletoAdiantamento>()).whenever(boletos).consultar(3, 1)
-        odpi(3, "1000.00", pix = ",\"U_pix_reference\":\"abc\",\"U_pix_consultar_ate\":\"2999-01-01T00:00:00-03:00\"")
+        odpi(3, "1000.00", contrato = 1, pix = ",\"U_pix_reference\":\"abc\",\"U_pix_consultar_ate\":\"2999-01-01T00:00:00-03:00\"")
         val pix = service().previa(1, listOf(3))
         assertTrue(pix.adiantamentos.single().motivos.any { it.contains("PIX ainda valido") })
     }
@@ -191,7 +195,7 @@ class VinculoAdiantamentoServiceTest {
     @Test
     fun `substituicao confere no banco o PIX expirado do antigo - pago e baixado e nada e devolvido`() {
         cenarioSubstituicao()
-        odpi(3, "1000.00", pix = ",\"U_pix_reference\":\"abc\",\"U_pix_consultar_ate\":\"2000-01-01T00:00:00-03:00\"")
+        odpi(3, "1000.00", contrato = 1, pix = ",\"U_pix_reference\":\"abc\",\"U_pix_consultar_ate\":\"2000-01-01T00:00:00-03:00\"")
         whenever(pixBanco.verificaPixEhBaixa(any<Document>(), any())).thenReturn(Transaction("abc").also { it.paid = true })
         val e = assertThrows<IllegalStateException> {
             service().executar(1, PedidoVinculoAdiantamento(7, listOf(3), BigDecimal("1000.00")), solicitante)
@@ -203,6 +207,35 @@ class VinculoAdiantamentoServiceTest {
         assertThrows<IllegalStateException> {
             service().executar(1, PedidoVinculoAdiantamento(7, listOf(3), BigDecimal("1000.00")), solicitante)
         }
+        verify(batch, never()).run(any<BatchList>())
+    }
+
+    @Test
+    fun `dois contratos disputando o mesmo adiantamento novo - o segundo e recusado pela trava do adiantamento`() {
+        cenarioSubstituicao()
+        val outroContrato = mutableListOf<Exception>()
+        val snapshots = candidatos.consultar(1)
+        whenever(candidatos.consultar(1)).thenAnswer {
+            // contract 2 tries the same new advance while contract 1 holds it
+            outroContrato += assertThrows<ContratoOcupadoException> {
+                service().executar(2, PedidoVinculoAdiantamento(7, emptyList(), BigDecimal("1000.00")), solicitante)
+            }
+            snapshots
+        }
+        service().executar(1, PedidoVinculoAdiantamento(7, listOf(3), BigDecimal("1000.00")), solicitante)
+        assertEquals(1, outroContrato.size)
+        verify(batch).run(any<BatchList>())
+        verify(candidatos, never()).consultar(2)
+    }
+
+    @Test
+    fun `adiantamento novo vinculado por fora antes do changeset nao e gravado`() {
+        cenarioSubstituicao()
+        whenever(downPayments.getById(7)).thenReturn(odpiOData(7, "1000.00"), odpiOData(7, "1000.00", contrato = 2))
+        val e = assertThrows<IllegalStateException> {
+            service().executar(1, PedidoVinculoAdiantamento(7, listOf(3), BigDecimal("1000.00")), solicitante)
+        }
+        assertTrue(e.message!!.contains("contrato 2"))
         verify(batch, never()).run(any<BatchList>())
     }
 }
