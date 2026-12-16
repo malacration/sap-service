@@ -22,6 +22,12 @@ pix.juros.mora.percent=0.1
 # Variavel de ambiente equivalente: VENDA_FUTURA_BLOQUEIO_RETIRADA_INADIMPLENCIA=false
 # para desativar. Se nao for informada, o bloqueio permanece ligado.
 venda-futura.bloqueio-retirada-inadimplencia=true
+# Vincular/substituir adiantamento: o novo pode ter ate esta diferenca A MENOS do saldo (fechada depois na
+# baixa com spread); precisa ficar entre 0 e venda-futura.spread-maximo.
+venda-futura.vinculo-adiantamento.tolerancia=0.10
+# Quando o Service Layer nao devolve DownPaymentType, aceita como fatura de adiantamento so com
+# lancamento contabil (ODPI.TransId + OJDT) e pagamento. false = so o tipo explicito (modo estrito).
+venda-futura.vinculo-adiantamento.tipo-fallback-lancamento=true
 
 # ----- Autenticacao via Keycloak (toggle) -----
 # Quando habilitado, o backend passa a aceitar tokens do Keycloak (RS256, via

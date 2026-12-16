@@ -23,6 +23,7 @@ object RegrasValidador {
     val PERFIS_PROTEGIDOS = setOf(
         "admin", "vendedor_admin", "pix", "pix_admin", "cobranca", "business_partner", "liberacao_trava",
         "otp_frete_digitacao", "libera_inadimplencia_contrato", "libera_desconto_contrato",
+        "vf_adiantamento",
     )
 
     /** Verificados no codigo (User.kt) mas sem nenhuma regra nos arquivos: nunca sao concedidos via SSO. */

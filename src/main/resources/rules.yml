@@ -521,6 +521,18 @@ roles:
     - url: "/trava/regras/permitidas"
       actions: ["get"]
 
+  # Financeiro da venda futura: vincular/substituir e devolver adiantamento (ODPI) do contrato.
+  # Os controllers conferem o papel de novo (o GET /contrato-venda-futura/** do vendedor e amplo).
+  vf_adiantamento:
+    - url: "/contrato-venda-futura/**"
+      actions: ["get"]
+    - url: "/down-payment/contrato-venda-futura/*"
+      actions: ["get"]
+    - url: "/contrato-venda-futura/*/adiantamentos/vincular"
+      actions: ["post"]
+    - url: "/contrato-venda-futura/*/adiantamento/*/devolver"
+      actions: ["post"]
+
   # Download em lote do DANFE e do XML das NF-e de saida (Financeiro > Notas e XML em lote).
   # Perfil proprio: quem baixa nota de todos os clientes nao precisa ser vendedor nem cobranca.
   nota_fiscal_lote:

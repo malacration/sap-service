@@ -23,6 +23,12 @@ class TravaContratoVendaFutura(private val redis: ObjectProvider<StringRedisTemp
     private val locais = ConcurrentHashMap.newKeySet<Int>()
     private val logger = LoggerFactory.getLogger(TravaContratoVendaFutura::class.java)
 
+    /** Snapshot for a fast 409 before queueing work; the worker still takes the lock itself. */
+    fun ocupado(contrato: Int): Boolean {
+        val template = redis.ifAvailable ?: return contrato in locais
+        return template.hasKey("vf:contrato:$contrato") == true
+    }
+
     fun <T> executar(contrato: Int, acao: (verificar: () -> Unit) -> T): T {
         val template = redis.ifAvailable
         if (template == null) {
