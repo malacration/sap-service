@@ -65,6 +65,10 @@ class DiagnosticoVendaFuturaService(private val odbc: OdbcClient) {
         return montar(contrato, resultados)
     }
 
+    /** T10 do plano do desconto: comissoes sem teto valido (somente leitura). */
+    fun comissoesSemTetoDesconto(): List<Map<String, Any?>> =
+        odbc.consultar(SqlResource.carregar("odbc/diagnostico-comissao-sem-teto-desconto.sql"), emptyMap(), LIMITE_LINHAS).rows
+
     companion object {
         const val LIMITE_LINHAS = 5000
 

@@ -28,7 +28,9 @@ import br.andrew.sap.services.documents.CreditNotesService
 import br.andrew.sap.services.documents.DownPaymentService
 import br.andrew.sap.services.documents.InvoiceService
 import br.andrew.sap.services.documents.OrdersService
+import br.andrew.sap.model.sistema.LiberacaoDesconto
 import br.andrew.sap.services.pricing.ComissaoService
+import br.andrew.sap.services.pricing.LiberacaoDescontoService
 import br.andrew.sap.services.security.liberacao.Liberacao
 import br.andrew.sap.services.security.liberacao.LiberacaoContratoService
 import br.andrew.sap.services.security.liberacao.LiberacaoIndisponivelException
@@ -114,6 +116,7 @@ class TrocaContratoService(
     private val trava: TravaContratoVendaFutura,
     private val batchService: BatchService,
     private val descontoTroca: DescontoTrocaService,
+    private val liberacaoDesconto: LiberacaoDescontoService,
 ) {
     private val log = LoggerFactory.getLogger(TrocaContratoService::class.java)
     internal var clock: Clock = Clock.systemDefaultZone()
@@ -251,8 +254,30 @@ class TrocaContratoService(
                 b.add(BatchMethod.POST, adiantamentoService.devolucaoAdiantamentoVendaFutura(it), creditNotesService)
             }
             emitir.forEach { b.add(BatchMethod.POST, it, adiantamentoService) }
+            registroDesconto(contrato, descontos, disponiveis[RegraLiberacaoContrato.DESCONTO_CONTRATO], solicitante)
+                ?.let { b.add(BatchMethod.POST, it, liberacaoDesconto) }
         } else null
         return PlanoTroca(contrato, previa, regras, batch, detalhes)
+    }
+
+    /**
+     * Auditoria da liberacao de desconto (@LIB_DESCONTO), no mesmo batch: so existe se a troca gravou.
+     * Liberado por = quem gerou o codigo (registrado na emissao do OTP).
+     */
+    private fun registroDesconto(contrato: Contrato, descontos: DescontosTroca, liberacao: Liberacao?,
+                                 solicitante: Solicitante): LiberacaoDesconto? {
+        if (descontos.acimaDoLimite.isEmpty() || liberacao == null) return null
+        return liberacaoDesconto.montar(
+            regra = RegraLiberacaoContrato.DESCONTO_CONTRATO.name,
+            tipoDoc = "CONTRATO_VF",
+            docEntry = contrato.DocEntry,
+            cardCode = contrato.U_cardCode,
+            filial = contrato.U_filial.toString(),
+            liberadoPor = LiberacaoDescontoService.Pessoa(liberacao.geradoPorId, liberacao.geradoPorNome),
+            solicitante = LiberacaoDescontoService.Pessoa(solicitante.id, solicitante.nome),
+            itens = descontos.acimaDoLimite,
+            tetoLiberado = liberacao.limite,
+        )
     }
 
     /**

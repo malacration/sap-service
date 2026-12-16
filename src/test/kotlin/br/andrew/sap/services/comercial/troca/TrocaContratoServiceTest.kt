@@ -69,13 +69,15 @@ class TrocaContratoServiceTest {
     private val adiantamentos = mock<DownPaymentService>()
     private val classificacao = mock<AdiantamentoContratoService>()
     private val batch = mock<BatchService>()
+    private val prazos = mock<br.andrew.sap.services.comercial.PrazoPagamentoService>()
+    private val registroDesconto = mock<br.andrew.sap.services.pricing.LiberacaoDescontoService>()
     private val otp = TravaOtpService("segredo", 120, 6)
     private val store = InMemoryLiberacaoStore()
     private val liberacao = LiberacaoContratoService(store, otp, mock<TelegramRequestService>(), 30, 5, 5, 10, 60)
     private val trava = TravaContratoVendaFutura(StaticListableBeanFactory().getBeanProvider(StringRedisTemplate::class.java))
     private val service = TrocaContratoService(contratoService, orderService, invoiceService, creditNotesService, itemService,
         comissaoService, freteService, condicao, adiantamentos, classificacao, liberacao, trava, batch,
-        DescontoTrocaService(LimiteDescontoService(comissaoService))).also {
+        DescontoTrocaService(LimiteDescontoService(comissaoService, prazos)), registroDesconto).also {
         it.clock = Clock.fixed(Instant.parse("2026-12-16T15:00:00Z"), ZoneId.of("America/Porto_Velho"))
     }
     private val vendedor = Solicitante("V1", "Vendedor")
@@ -255,6 +257,25 @@ class TrocaContratoServiceTest {
         val previa = service.previa(PedidoTroca("658", listOf(), listOf(produto(10.0, desconto = 17.0))), vendedor)
         assertEquals(listOf("DESCONTO_CONTRATO"), previa.liberacoesFaltantes)
         assertTrue(previa.avisos.any { it.contains("17.00%") && it.contains("12.00%") }, previa.avisos.toString())
+    }
+
+    @Test
+    fun `troca liberada por desconto grava o registro de auditoria no mesmo batch`() {
+        carrega(contrato())
+        val registro = br.andrew.sap.model.sistema.LiberacaoDesconto("c1", "n", "DESCONTO_CONTRATO", "CONTRATO_VF", 658,
+            "C0001", "2", "Liberador", "L", "Vendedor", "V1", "2026-12-16", "11:00:00", "CONSUMIDA", "B")
+        whenever(registroDesconto.montar(any(), any(), anyOrNull(), any(), anyOrNull(), any(), any(), any(), anyOrNull(), anyOrNull(), any()))
+            .doReturn(registro)
+        val n = nonce(RegraLiberacaoContrato.DESCONTO_CONTRATO)
+        service.executar(PedidoTroca("658", listOf(), listOf(produto(10.0, desconto = 17.0)), liberacoes = listOf(n)), vendedor)
+
+        val enviado = argumentCaptor<BatchList>()
+        verify(batch).run(enviado.capture())
+        verify(registroDesconto).montar(org.mockito.kotlin.eq("DESCONTO_CONTRATO"), org.mockito.kotlin.eq("CONTRATO_VF"),
+            org.mockito.kotlin.eq(658), org.mockito.kotlin.eq("C0001"), anyOrNull(),
+            org.mockito.kotlin.eq(br.andrew.sap.services.pricing.LiberacaoDescontoService.Pessoa("L", "Liberador")),
+            org.mockito.kotlin.eq(br.andrew.sap.services.pricing.LiberacaoDescontoService.Pessoa("V1", "Vendedor")),
+            any(), anyOrNull(), anyOrNull(), any())
     }
 
     @Test

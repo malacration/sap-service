@@ -37,6 +37,13 @@ class AutorizacaoService(
     //essas mesmas classes vindas do SAP - reaproveitado aqui pro round-trip do payload
     private val objectMapper = OData().mapper
 
+    /** Venda retida por desconto acima da comissao grava o @LIB_DESCONTO antes do reenvio. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    var aprovacaoDesconto: AprovacaoDescontoService? = null
+
+    private fun <T : Document> preparar(autorizacao: Autorizacao, documento: T, tipoDoc: String, usuario: String): T =
+        aprovacaoDesconto?.preparar(autorizacao, documento, tipoDoc, usuario) ?: documento
+
     override fun path() = "/b1s/v1/autorizacao"
 
     fun getTodas(): List<Autorizacao> {
@@ -115,10 +122,12 @@ class AutorizacaoService(
 
         val documentoCriado = when (autorizacao.U_tipoDocumento) {
             TipoDocumentoAutorizacao.COTACAO ->
-                quotationsService.save(objectMapper.readValue(autorizacao.U_payload, Quotation::class.java))
+                quotationsService.save(preparar(autorizacao,
+                    objectMapper.readValue(autorizacao.U_payload, Quotation::class.java), "COTACAO", usuario))
                     .tryGetValue<Document>()
             TipoDocumentoAutorizacao.PEDIDO_VENDA ->
-                ordersService.save(objectMapper.readValue(autorizacao.U_payload, OrderSales::class.java))
+                ordersService.save(preparar(autorizacao,
+                    objectMapper.readValue(autorizacao.U_payload, OrderSales::class.java), "PEDIDO", usuario))
                     .tryGetValue<Document>()
             else -> throw Exception("Tipo de documento desconhecido: ${autorizacao.U_tipoDocumento}")
         }

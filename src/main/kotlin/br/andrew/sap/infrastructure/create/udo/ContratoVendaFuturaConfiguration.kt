@@ -97,6 +97,8 @@ class ContratoVendaFuturaConfiguration(val userFieldsMDService: UserFieldsMDServ
             FieldMd("desconto","desconto vendedor","@AR_CF_LINHA", DbType.db_Float),
             FieldMd("comissao","comissão","@AR_CF_LINHA", DbType.db_Float),
             FieldMd("MeasureUnit","Unidade Medida","@AR_CF_LINHA", DbType.db_Alpha),
+            //tabela de preco da linha: sem ela nao da para saber depois qual comissao/teto valia
+            FieldMd("idTabela","Tabela de preco","@AR_CF_LINHA", DbType.db_Numeric),
         ).forEach {
             userFieldsMDService.findOrCreate(it)
         }

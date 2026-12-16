@@ -59,6 +59,10 @@ roles:
       actions: ["post"]
     - url: "/contrato-venda-futura/troca/previa"
       actions: ["post"]
+    # teto de desconto da comissao da tabela (itens/desconto da venda e da troca). Sem isso o front
+    # nao le o limite e passa a bloquear o desconto (falha fechada).
+    - url: "/comissao/tabela/*"
+      actions: ["get"]
     # pre-requisito da troca: contrato antigo sem localidade e recusado no /troca e o erro manda
     # o usuario atribuir aqui. Sem esse put, quem pode trocar nao consegue destravar sozinho.
     - url: "/contrato-venda-futura/*/localidade"
@@ -142,6 +146,10 @@ roles:
       actions: ["post"]
     - url: "/contrato-venda-futura/troca/previa"
       actions: ["post"]
+    # teto de desconto da comissao da tabela (itens/desconto da venda e da troca). Sem isso o front
+    # nao le o limite e passa a bloquear o desconto (falha fechada).
+    - url: "/comissao/tabela/*"
+      actions: ["get"]
     # mesmo motivo do vendedor: sem esse put, quem pode trocar nao consegue atribuir a
     # localidade que a propria troca exige
     - url: "/contrato-venda-futura/*/localidade"

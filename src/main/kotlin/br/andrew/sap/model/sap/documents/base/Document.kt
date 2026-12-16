@@ -106,6 +106,8 @@ open class Document(val CardCode : String,
     var U_venda_futura: Int? = null
     /** Vencimento do boleto vencido que a troca de venda futura substituiu (yyyy-MM-dd). */
     var U_vencimento_original: String? = null
+    /** Code do @LIB_DESCONTO que liberou desconto acima do limite da comissao neste documento. */
+    var U_lib_desconto: String? = null
     var U_entrega_vf: Int = 0
     var U_vf_estornada: Int = 0
     var U_legado_vf : String = "0"

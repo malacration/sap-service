@@ -24,9 +24,20 @@ class DiagnosticoVendaFuturaController(private val service: DiagnosticoVendaFutu
 
     @GetMapping
     fun diagnosticar(@RequestParam(required = false) contrato: Int?, auth: Authentication): DiagnosticoVendaFutura {
+        exigeAdmin(auth)
+        return service.diagnosticar(contrato)
+    }
+
+    /** Comissoes com teto de desconto vazio, zero ou fora de 0..100 (levantamento antes de ligar a trava). */
+    @GetMapping("comissoes-sem-desconto")
+    fun comissoesSemDesconto(auth: Authentication): List<Map<String, Any?>> {
+        exigeAdmin(auth)
+        return service.comissoesSemTetoDesconto()
+    }
+
+    private fun exigeAdmin(auth: Authentication) {
         if (auth !is User || !auth.isAdmin())
             throw ResponseStatusException(HttpStatus.FORBIDDEN, "Voce nao tem permissao para acessar este recurso.")
-        return service.diagnosticar(contrato)
     }
 
     @ExceptionHandler(IllegalArgumentException::class)

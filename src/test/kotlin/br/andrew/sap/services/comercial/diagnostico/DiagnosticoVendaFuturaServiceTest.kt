@@ -83,14 +83,16 @@ class DiagnosticoVendaFuturaServiceTest {
 
     @Test
     fun `consultas sao somente leitura, com o filtro de contrato e sem dado pessoal do cliente`() {
-        ConsultaDiagnostico.entries.forEach { q ->
-            val sql = SqlResource.carregar(q.recurso)
+        (ConsultaDiagnostico.entries.map { it.name to it.recurso } +
+            ("T10" to "odbc/diagnostico-comissao-sem-teto-desconto.sql")).forEach { (nome, recurso) ->
+            val q = object { val name = nome }
+            val sql = SqlResource.carregar(recurso)
             val upper = sql.uppercase()
             assertTrue(upper.startsWith("SELECT") || upper.startsWith("WITH"), q.name)
             listOf("INSERT ", "UPDATE ", "DELETE ", "MERGE ", "UPSERT ", "CALL ", "/*").forEach {
                 assertFalse(upper.contains(it), "${q.name} contem $it")
             }
-            assertTrue(sql.contains(":contrato = 0"), "${q.name} sem filtro por contrato")
+            if (nome != "T10") assertTrue(sql.contains(":contrato = 0"), "${q.name} sem filtro por contrato")
             assertFalse(sql.contains("\"CardName\"") || sql.contains("\"LicTradNum\""), "${q.name} traz dado do cliente")
             assertFalse(sql.lineSequence().any { it.contains("--") }, "${q.name} enviaria comentario")
         }
