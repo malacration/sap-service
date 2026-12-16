@@ -1,6 +1,7 @@
 package br.andrew.sap.services.comercial
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.mock
@@ -48,5 +49,27 @@ class TravaContratoVendaFuturaTest {
             }
         }
         assertEquals("ok", trava.executarAdiantamentos(listOf(1, 3, 7)) { "ok" })
+    }
+
+    @Test
+    fun `travas nunca esperam - troca, vinculo e devolver cruzados falham na hora em vez de travar`() {
+        val segurando = java.util.concurrent.CountDownLatch(1)
+        val soltar = java.util.concurrent.CountDownLatch(1)
+        // a link on contract 1 holds the contract and advance 7 (contract -> advances order)
+        val vinculo = Thread {
+            trava.executar(1) { trava.executarAdiantamentos(listOf(7)) { segurando.countDown(); soltar.await() } }
+        }.also { it.start() }
+        segurando.await()
+        assertTimeoutPreemptively(Duration.ofSeconds(2)) {
+            // troca on the same contract: contract lock only
+            assertThrows<ContratoOcupadoException> { trava.executar(1) { "troca" } }
+            // link on another contract reaching the same advance
+            assertThrows<ContratoOcupadoException> { trava.executar(2) { trava.executarAdiantamentos(listOf(3, 7)) { "vinculo" } } }
+            // what it took (contract 2, advance 3) was released at once
+            assertEquals("livre", trava.executar(2) { trava.executarAdiantamentos(listOf(3)) { "livre" } })
+        }
+        soltar.countDown()
+        vinculo.join(2000)
+        assertEquals("ok", trava.executar(1) { trava.executarAdiantamentos(listOf(7)) { "ok" } })
     }
 }
