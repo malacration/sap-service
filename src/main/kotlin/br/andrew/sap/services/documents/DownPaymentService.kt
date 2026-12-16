@@ -47,6 +47,7 @@ import org.springframework.web.client.RestClientResponseException
 import org.springframework.web.client.RestTemplate
 import br.andrew.sap.model.exceptions.SapGenericException
 import java.math.BigDecimal
+import java.time.LocalDate
 
 @Service
 class DownPaymentService(env: SapEnvrioment,
@@ -401,20 +402,23 @@ class DownPaymentService(env: SapEnvrioment,
             ?.mapNotNull { it.DocEntry } ?: listOf()
     }
 
-    fun createAdiantamentoBycontrato(contrato : Contrato, carenciaDias : Int){
-        val boletos = this.getByContratoVendaFutura(contrato.DocEntry?.toInt() ?: throw Exception("Contrato sem DocEntry"))
-        if(boletos.size > 0)
-            throw Exception("Não é possivel emitir boletos para um contrato que ja tem boletos")
-
+    fun createAdiantamentoBycontrato(contrato: Contrato, carenciaDias: Int, saldo: BigDecimal,
+                                   ultimoVencimento: LocalDate?, verificar: () -> Unit) {
         val order = try {
             orderService.getById(contrato.U_orderDocEntry).tryGetValue<OrderSales>()
         } catch (e: Exception) {
             throw Exception("O pedido do contrato nao foi encontrado")
         }
-        val hanndlePaymentTerms = HandlePaymentTermsLines(
-            paymentService.getParcelas(order.paymentGroupCode?: throw Exception("Erro ao pegar da condição de pagamento"))
-        )
-        hanndlePaymentTerms.calculaVencimentos(contrato,carenciaDias).map {
+        val parcelas = if (ultimoVencimento != null)
+            listOf(PaymentDueDates(saldo, ultimoVencimento))
+        else {
+            val termos = HandlePaymentTermsLines(
+                paymentService.getParcelas(contrato.U_condicaoPagamento ?: order.paymentGroupCode
+                    ?: throw Exception("Erro ao pegar da condição de pagamento")))
+            termos.calculaVencimentos(saldo.toString(), LocalDate.now(), carenciaDias)
+        }
+        parcelas.forEach {
+            verificar()
             val adiantamento = this.adiantamentosVendaFuturaSave(contrato,it,order)
             try{
                 bankplus.geraBoletos(

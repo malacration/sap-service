@@ -2,6 +2,7 @@ package br.andrew.sap.services.comercial
 
 import br.andrew.sap.infrastructure.odata.OData
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.math.BigDecimal
 
@@ -33,5 +34,15 @@ class AdiantamentoContratoServiceTest {
     fun `le a projecao da consulta do service layer`() {
         val page = OData(linkedMapOf("value" to """[{"DocEntry":1,"DocNum":2,"DocDueDate":"2027-01-01","DocTotal":100.00,"Cancelado":"N","DocStatus":"O","Pago":20.00,"Apropriado":0,"Devolvido":0}]"""))
         assertEquals(ClasseAdiantamento.PARCIAL, page.tryGetValues<AdiantamentoContrato>().single().classe())
+    }
+
+    @Test
+    fun `consulta soma apenas recebimentos ativos de adiantamentos`() {
+        val sql = requireNotNull(javaClass.getResource("/views/venda-futura/adiantamentos-contrato-classificacao.sql")).readText()
+        assertTrue(sql.contains("SUM(L.\"SumApplied\")"))
+        assertTrue(sql.contains("P.\"Canceled\" = 'N'"))
+        assertTrue(sql.contains("L.\"InvType\" = '203'"))
+        assertTrue(sql.contains("P.\"DocEntry\" = L.\"DocNum\""))
+        assertTrue(sql.contains("P.\"DocEntry\" = D.\"DocEntry\""))
     }
 }

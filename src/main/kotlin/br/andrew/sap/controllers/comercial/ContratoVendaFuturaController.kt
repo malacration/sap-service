@@ -24,6 +24,7 @@ import br.andrew.sap.services.comercial.BaixaSpreadVendaFuturaService
 import br.andrew.sap.services.comercial.EntregaPendenteBaixa
 import br.andrew.sap.model.sap.partner.AddresType
 import br.andrew.sap.services.comercial.ContratoVendaFuturaService
+import br.andrew.sap.services.comercial.EmissaoAdiantamentoVendaFuturaService
 import br.andrew.sap.services.comercial.CondicaoPagamentoContratoService
 import br.andrew.sap.services.comercial.FreteContratoService
 import br.andrew.sap.services.financeiro.InternalReconciliationsService
@@ -45,6 +46,7 @@ import br.andrew.sap.services.pricing.ComissaoService
 import br.andrew.sap.model.impostos.ImpostosDesonerados
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
+import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.http.ResponseEntity
 import org.springframework.security.core.Authentication
 import org.springframework.web.bind.annotation.*
@@ -76,6 +78,8 @@ class ContratoVendaFuturaController(
     val condicaoPagamentoContratoService : CondicaoPagamentoContratoService,
     val impostosDesonerados : ImpostosDesonerados){
     val logger = LoggerFactory.getLogger(ContratoVendaFuturaController::class.java)
+
+    @Autowired lateinit var emissaoAdiantamento: EmissaoAdiantamentoVendaFuturaService
 
     @GetMapping("")
     fun get(
@@ -424,8 +428,7 @@ class ContratoVendaFuturaController(
 
     @GetMapping("/emitir-boletos/{docEntry}")
     fun emitirBoleto(@PathVariable docEntry : Int){
-        val contrato = service.getById(docEntry).tryGetValue<Contrato>()
-        adiantamentoService.createAdiantamentoBycontrato(contrato,1)
+        emissaoAdiantamento.emitir(docEntry)
     }
 
     /**
