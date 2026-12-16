@@ -26,6 +26,7 @@ data class ContextoVinculo(
     val filial: Int,
     val contaControle: String,
     val saldoNecessario: BigDecimal,
+    val contratoPermitido: Boolean,
     val tolerancia: BigDecimal,
     val spreadMaximo: BigDecimal,
 ) {
@@ -40,6 +41,7 @@ data class ElegibilidadeVinculo(val motivos: List<String>, val diferenca: BigDec
 
 fun avaliarCandidatoVinculo(candidato: CandidatoVinculo, contexto: ContextoVinculo): ElegibilidadeVinculo {
     val motivos = mutableListOf<String>()
+    if (!contexto.contratoPermitido) motivos += "Contrato nao permite vinculo"
     if (candidato.cliente != contexto.cliente || candidato.filial != contexto.filial) motivos += "Cliente ou filial diferente"
     if (!candidato.invoice || candidato.cancelado) motivos += "Tipo ou situacao invalida"
     if (candidato.total <= BigDecimal.ZERO) motivos += "Valor de adiantamento invalido"

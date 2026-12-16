@@ -8,7 +8,7 @@ import java.math.BigDecimal
 
 class ElegibilidadeVinculoAdiantamentoTest {
     private fun v(s: String) = BigDecimal(s)
-    private val contexto = ContextoVinculo(1, "C1", 2, "CONTA", v("100.00"), v("0.10"), v("1.00"))
+    private val contexto = ContextoVinculo(1, "C1", 2, "CONTA", v("100.00"), true, v("0.10"), v("1.00"))
     private val candidato = CandidatoVinculo(2, "C1", 2, true, false, false, v("100.00"), v("100.00"),
         true, v("0.00"), false, null, false, "CONTA")
     private val antigo = AdiantamentoParaSubstituir(false, false, true, v("0.00"), v("0.00"), v("0.00"),
@@ -32,6 +32,7 @@ class ElegibilidadeVinculoAdiantamentoTest {
             candidato.copy(cancelado = true), candidato.copy(devolvido = true), candidato.copy(invoice = false),
         ).forEach { assertFalse(avaliarCandidatoVinculo(it, contexto).elegivel) }
         assertTrue(avaliarCandidatoVinculo(candidato.copy(contratoAtual = 1), contexto).elegivel)
+        assertFalse(avaliarCandidatoVinculo(candidato, contexto.copy(contratoPermitido = false)).elegivel)
     }
 
     @Test
