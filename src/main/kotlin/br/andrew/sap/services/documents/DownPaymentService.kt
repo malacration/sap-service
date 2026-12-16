@@ -420,6 +420,7 @@ class DownPaymentService(env: SapEnvrioment,
         parcelas.forEach {
             verificar()
             val adiantamento = this.adiantamentosVendaFuturaSave(contrato,it,order)
+            verificar()
             try{
                 bankplus.geraBoletos(
                     adiantamento.getBPL_IDAssignedToInvoice().toInt(),

@@ -69,6 +69,7 @@ class DownPaymentServiceCondicaoFormaTest {
 
     private val orderService = mock(OrdersService::class.java)
     private val sql = mock(SqlQueriesService::class.java)
+    private val bankPlus = mock(BankPlusService::class.java)
     private val service = novoService("FORMA-CONFIG")
 
     private fun novoService(formaConfig: String) = spy(DownPaymentService(
@@ -76,7 +77,7 @@ class DownPaymentServiceCondicaoFormaTest {
         sql,
         orderService,
         mock(PaymentTermsTypesService::class.java),
-        mock(BankPlusService::class.java),
+        bankPlus,
         mock(AccountsReceivableService::class.java),
         mock(IncomingPaymentService::class.java),
         mock(CreditNotesService::class.java),
@@ -131,6 +132,22 @@ class DownPaymentServiceCondicaoFormaTest {
         val adiantamento = service.adiantamentosVendaFuturaWithoutSave(contrato, parcela, pedido(null, "BB-RC-BOL-1199"))
 
         assertEquals(13, adiantamento.paymentGroupCode)
+    }
+
+    @Test
+    fun `perda da trava apos criar adiantamento impede emissao bancaria`() {
+        val odata = OData(linkedMapOf("value" to OData().mapper.writeValueAsString(pedido(13, null))))
+        whenever(orderService.getById(99)).doReturn(odata)
+        val salvo = Document("C0001", "2027-01-16", listOf(), "2").also { it.docEntry = 9 }
+        doReturn(salvo).whenever(service).adiantamentosVendaFuturaSave(eq(contrato), any(), any())
+        var checagens = 0
+
+        assertThrows<IllegalStateException> {
+            service.createAdiantamentoBycontrato(contrato, 0, BigDecimal("100"), LocalDate.of(2027, 1, 16)) {
+                if (++checagens == 2) throw IllegalStateException("trava perdida")
+            }
+        }
+        verify(bankPlus, never()).geraBoletos(any(), any(), any(), any(), any())
     }
 
     @Test

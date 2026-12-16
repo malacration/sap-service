@@ -4,6 +4,7 @@ import br.andrew.sap.infrastructure.odata.OData
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.math.BigDecimal
 
 class AdiantamentoContratoServiceTest {
@@ -44,5 +45,11 @@ class AdiantamentoContratoServiceTest {
         assertTrue(sql.contains("L.\"InvType\" = '203'"))
         assertTrue(sql.contains("P.\"DocEntry\" = L.\"DocNum\""))
         assertTrue(sql.contains("P.\"DocEntry\" = D.\"DocEntry\""))
+    }
+
+    @Test
+    fun `pagamento ativo sem valor nao permite calcular saldo`() {
+        assertThrows<IllegalArgumentException> { snapshot().copy(PagamentosInvalidos = 1) }
+        assertThrows<IllegalArgumentException> { snapshot().copy(ApropriacoesInvalidas = 1) }
     }
 }

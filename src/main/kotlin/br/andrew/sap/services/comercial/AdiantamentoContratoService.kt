@@ -19,7 +19,13 @@ data class AdiantamentoContrato(
     val Pago: BigDecimal,
     val Apropriado: BigDecimal,
     val Devolvido: Int,
+    val PagamentosInvalidos: Int = 0,
+    val ApropriacoesInvalidas: Int = 0,
 ) {
+    init {
+        require(PagamentosInvalidos == 0) { "Pagamento sem valor para adiantamento $DocEntry" }
+        require(ApropriacoesInvalidas == 0) { "Apropriacao sem valor para adiantamento $DocEntry" }
+    }
     fun classe(): ClasseAdiantamento = when {
         Cancelado != "N" -> ClasseAdiantamento.CANCELADO
         Devolvido != 0 -> ClasseAdiantamento.DEVOLVIDO
