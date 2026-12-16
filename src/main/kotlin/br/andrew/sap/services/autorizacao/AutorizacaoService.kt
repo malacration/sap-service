@@ -120,17 +120,22 @@ class AutorizacaoService(
         if (autorizacao.U_status != StatusAutorizacao.PENDENTE)
             throw Exception("Essa autorizacao ja foi decidida (status atual: ${autorizacao.U_status})")
 
+        var liberacaoDesconto: Pair<String, String>? = null
         val documentoCriado = when (autorizacao.U_tipoDocumento) {
-            TipoDocumentoAutorizacao.COTACAO ->
-                quotationsService.save(preparar(autorizacao,
-                    objectMapper.readValue(autorizacao.U_payload, Quotation::class.java), "COTACAO", usuario))
-                    .tryGetValue<Document>()
-            TipoDocumentoAutorizacao.PEDIDO_VENDA ->
-                ordersService.save(preparar(autorizacao,
-                    objectMapper.readValue(autorizacao.U_payload, OrderSales::class.java), "PEDIDO", usuario))
-                    .tryGetValue<Document>()
+            TipoDocumentoAutorizacao.COTACAO -> {
+                val documento = preparar(autorizacao, objectMapper.readValue(autorizacao.U_payload, Quotation::class.java), "COTACAO", usuario)
+                liberacaoDesconto = documento.U_lib_desconto?.let { it to "COTACAO" }
+                quotationsService.save(documento).tryGetValue<Document>()
+            }
+            TipoDocumentoAutorizacao.PEDIDO_VENDA -> {
+                val documento = preparar(autorizacao, objectMapper.readValue(autorizacao.U_payload, OrderSales::class.java), "PEDIDO", usuario)
+                liberacaoDesconto = documento.U_lib_desconto?.let { it to "PEDIDO" }
+                ordersService.save(documento).tryGetValue<Document>()
+            }
             else -> throw Exception("Tipo de documento desconhecido: ${autorizacao.U_tipoDocumento}")
         }
+        // liga o @LIB_DESCONTO ao documento criado: uso unico, conferido pela TN da venda
+        liberacaoDesconto?.let { (codigo, tipo) -> aprovacaoDesconto?.vincular(codigo, tipo, documentoCriado) }
 
         autorizacao.U_status = StatusAutorizacao.APROVADO
         autorizacao.U_autorizador = usuario

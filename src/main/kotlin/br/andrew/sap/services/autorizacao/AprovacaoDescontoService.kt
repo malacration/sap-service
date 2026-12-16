@@ -19,7 +19,10 @@ class AprovacaoDescontoService(
 ) {
     fun <T : Document> preparar(autorizacao: Autorizacao, documento: T, tipoDoc: String, aprovador: String): T {
         if (autorizacao.U_motivo != DescontoAcimaComissaoRegra.MOTIVO) return documento
-        val acima = limiteDesconto.avaliarDocumento(documento).filter { it.acimaDoLimite }
+        val avaliados = limiteDesconto.avaliarDocumento(documento)
+        val acima = avaliados.filter { it.acimaDoLimite }
+        // teto liberado = maior desconto aprovado (nunca nulo = ilimitado): a TN compara cada linha com ele
+        val teto = (acima.ifEmpty { avaliados }).maxOfOrNull { it.desconto }?.setScale(2, java.math.RoundingMode.HALF_UP) ?: java.math.BigDecimal.ZERO
         val solicitante = autorizacao.U_solicitante ?: ""
         val liberacao = registro.registrar(registro.montar(
             regra = DescontoAcimaComissaoRegra.MOTIVO,
@@ -30,9 +33,20 @@ class AprovacaoDescontoService(
             liberadoPor = LiberacaoDescontoService.Pessoa(aprovador, aprovador),
             solicitante = LiberacaoDescontoService.Pessoa(solicitante, solicitante),
             itens = acima,
+            tetoLiberado = teto.toDouble(),
             autorizacao = autorizacao.Code,
+            // ATIVA ate o documento ser criado; vincular() liga ao documento e consome
+            status = "ATIVA",
         ))
         documento.U_lib_desconto = liberacao.Code
         return documento
+    }
+
+    /**
+     * Depois de criado o documento: grava nele o tipo/DocEntry e consome a liberacao. A TN da venda
+     * aceita a liberacao so no documento ligado (ou no pedido copiado da cotacao ligada).
+     */
+    fun vincular(codigo: String, tipoDoc: String, criado: Document) {
+        registro.vincular(codigo, tipoDoc, criado.docEntry ?: throw IllegalStateException("Documento criado sem DocEntry"))
     }
 }

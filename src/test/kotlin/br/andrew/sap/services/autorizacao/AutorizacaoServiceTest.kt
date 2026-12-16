@@ -79,4 +79,26 @@ class AutorizacaoServiceTest {
 
         assertEquals(10, service.maiorCodigoNoSap())
     }
+
+    @Test
+    fun `aprovacao liga o LIB_DESCONTO ao pedido criado`() {
+        val orders = mock<br.andrew.sap.services.documents.OrdersService>()
+        val aprovacao = mock<AprovacaoDescontoService>()
+        val svc = spy(AutorizacaoService(mock(), mock(), mock(), mock(), orders, autorizadorService, mock())).also {
+            it.aprovacaoDesconto = aprovacao
+        }
+        val pendente = Autorizacao("PEDIDO_VENDA", DescontoAcimaComissaoRegra.MOTIVO, "C0001",
+            """{"CardCode":"C0001","BPL_IDAssignedToInvoice":"2","DocumentLines":[]}""").also { it.Code = 12; it.U_status = br.andrew.sap.model.sistema.StatusAutorizacao.PENDENTE }
+        doReturn(pendente).whenever(svc).get(12)
+        doReturn(OData(linkedMapOf())).whenever(svc).update(any(), any())
+        whenever(aprovacao.preparar(any(), any<br.andrew.sap.model.sap.documents.OrderSales>(), any(), any())).thenAnswer {
+            it.getArgument<br.andrew.sap.model.sap.documents.OrderSales>(1).also { d -> d.U_lib_desconto = "lib1" }
+        }
+        whenever(orders.save(any())).doReturn(OData(linkedMapOf("value" to """{"CardCode":"C0001","BPL_IDAssignedToInvoice":"2","DocumentLines":[],"DocEntry":991}""")))
+
+        svc.aprovar(12, "gerente")
+
+        verify(aprovacao).vincular(org.mockito.kotlin.eq("lib1"), org.mockito.kotlin.eq("PEDIDO"),
+            org.mockito.kotlin.argThat { docEntry == 991 })
+    }
 }

@@ -87,4 +87,37 @@ class DescontoAcimaComissaoRegraTest {
     fun `itens do registro levam teto e desconto de cada linha`() {
         assertEquals("A;tabela=3;comissao=1;teto=12.00;desconto=17.00", LiberacaoDescontoService.itens(listOf(acima)))
     }
+
+    @Test
+    fun `aprovacao grava teto liberado nunca nulo e deixa a liberacao ativa ate ligar ao documento`() {
+        val registro = mock<LiberacaoDescontoService>()
+        val lib = br.andrew.sap.model.sistema.LiberacaoDesconto("abc", "n", "DESCONTO_ACIMA_COMISSAO", "PEDIDO", null,
+            "C0001", "2", "gerente", "gerente", "vendedor", "vendedor", "2026-12-16", "10:00:00", "ATIVA", "A")
+        whenever(registro.montar(any(), any(), anyOrNull(), any(), anyOrNull(), any(), any(), any(), anyOrNull(), anyOrNull(), any())).doReturn(lib)
+        whenever(registro.registrar(any())).doReturn(lib)
+        val outro = AvaliacaoDesconto("B", 3, "1", BigDecimal("12.00"), BigDecimal("14.50"))
+        val service = AprovacaoDescontoService(limite(ModoLimiteDesconto.BLOQUEIO, listOf(acima, outro)), registro)
+        val autorizacao = Autorizacao("PEDIDO_VENDA", DescontoAcimaComissaoRegra.MOTIVO, "C0001", "{}").also { it.Code = 12 }
+
+        service.preparar(autorizacao, OrderSales("C0001", null, listOf()), "PEDIDO", "gerente")
+
+        val teto = argumentCaptor<Double>()
+        val status = argumentCaptor<String>()
+        verify(registro).montar(any(), any(), anyOrNull(), any(), anyOrNull(), any(), any(), any(), teto.capture(), anyOrNull(), status.capture())
+        assertEquals(17.0, teto.firstValue)
+        assertEquals("ATIVA", status.firstValue)
+
+        service.vincular("abc", "PEDIDO", OrderSales("C0001", null, listOf()).also { it.docEntry = 991 })
+        verify(registro).vincular("abc", "PEDIDO", 991)
+    }
+
+    @Test
+    fun `U_lib_desconto que chega no JSON e ignorado, mas sai no envio ao SAP`() {
+        val mapper = br.andrew.sap.infrastructure.odata.OData().mapper
+        val lido = mapper.readValue("""{"CardCode":"C0001","BPL_IDAssignedToInvoice":"2","DocumentLines":[],"U_lib_desconto":"de-outro-pedido"}""", OrderSales::class.java)
+        assertNull(lido.U_lib_desconto)
+
+        lido.U_lib_desconto = "abc"
+        assertTrue(mapper.writeValueAsString(lido).contains("\"U_lib_desconto\":\"abc\""))
+    }
 }

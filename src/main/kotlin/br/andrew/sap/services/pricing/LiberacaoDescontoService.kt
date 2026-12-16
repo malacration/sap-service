@@ -51,6 +51,11 @@ class LiberacaoDescontoService(env: SapEnvrioment, restTemplate: RestTemplate, a
 
     fun registrar(liberacao: LiberacaoDesconto): LiberacaoDesconto = save(liberacao).tryGetValue()
 
+    /** Liga a liberacao ao documento que a usou e marca como consumida (uso unico). */
+    fun vincular(codigo: String, tipoDoc: String, docEntry: Int) {
+        update(mapOf("U_tipoDoc" to tipoDoc, "U_docEntry" to docEntry, "U_status" to "CONSUMIDA"), codigo)
+    }
+
     data class Pessoa(val id: String, val nome: String)
 
     companion object {

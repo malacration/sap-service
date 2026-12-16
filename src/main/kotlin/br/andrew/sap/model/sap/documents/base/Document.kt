@@ -106,7 +106,13 @@ open class Document(val CardCode : String,
     var U_venda_futura: Int? = null
     /** Vencimento do boleto vencido que a troca de venda futura substituiu (yyyy-MM-dd). */
     var U_vencimento_original: String? = null
-    /** Code do @LIB_DESCONTO que liberou desconto acima do limite da comissao neste documento. */
+    /**
+     * Code do @LIB_DESCONTO que liberou desconto acima do limite da comissao neste documento. So o
+     * servidor preenche (AprovacaoDescontoService): READ_ONLY ignora o campo em todo JSON que chega
+     * (payload do portal, autorizacao guardada), entao ninguem reaproveita a liberacao de outro pedido.
+     */
+    @field:JsonProperty("U_lib_desconto", access = JsonProperty.Access.READ_ONLY)
+    @get:JsonProperty("U_lib_desconto", access = JsonProperty.Access.READ_ONLY)
     var U_lib_desconto: String? = null
     var U_entrega_vf: Int = 0
     var U_vf_estornada: Int = 0
