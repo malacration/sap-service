@@ -207,6 +207,16 @@ class TrocaContratoService(
             emptyMap()
         }
 
+        // frete digitado: so vale o valor que o liberador aprovou no codigo
+        if (frete.exigeLiberacaoFrete) disponiveis[RegraLiberacaoContrato.FRETE_TROCA]?.let { lib ->
+            val digitado = pedido.freteManualPorUnidade?.let { BigDecimal(it.toString()) }
+            val aprovado = lib.frete
+            if (aprovado == null)
+                erros += "A liberacao de frete nao tem o valor aprovado: peca ao liberador um novo codigo com o frete por unidade."
+            else if (digitado == null || digitado.compareTo(aprovado) != 0)
+                erros += "O frete digitado (R$ ${digitado ?: "-"}/un) difere do aprovado na liberacao (R$ ${aprovado.stripTrailingZeros().toPlainString()}/un)."
+        }
+
         descontos.acimaDoLimite.forEach { erros += descontos.erroComLiberacao(it, disponiveis[RegraLiberacaoContrato.DESCONTO_CONTRATO]) ?: return@forEach }
         if (descontos.acimaDoLimite.isNotEmpty()) {
             avisos += descontos.avisos()

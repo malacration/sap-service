@@ -31,9 +31,11 @@ class LiberacaoContratoServiceTest {
     private val liberador = Solicitante("L1", "Liberador")
     private val vendedor = Solicitante("V1", "Vendedor")
 
-    private fun codigo(regra: RegraLiberacaoContrato, contrato: Int, j: Long = janela, limite: Double? = null,
-                       vencimento: LocalDate? = null): String {
-        service.registrarEmissao(regra, contrato, j, liberador, limite, vencimento)
+    private fun codigo(regra: RegraLiberacaoContrato, contrato: Int, j: Long = janela,
+                       limite: Double? = if (regra == RegraLiberacaoContrato.DESCONTO_CONTRATO) 10.0 else null,
+                       vencimento: LocalDate? = null,
+                       frete: java.math.BigDecimal? = if (regra == RegraLiberacaoContrato.FRETE_TROCA) java.math.BigDecimal("7.20") else null): String {
+        service.registrarEmissao(regra, contrato, j, liberador, limite, vencimento, frete)
         return otp.gerar(regra.name, j, contrato.toString())
     }
 
@@ -203,7 +205,7 @@ class LiberacaoContratoServiceTest {
             service.executar(658, vendedor, listOf(n), setOf(RegraLiberacaoContrato.FRETE_TROCA)) { "nao pode" }
         }
         assertThrows<LiberacaoIndisponivelException> {
-            service.registrarEmissao(RegraLiberacaoContrato.FRETE_TROCA, 658, janela, liberador)
+            service.registrarEmissao(RegraLiberacaoContrato.FRETE_TROCA, 658, janela, liberador, frete = java.math.BigDecimal.ONE)
         }
     }
 
@@ -220,9 +222,27 @@ class LiberacaoContratoServiceTest {
     }
 
     @Test
+    fun `frete aprovado vai para o nonce e desconto sem teto ou frete sem valor sao recusados`() {
+        val frete = service.trocarCodigo(658, "FRETE_TROCA",
+            codigo(RegraLiberacaoContrato.FRETE_TROCA, 658, frete = java.math.BigDecimal("30")), vendedor)
+        assertEquals(0, java.math.BigDecimal("30").compareTo(frete.frete))
+        assertEquals(0, java.math.BigDecimal("30").compareTo(store.nonces.values.single().frete))
+
+        assertThrows<IllegalArgumentException> {
+            service.registrarEmissao(RegraLiberacaoContrato.FRETE_TROCA, 658, janela, liberador)
+        }
+        assertThrows<IllegalArgumentException> {
+            service.registrarEmissao(RegraLiberacaoContrato.DESCONTO_CONTRATO, 658, janela, liberador)
+        }
+        assertThrows<IllegalArgumentException> {
+            service.registrarEmissao(RegraLiberacaoContrato.INADIMPLENCIA_CONTRATO, 658, janela, liberador, frete = java.math.BigDecimal.ONE)
+        }
+    }
+
+    @Test
     fun `parametros fora da regra sao recusados`() {
         assertThrows<IllegalArgumentException> {
-            service.registrarEmissao(RegraLiberacaoContrato.FRETE_TROCA, 658, janela, liberador, limite = 10.0)
+            service.registrarEmissao(RegraLiberacaoContrato.FRETE_TROCA, 658, janela, liberador, limite = 10.0, frete = java.math.BigDecimal.ONE)
         }
         assertThrows<IllegalArgumentException> {
             service.registrarEmissao(RegraLiberacaoContrato.DESCONTO_CONTRATO, 658, janela, liberador, limite = 120.0)

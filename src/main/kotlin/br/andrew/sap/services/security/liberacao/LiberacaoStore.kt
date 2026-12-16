@@ -11,10 +11,12 @@ data class EmissaoOtp(
     val geradoPorId: String,
     val geradoPorNome: String,
     val emitidoEm: String,
-    /** Teto (%) informado pelo liberador. Usado so pela DESCONTO_CONTRATO. Nulo = sem teto. */
+    /** Teto (%) informado pelo liberador. Obrigatorio na DESCONTO_CONTRATO (nunca ilimitado). */
     val limite: Double? = null,
     /** Novo vencimento (yyyy-MM-dd) informado pelo liberador. Usado so pela INADIMPLENCIA_CONTRATO. */
     val vencimento: String? = null,
+    /** Frete por unidade aprovado pelo liberador. Obrigatorio na FRETE_TROCA: a troca exige o mesmo valor. */
+    val frete: java.math.BigDecimal? = null,
 )
 
 /** O que um nonce libera. Imutavel depois de emitido. */
@@ -29,6 +31,7 @@ data class Liberacao(
     val geradoPorNome: String,
     val limite: Double? = null,
     val vencimento: String? = null,
+    val frete: java.math.BigDecimal? = null,
 ) {
     fun regraEnum(): RegraLiberacaoContrato = RegraLiberacaoContrato.exigir(regra)
 }

@@ -24,6 +24,7 @@ data class LiberacaoEmitida(
     val expiraEm: String,
     val limite: Double? = null,
     val vencimento: String? = null,
+    val frete: java.math.BigDecimal? = null,
 )
 
 /** Liberacoes reservadas para uma gravacao. So existe entre reservar() e consumir()/liberar(). */
@@ -72,7 +73,15 @@ class LiberacaoContratoService(
 
     /** Chamado pelo GET /trava/otp. Sem esse registro o codigo nao pode ser trocado (falha fechada). */
     fun registrarEmissao(regra: RegraLiberacaoContrato, contrato: Int, janela: Long, liberador: Solicitante,
-                         limite: Double? = null, vencimento: LocalDate? = null) {
+                         limite: Double? = null, vencimento: LocalDate? = null, frete: java.math.BigDecimal? = null) {
+        if (regra == RegraLiberacaoContrato.DESCONTO_CONTRATO && limite == null)
+            throw IllegalArgumentException("Informe o teto de desconto liberado (%)")
+        if (regra == RegraLiberacaoContrato.FRETE_TROCA && frete == null)
+            throw IllegalArgumentException("Informe o frete por unidade aprovado")
+        if (frete != null && regra != RegraLiberacaoContrato.FRETE_TROCA)
+            throw IllegalArgumentException("Frete aprovado so se aplica a regra ${RegraLiberacaoContrato.FRETE_TROCA}")
+        if (frete != null && frete.signum() < 0)
+            throw IllegalArgumentException("O frete aprovado nao pode ser negativo")
         if (limite != null && (limite < 0.0 || limite > 100.0))
             throw IllegalArgumentException("O teto de desconto deve estar entre 0 e 100%")
         if (limite != null && regra != RegraLiberacaoContrato.DESCONTO_CONTRATO)
@@ -81,7 +90,8 @@ class LiberacaoContratoService(
             throw IllegalArgumentException("Novo vencimento so se aplica a regra ${RegraLiberacaoContrato.INADIMPLENCIA_CONTRATO}")
         if (vencimento != null && vencimento.isBefore(LocalDate.now(clock)))
             throw IllegalArgumentException("O novo vencimento nao pode estar no passado")
-        val emissao = EmissaoOtp(liberador.id, liberador.nome, Instant.now(clock).toString(), limite, vencimento?.toString())
+        val emissao = EmissaoOtp(liberador.id, liberador.nome, Instant.now(clock).toString(), limite, vencimento?.toString(),
+            frete?.setScale(4, java.math.RoundingMode.HALF_UP))
         // duas janelas: o codigo vale na janela em que nasceu e na seguinte
         store.registrarEmissao(regra.name, contrato, janela, emissao, Duration.ofSeconds(otpService.janelaSegundos * 2 + 30))
     }
@@ -114,6 +124,7 @@ class LiberacaoContratoService(
             geradoPorNome = emissao.geradoPorNome,
             limite = emissao.limite,
             vencimento = emissao.vencimento,
+            frete = emissao.frete,
         )
         val emitido = store.emitir(hash(nonce), liberacao, ttl, janela,
             Duration.ofSeconds(otpService.janelaSegundos * 2 + 30))
@@ -123,7 +134,7 @@ class LiberacaoContratoService(
         log.info("Liberacao {} emitida: contrato {} usuario {} (codigo gerado por {})",
             regra, contrato, solicitante.id, emissao.geradoPorId)
         avisar("Liberacao ${regra.name} aceita no contrato $contrato: ${solicitante.nome} usou o codigo gerado por ${emissao.geradoPorNome}")
-        return LiberacaoEmitida(nonce, regra.name, contrato, liberacao.expiraEm, liberacao.limite, liberacao.vencimento)
+        return LiberacaoEmitida(nonce, regra.name, contrato, liberacao.expiraEm, liberacao.limite, liberacao.vencimento, liberacao.frete)
     }
 
     /**

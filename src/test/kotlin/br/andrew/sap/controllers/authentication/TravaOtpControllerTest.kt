@@ -38,16 +38,16 @@ class TravaOtpControllerTest {
 
     @Test
     fun `trava da TN gera codigo sem vinculo, como antes`() {
-        val r = controller.gerar("custo", null, null, null, usuario("liberacao_trava"))
+        val r = controller.gerar("custo", null, null, null, null, usuario("liberacao_trava"))
         assertEquals(otp.gerar("CUSTO"), r.codigo)
         assertNull(r.contrato)
     }
 
     @Test
     fun `regra de contrato exige o contrato e registra quem gerou`() {
-        assertThrows<IllegalArgumentException> { controller.gerar("FRETE_TROCA", null, null, null, usuario("otp_frete_digitacao")) }
+        assertThrows<IllegalArgumentException> { controller.gerar("FRETE_TROCA", null, null, java.math.BigDecimal.ONE, null, usuario("otp_frete_digitacao")) }
 
-        val r = controller.gerar("FRETE_TROCA", 658, null, null, usuario("otp_frete_digitacao"))
+        val r = controller.gerar("FRETE_TROCA", 658, null, java.math.BigDecimal.ONE, null, usuario("otp_frete_digitacao"))
         assertEquals(otp.gerar("FRETE_TROCA", otp.janelaAtual(), "658"), r.codigo)
         assertEquals(658, r.contrato)
         assertEquals("9", store.emissoes.values.single().geradoPorId)
@@ -55,13 +55,13 @@ class TravaOtpControllerTest {
 
     @Test
     fun `liberacao_trava nao gera regra de contrato`() {
-        assertThrows<ResponseStatusException> { controller.gerar("FRETE_TROCA", 658, null, null, usuario("liberacao_trava")) }
+        assertThrows<ResponseStatusException> { controller.gerar("FRETE_TROCA", 658, null, java.math.BigDecimal.ONE, null, usuario("liberacao_trava")) }
         assertTrue(store.emissoes.isEmpty())
     }
 
     @Test
     fun `regra inativa ou inexistente e recusada`() {
-        assertThrows<Exception> { controller.gerar("DESCONTO_CONTRATO", 658, null, null, usuario("admin")) }
+        assertThrows<Exception> { controller.gerar("DESCONTO_CONTRATO", 658, null, null, null, usuario("admin")) }
     }
 
     @Test

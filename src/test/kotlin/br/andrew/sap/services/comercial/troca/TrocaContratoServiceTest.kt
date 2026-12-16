@@ -123,9 +123,12 @@ class TrocaContratoServiceTest {
     private fun boleto(docEntry: Int, total: String, venc: String, pago: String = "0") =
         AdiantamentoContrato(docEntry, docEntry, venc, BigDecimal(total), "N", "O", BigDecimal(pago), BigDecimal.ZERO, 0)
 
-    private fun nonce(regra: RegraLiberacaoContrato, vencimento: LocalDate? = null): String {
+    private fun nonce(regra: RegraLiberacaoContrato, vencimento: LocalDate? = null, frete: String = "1.00",
+                      limite: Double = 20.0): String {
         val janela = otp.janelaAtual()
-        liberacao.registrarEmissao(regra, 658, janela, Solicitante("L", "Liberador"), vencimento = vencimento)
+        liberacao.registrarEmissao(regra, 658, janela, Solicitante("L", "Liberador"),
+            limite = limite.takeIf { regra == RegraLiberacaoContrato.DESCONTO_CONTRATO }, vencimento = vencimento,
+            frete = BigDecimal(frete).takeIf { regra == RegraLiberacaoContrato.FRETE_TROCA })
         return liberacao.trocarCodigo(658, regra.name, otp.gerar(regra.name, janela, "658"), vendedor).nonce
     }
 
@@ -272,6 +275,23 @@ class TrocaContratoServiceTest {
         verify(batch).run(enviado.capture())
         assertTrue(store.nonces.isEmpty(), "uso unico")
         assertThrows<LiberacaoNecessariaException> { service.executar(pedido, vendedor) }
+    }
+
+    @Test
+    fun `frete digitado diferente do aprovado no codigo e recusado`() {
+        carrega(contrato())
+        val n = nonce(RegraLiberacaoContrato.FRETE_TROCA, frete = "30.00")
+
+        val previa = service.previa(PedidoTroca("658", listOf(), listOf(produto(10.0)), liberacoes = listOf(n), freteManualPorUnidade = 0.01), vendedor)
+        assertFalse(previa.podeConfirmar)
+        assertTrue(previa.erros.any { it.contains("difere do aprovado") && it.contains("30/un") }, previa.erros.toString())
+
+        val pedido = PedidoTroca("658", listOf(), listOf(produto(10.0)), liberacoes = listOf(n), freteManualPorUnidade = 0.01)
+        assertThrows<Exception> { service.executar(pedido, vendedor) }
+        verify(batch, never()).run(any<BatchList>())
+
+        val certo = service.previa(PedidoTroca("658", listOf(), listOf(produto(10.0)), liberacoes = listOf(n), freteManualPorUnidade = 30.0), vendedor)
+        assertTrue(certo.erros.isEmpty(), certo.erros.toString())
     }
 
     @Test

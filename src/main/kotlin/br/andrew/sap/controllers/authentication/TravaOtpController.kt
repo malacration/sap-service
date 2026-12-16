@@ -44,7 +44,8 @@ class TravaOtpController(
     /**
      * @param contrato obrigatorio nas regras de contrato de venda futura (RegraLiberacaoContrato): o
      *   codigo so vale para ele. Ignorado nas travas da TransactionNotification.
-     * @param limite teto (%) do desconto liberado, so na DESCONTO_CONTRATO. Opcional.
+     * @param limite teto (%) do desconto liberado, so na DESCONTO_CONTRATO. Obrigatorio nela.
+     * @param frete frete por unidade aprovado, so na FRETE_TROCA. Obrigatorio nela.
      * @param vencimento novo vencimento do boleto da troca, so na INADIMPLENCIA_CONTRATO. Opcional.
      */
     @GetMapping("/otp")
@@ -52,6 +53,7 @@ class TravaOtpController(
         @RequestParam("regra") regra: String,
         @RequestParam("contrato", required = false) contrato: Int?,
         @RequestParam("limite", required = false) limite: Double?,
+        @RequestParam("frete", required = false) frete: java.math.BigDecimal?,
         @RequestParam("vencimento", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) vencimento: LocalDate?,
         auth: Authentication,
     ): TravaOtpResponse {
@@ -74,7 +76,7 @@ class TravaOtpController(
             val doc = contrato ?: throw IllegalArgumentException("Informe o contrato: o codigo da regra $regraNorm so vale para um contrato")
             // Sem o registro de quem gerou, a troca do codigo e recusada: grava antes de devolver.
             liberacaoContratoService.registrarEmissao(regraContrato, doc, janela,
-                Solicitante(user?.id ?: "desconhecido", user?._name ?: "desconhecido"), limite, vencimento)
+                Solicitante(user?.id ?: "desconhecido", user?._name ?: "desconhecido"), limite, vencimento, frete)
             travaOtpService.gerar(regraNorm, janela, doc.toString())
         } else {
             travaOtpService.gerar(regraNorm, janela)
@@ -108,6 +110,7 @@ class TravaOtpController(
                     vinculaContrato = RegraLiberacaoContrato.from(it.Code) != null,
                     aceitaLimite = RegraLiberacaoContrato.from(it.Code) == RegraLiberacaoContrato.DESCONTO_CONTRATO,
                     aceitaVencimento = RegraLiberacaoContrato.from(it.Code) == RegraLiberacaoContrato.INADIMPLENCIA_CONTRATO,
+                    aceitaFrete = RegraLiberacaoContrato.from(it.Code) == RegraLiberacaoContrato.FRETE_TROCA,
                 )
             }
     }
@@ -152,4 +155,5 @@ data class RegraPermitidaDto(
     val vinculaContrato: Boolean,
     val aceitaLimite: Boolean,
     val aceitaVencimento: Boolean,
+    val aceitaFrete: Boolean = false,
 )

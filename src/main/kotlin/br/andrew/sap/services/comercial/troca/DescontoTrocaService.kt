@@ -15,7 +15,10 @@ class DescontosTroca(val avaliacoes: List<AvaliacaoDesconto>) {
      * proprio (Liberacao.limite). Sem liberacao nao e erro aqui: entra como liberacao faltante.
      */
     fun erroComLiberacao(a: AvaliacaoDesconto, liberacao: Liberacao?): String? {
-        val limite = liberacao?.limite ?: return null
+        if (liberacao == null) return null
+        // codigo antigo sem teto nao vale como "ilimitado"
+        val limite = liberacao.limite
+            ?: return "A liberacao de desconto nao tem teto: peca ao liberador um novo codigo com o teto (%)."
         return if (a.desconto > java.math.BigDecimal(limite.toString()).add(LimiteDescontoService.TOLERANCIA))
             "O desconto de ${a.desconto}% no produto ${a.itemCode} passa do teto liberado (${limite}%)."
         else null
