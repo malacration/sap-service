@@ -414,8 +414,9 @@ class DownPaymentService(env: SapEnvrioment,
         return HandlePaymentTermsLines(paymentService.getParcelas(condicao)).calculaVencimentos(valor.toString(), inicio, 0)
     }
 
+    /** Returns warnings for the user: an ODPI created whose boleto BankPlus did not register. */
     fun createAdiantamentoBycontrato(contrato: Contrato, carenciaDias: Int, saldo: BigDecimal,
-                                   ultimoVencimento: LocalDate?, verificar: () -> Unit) {
+                                   ultimoVencimento: LocalDate?, verificar: () -> Unit): List<String> {
         val order = try {
             orderService.getById(contrato.U_orderDocEntry).tryGetValue<OrderSales>()
         } catch (e: Exception) {
@@ -429,6 +430,7 @@ class DownPaymentService(env: SapEnvrioment,
                     ?: throw Exception("Erro ao pegar da condição de pagamento")))
             termos.calculaVencimentos(saldo.toString(), LocalDate.now(), carenciaDias)
         }
+        val avisos = mutableListOf<String>()
         parcelas.forEach {
             verificar()
             val adiantamento = this.adiantamentosVendaFuturaSave(contrato,it,order)
@@ -441,7 +443,10 @@ class DownPaymentService(env: SapEnvrioment,
                     OrigemBoletoEnum.adiantamento)
             }catch (e : Exception){
                 logger.error("Erro ao gerar boleto",e)
+                avisos += "Adiantamento Nº ${adiantamento.docNum} (DocEntry ${adiantamento.docEntry}) gerado, mas o boleto " +
+                    "nao foi registrado no BankPlus (${e.message ?: e.javaClass.simpleName}). Gere o boleto pela cobranca."
             }
         }
+        return avisos
     }
 }

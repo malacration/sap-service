@@ -4,6 +4,7 @@ import br.andrew.sap.model.self.vendafutura.Contrato
 import br.andrew.sap.services.documents.DownPaymentService
 import org.springframework.stereotype.Service
 import java.math.BigDecimal
+import java.time.LocalDate
 
 data class AdiantamentoEmissaoResumo(
     val docEntry: Int,
@@ -27,6 +28,15 @@ fun previaEmissao(total: BigDecimal, adiantamentos: List<AdiantamentoContrato>):
     return PreviaEmissaoAdiantamento(total, total - linhas.sumOf { it.valorConsiderado }, linhas)
 }
 
+data class ResultadoEmissaoAdiantamento(val avisos: List<String>)
+
+/**
+ * Due date of the balance: the last valid advance's, unless it is already past. Then the contract
+ * payment terms apply from today (same rule as the troca): a balance must not be born overdue.
+ */
+fun vencimentoSaldo(ultimoValido: LocalDate?, hoje: LocalDate = LocalDate.now()): LocalDate? =
+    ultimoValido?.takeIf { !it.isBefore(hoje) }
+
 @Service
 class EmissaoAdiantamentoVendaFuturaService(
     private val contratos: ContratoVendaFuturaService,
@@ -44,9 +54,9 @@ class EmissaoAdiantamentoVendaFuturaService(
         val lista = classificacao.classificar(id)
         val saldo = previaEmissao(contrato.total(), lista).saldo
         require(saldo > BigDecimal("0.01")) { "O contrato nao possui saldo para gerar adiantamentos" }
-        val vencimento = lista.firstOrNull {
+        val vencimento = vencimentoSaldo(lista.firstOrNull {
             it.classe() != ClasseAdiantamento.CANCELADO && it.classe() != ClasseAdiantamento.DEVOLVIDO
-        }?.vencimento()
-        adiantamentos.createAdiantamentoBycontrato(contrato, 0, saldo, vencimento, verificar)
+        }?.vencimento())
+        ResultadoEmissaoAdiantamento(adiantamentos.createAdiantamentoBycontrato(contrato, 0, saldo, vencimento, verificar))
     }
 }

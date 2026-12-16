@@ -110,4 +110,30 @@ class EmissaoAdiantamentoVendaFuturaServiceTest {
         assertEquals(LocalDate.parse("2027-03-15"), dataSap("2027-03-15T00:00:00"))
         assertEquals(LocalDate.parse("2027-03-15"), dataSap(" 2027-03-15 "))
     }
+
+    @Test
+    fun `vencimento do ultimo valido no passado vira condicao a partir de hoje`() {
+        val hoje = LocalDate.parse("2026-12-16")
+        assertEquals(null, vencimentoSaldo(LocalDate.parse("2026-10-01"), hoje))
+        assertEquals(hoje, vencimentoSaldo(hoje, hoje))
+        assertEquals(LocalDate.parse("2027-01-10"), vencimentoSaldo(LocalDate.parse("2027-01-10"), hoje))
+        assertEquals(null, vencimentoSaldo(null, hoje))
+    }
+
+    @Test
+    fun `ultimo valido vencido emite pela condicao e devolve o aviso do BankPlus`() {
+        val contratos = mock<ContratoVendaFuturaService>()
+        val classificacao = mock<AdiantamentoContratoService>()
+        val downPayments = mock<DownPaymentService>()
+        val service = EmissaoAdiantamentoVendaFuturaService(contratos, classificacao, downPayments,
+            TravaContratoVendaFutura(mock<ObjectProvider<StringRedisTemplate>>()))
+        val contrato = Contrato(10, "C1", mutableListOf(Item("A", "A", 1000.0, 1.0, 1000.0, 0.0, 1.0, "UN")), 1, "Cliente", 1)
+            .also { it.DocEntry = 1 }
+        whenever(contratos.getById(1)).thenReturn(OData(linkedMapOf("value" to OData().mapper.writeValueAsString(contrato))))
+        whenever(classificacao.classificar(1)).thenReturn(listOf(linha(1, "400", "0").copy(DocDueDate = "2026-10-01")))
+        whenever(downPayments.createAdiantamentoBycontrato(any(), eq(0), eq(BigDecimal("600.00")), isNull(), any()))
+            .thenReturn(listOf("boleto nao registrado"))
+
+        assertEquals(listOf("boleto nao registrado"), service.emitir(1).avisos)
+    }
 }

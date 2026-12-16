@@ -25,6 +25,7 @@ import br.andrew.sap.services.comercial.EntregaPendenteBaixa
 import br.andrew.sap.model.sap.partner.AddresType
 import br.andrew.sap.services.comercial.ContratoVendaFuturaService
 import br.andrew.sap.services.comercial.EmissaoAdiantamentoVendaFuturaService
+import br.andrew.sap.services.comercial.ResultadoEmissaoAdiantamento
 import br.andrew.sap.services.comercial.CondicaoPagamentoContratoService
 import br.andrew.sap.services.comercial.FreteContratoService
 import br.andrew.sap.services.financeiro.InternalReconciliationsService
@@ -424,9 +425,8 @@ class ContratoVendaFuturaController(
     }
 
     @GetMapping("/emitir-boletos/{docEntry}")
-    fun emitirBoleto(@PathVariable docEntry : Int){
+    fun emitirBoleto(@PathVariable docEntry : Int): ResultadoEmissaoAdiantamento =
         emissaoAdiantamento.emitir(docEntry)
-    }
 
     /**
      * A retirada pode sair para outro endereco do cliente, desde que caia na MESMA regiao de

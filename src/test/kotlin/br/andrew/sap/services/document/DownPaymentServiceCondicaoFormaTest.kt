@@ -20,6 +20,7 @@ import br.andrew.sap.services.journal.JournalEntriesService
 import br.andrew.sap.services.security.AuthService
 import br.andrew.sap.services.uzzipay.DynamicPixQrCodeService
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.mock
 import br.andrew.sap.model.sap.documents.base.Document
@@ -148,6 +149,20 @@ class DownPaymentServiceCondicaoFormaTest {
             }
         }
         verify(bankPlus, never()).geraBoletos(any(), any(), any(), any(), any())
+    }
+
+    @Test
+    fun `falha do BankPlus depois de criar o adiantamento volta como aviso`() {
+        val odata = OData(linkedMapOf("value" to OData().mapper.writeValueAsString(pedido(13, null))))
+        whenever(orderService.getById(99)).doReturn(odata)
+        val salvo = Document("C0001", "2027-01-16", listOf(), "2").also { it.docEntry = 9; it.docNum = "90" }
+        doReturn(salvo).whenever(service).adiantamentosVendaFuturaSave(eq(contrato), any(), any())
+        whenever(bankPlus.geraBoletos(any(), any(), any(), any(), any())).thenThrow(RuntimeException("data invalida"))
+
+        val avisos = service.createAdiantamentoBycontrato(contrato, 0, BigDecimal("100"), LocalDate.of(2027, 1, 16)) { }
+
+        assertEquals(1, avisos.size)
+        assertTrue(avisos.single().contains("Nº 90") && avisos.single().contains("data invalida"), avisos.single())
     }
 
     @Test
