@@ -28,6 +28,12 @@ venda-futura.vinculo-adiantamento.tolerancia=0.10
 # Quando o Service Layer nao devolve DownPaymentType, aceita como fatura de adiantamento so com
 # lancamento contabil (ODPI.TransId + OJDT) e pagamento. false = so o tipo explicito (modo estrito).
 venda-futura.vinculo-adiantamento.tipo-fallback-lancamento=true
+# Sobra de centavos do adiantamento depois da apropriacao: ate este valor, e so quando nenhuma outra
+# entrega do contrato pode usar o saldo, o schedule saca o adiantamento inteiro e lanca a diferenca
+# como ganho em venda-futura.conta-ganho-spread (sem a conta, nao absorve). Entre 0 e spread-maximo;
+# a SBO_SP_VALIDACAO_VENDA_FUTURA aceita apropriado ate o total da nota + 0,10.
+venda-futura.sobra-tolerancia=0.10
+venda-futura.conta-ganho-spread=
 
 # ----- Autenticacao via Keycloak (toggle) -----
 # Quando habilitado, o backend passa a aceitar tokens do Keycloak (RS256, via

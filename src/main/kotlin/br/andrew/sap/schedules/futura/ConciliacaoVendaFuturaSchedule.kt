@@ -5,11 +5,9 @@ import br.andrew.sap.infrastructure.odata.Condicao
 import br.andrew.sap.infrastructure.odata.Filter
 import br.andrew.sap.infrastructure.odata.Predicate
 import br.andrew.sap.model.sap.documents.Invoice
-import br.andrew.sap.model.sap.documents.base.adiantamento.ApropriacaoAdiantamento
 import br.andrew.sap.model.transaction.TransactionCodeTypes
-import br.andrew.sap.services.comercial.ApropriacaoVendaFuturaService
 import br.andrew.sap.services.comercial.EntregaJaApropriadaException
-import br.andrew.sap.services.documents.DownPaymentService
+import br.andrew.sap.services.comercial.SobraAdiantamentoVendaFuturaService
 import br.andrew.sap.services.documents.InvoiceService
 import br.andrew.sap.services.journal.JournalEntriesService
 import org.slf4j.Logger
@@ -28,10 +26,9 @@ import java.util.concurrent.TimeUnit
     "venda-futura.adiantamento-item",
     "venda-futura.conta-controle"], matchIfMissing = false)
 class ConciliacaoVendaFuturaSchedule(
-    val adiantamentoService : DownPaymentService,
     val journalEntriesService : JournalEntriesService,
     val inoviceService : InvoiceService,
-    val apropriacaoVendaFuturaService: ApropriacaoVendaFuturaService,
+    val sobraAdiantamentoService: SobraAdiantamentoVendaFuturaService,
     @Value("\${venda-futura.filiais:-2}") val filiais : List<Int>) {
 
     val logger: Logger = LoggerFactory.getLogger(ConciliacaoVendaFuturaSchedule::class.java)
@@ -61,11 +58,9 @@ class ConciliacaoVendaFuturaSchedule(
                     inoviceService.get(invoiceFilter).tryGetValues<Invoice>()
                         .filter { memoReclassificacaoEntrega(it) == journalReclassificado.memo }
                         .forEach { invoice ->
-                        val adiantamentos = adiantamentoService.adiantamentosAbertos(invoice)
-                        val adiantamentosDisponiveis = ApropriacaoAdiantamento(invoice, adiantamentos).get()
-                        if (adiantamentosDisponiveis.isNotEmpty()) {
-                            apropriacaoVendaFuturaService.conciliar(invoice, journalReclassificado, adiantamentosDisponiveis)
-                        }
+                        // adiantamento que nao cobre a nota fica para a baixa com spread; sobra de
+                        // centavos ate a tolerancia e absorvida como ganho
+                        sobraAdiantamentoService.apropriar(invoice, journalReclassificado)
                     }
                 }catch (e : EntregaJaApropriadaException){
                     logger.warn("Reclassificacao sem apropriacao a fazer - estornar o lancamento a mais. {}", e.message)
