@@ -201,7 +201,7 @@ class TrocaContratoService(
         }
 
         val disponiveis = try {
-            liberacaoService.disponiveis(id, solicitante.id, pedido.liberacoes)
+            liberacaoService.disponiveis(id, solicitante.chave, pedido.liberacoes)
         } catch (e: LiberacaoIndisponivelException) {
             if (!pedido.liberacoes.isNullOrEmpty()) avisos += e.message ?: "Liberacao indisponivel"
             emptyMap()

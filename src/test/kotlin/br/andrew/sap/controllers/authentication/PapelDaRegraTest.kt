@@ -22,10 +22,22 @@ class PapelDaRegraTest {
     }
 
     @Test
-    fun `papel do catalogo vale para a regra`() {
+    fun `papel do catalogo vale para a regra quando esta entre os extras configurados`() {
         val deposito = TravaRegra("DEPOSITO", U_Papel = "logistica")
-        assertTrue(PapelDaRegra.podeGerar(usuario("logistica"), deposito))
-        assertFalse(PapelDaRegra.podeGerar(usuario("liberacao_trava"), deposito))
+        val extras = PapelDaRegra.extras(" Logistica , ")
+        assertTrue(PapelDaRegra.podeGerar(usuario("logistica"), deposito, extras))
+        assertFalse(PapelDaRegra.podeGerar(usuario("liberacao_trava"), deposito, extras))
+    }
+
+    @Test
+    fun `papel fora dos permitidos nao vale - so admin gera`() {
+        val frete = TravaRegra("FRETE_TROCA", U_Papel = "vendedor")
+        assertEquals("admin", PapelDaRegra.exigido(frete))
+        assertFalse(PapelDaRegra.podeGerar(usuario("vendedor"), frete))
+        assertTrue(PapelDaRegra.podeGerar(usuario("admin"), frete))
+        org.junit.jupiter.api.assertThrows<org.springframework.web.server.ResponseStatusException> { PapelDaRegra.validar("vendedor") }
+        PapelDaRegra.validar("otp_frete_digitacao")
+        PapelDaRegra.validar("logistica", setOf("logistica"))
     }
 
     @Test

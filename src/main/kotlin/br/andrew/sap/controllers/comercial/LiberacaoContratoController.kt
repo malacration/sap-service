@@ -38,6 +38,10 @@ class LiberacaoContratoController(
     @PostMapping("{docEntry}/liberacao/solicitacao")
     fun solicitar(@PathVariable docEntry: Int, @RequestBody body: SolicitacaoLiberacaoDto, auth: Authentication) {
         val contrato = contratoService.getById(docEntry).tryGetValue<Contrato>()
+        // mesma regra da listagem de contratos: vendedor so o proprio, admin/vendedor_admin todos
+        val user = auth as? User
+        if (user != null && user.superVendedor() == -1 && contrato.U_vendedor.toString() != user.id)
+            throw org.springframework.web.server.ResponseStatusException(HttpStatus.FORBIDDEN, "Sem acesso a este contrato")
         liberacaoService.solicitar(docEntry, contrato.U_filial, body.regra ?: "", body.detalhe, solicitante(auth))
     }
 
@@ -68,7 +72,7 @@ class LiberacaoContratoController(
         /** Mesmo id que amarra o nonce na emissao e no uso (troca). */
         fun solicitante(auth: Authentication): Solicitante {
             val user = auth as? User
-            return if (user != null) Solicitante(user.id, user._name)
+            return if (user != null) Solicitante(user.id, user._name, user.origin.name)
             else Solicitante(auth.name ?: "anonimo", auth.name ?: "anonimo")
         }
     }

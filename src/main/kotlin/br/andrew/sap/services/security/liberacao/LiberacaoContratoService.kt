@@ -14,8 +14,13 @@ import java.time.LocalDate
 import java.util.Base64
 import java.util.UUID
 
-/** Quem pede ou usa a liberacao. `id` e o que amarra o nonce; `nome` so vai para log e aviso. */
-data class Solicitante(val id: String, val nome: String)
+/**
+ * Quem pede ou usa a liberacao. `chave` (origem + id) e o que amarra o nonce: colaborador (EmployeeID)
+ * e vendedor (SalesPersonCode) dividem o mesmo espaco numerico de id. `nome` so vai para log e aviso.
+ */
+data class Solicitante(val id: String, val nome: String, val origem: String? = null) {
+    val chave: String get() = origem?.let { "$it:$id" } ?: id
+}
 
 data class LiberacaoEmitida(
     val nonce: String,
@@ -88,10 +93,10 @@ class LiberacaoContratoService(
             throw IllegalArgumentException("Teto de desconto so se aplica a regra ${RegraLiberacaoContrato.DESCONTO_CONTRATO}")
         if (vencimento != null && regra != RegraLiberacaoContrato.INADIMPLENCIA_CONTRATO)
             throw IllegalArgumentException("Novo vencimento so se aplica a regra ${RegraLiberacaoContrato.INADIMPLENCIA_CONTRATO}")
-        if (vencimento != null && vencimento.isBefore(LocalDate.now(clock)))
+        if (vencimento != null && vencimento.isBefore(LocalDate.now(clock.withZone(ZONA_NEGOCIO))))
             throw IllegalArgumentException("O novo vencimento nao pode estar no passado")
         val emissao = EmissaoOtp(liberador.id, liberador.nome, Instant.now(clock).toString(), limite, vencimento?.toString(),
-            frete?.setScale(4, java.math.RoundingMode.HALF_UP))
+            frete?.setScale(4, java.math.RoundingMode.HALF_UP), liberador.chave)
         // duas janelas: o codigo vale na janela em que nasceu e na seguinte
         store.registrarEmissao(regra.name, contrato, janela, emissao, Duration.ofSeconds(otpService.janelaSegundos * 2 + 30))
     }
@@ -101,7 +106,7 @@ class LiberacaoContratoService(
         // conta ANTES de validar (INCR atomico): rajada em paralelo nao ganha mais tentativas. Por
         // usuario, para um vendedor nao bloquear o contrato dos outros; e um teto maior por contrato.
         val bloqueio = Duration.ofMinutes(bloqueioMinutos)
-        val doUsuario = store.registrarFalha(contrato, regra.name, solicitante.id, bloqueio)
+        val doUsuario = store.registrarFalha(contrato, regra.name, solicitante.chave, bloqueio)
         val doContrato = store.registrarFalha(contrato, regra.name, null, bloqueio)
         if (doUsuario > maxFalhas || doContrato > maxFalhas * FATOR_TENTATIVAS_CONTRATO)
             throw IllegalStateException("Muitas tentativas de codigo invalido para este contrato. Aguarde $bloqueioMinutos minutos e peca um novo codigo.")
@@ -114,12 +119,19 @@ class LiberacaoContratoService(
         }
         val emissao = store.emissao(regra.name, contrato, janela)
             ?: throw IllegalArgumentException("Codigo de liberacao nao reconhecido. Peca ao liberador um novo codigo.")
+        // separacao de funcoes: quem gerou o codigo nao usa o proprio codigo (nem admin)
+        if ((emissao.geradoPorChave ?: emissao.geradoPorId) == solicitante.chave ||
+            (emissao.geradoPorChave == null && emissao.geradoPorId == solicitante.id)) {
+            log.warn("Tentativa de usar o proprio codigo de liberacao: contrato {} regra {} usuario {}", contrato, regra, solicitante.chave)
+            avisar("Liberacao ${regra.name} recusada no contrato $contrato: ${solicitante.nome} tentou usar um codigo gerado por ele mesmo")
+            throw IllegalArgumentException("O codigo foi gerado por voce: a liberacao precisa ser feita por outra pessoa.")
+        }
 
         val nonce = novoNonce()
         val agora = Instant.now(clock)
         val liberacao = Liberacao(
             contrato = contrato,
-            usuario = solicitante.id,
+            usuario = solicitante.chave,
             regra = regra.name,
             operacao = OPERACAO_TROCA,
             emitidoEm = agora.toString(),
@@ -134,10 +146,10 @@ class LiberacaoContratoService(
             Duration.ofSeconds(otpService.janelaSegundos * 2 + 30))
         if (!emitido)
             throw IllegalStateException("Este codigo ja foi usado. Peca ao liberador o proximo codigo.")
-        runCatching { store.limparFalhas(contrato, regra.name, solicitante.id) }
+        runCatching { store.limparFalhas(contrato, regra.name, solicitante.chave) }
 
         log.info("Liberacao {} emitida: contrato {} usuario {} (codigo gerado por {})",
-            regra, contrato, solicitante.id, emissao.geradoPorId)
+            regra, contrato, solicitante.chave, emissao.geradoPorId)
         avisar("Liberacao ${regra.name} aceita no contrato $contrato: ${solicitante.nome} usou o codigo gerado por ${emissao.geradoPorNome}")
         return LiberacaoEmitida(nonce, regra.name, contrato, liberacao.expiraEm, liberacao.limite, liberacao.vencimento, liberacao.frete)
     }
@@ -148,7 +160,7 @@ class LiberacaoContratoService(
      */
     fun solicitar(contrato: Int, filial: Int?, regraCodigo: String, detalhe: String?, solicitante: Solicitante) {
         val regra = RegraLiberacaoContrato.exigir(regraCodigo)
-        val nova = store.marcarSolicitacao(contrato, solicitante.id, regra.name, Duration.ofSeconds(intervaloSolicitacao))
+        val nova = store.marcarSolicitacao(contrato, solicitante.chave, regra.name, Duration.ofSeconds(intervaloSolicitacao))
         if (!nova)
             throw IllegalStateException("Ja existe uma solicitacao recente desta liberacao. Aguarde o liberador.")
         val texto = detalhe
@@ -156,7 +168,7 @@ class LiberacaoContratoService(
             ?.trim()
             ?.take(200)
             ?.takeIf { it.isNotEmpty() }
-        log.info("Solicitacao de liberacao {}: contrato {} usuario {}", regra, contrato, solicitante.id)
+        log.info("Solicitacao de liberacao {}: contrato {} usuario {}", regra, contrato, solicitante.chave)
         avisar(buildString {
             append("Solicitacao de liberacao ${regra.name} (${regra.descricao}): ${solicitante.nome} pede codigo para o contrato $contrato")
             filial?.let { append(", filial $it") }
@@ -233,7 +245,7 @@ class LiberacaoContratoService(
                      regras: Set<RegraLiberacaoContrato>,
                      detalhes: (ReservaLiberacao) -> Map<RegraLiberacaoContrato, String> = { emptyMap() },
                      gravacao: (ReservaLiberacao) -> T): T {
-        val reserva = reservar(contrato, solicitante.id, nonces, regras)
+        val reserva = reservar(contrato, solicitante.chave, nonces, regras)
         val resultado = try {
             gravacao(reserva)
         } catch (e: Throwable) {
@@ -251,8 +263,8 @@ class LiberacaoContratoService(
 
     fun cancelar(contrato: Int, regraCodigo: String, solicitante: Solicitante) {
         val regra = RegraLiberacaoContrato.exigir(regraCodigo)
-        store.cancelar(contrato, solicitante.id, regra.name)
-        log.info("Liberacao {} cancelada: contrato {} usuario {}", regra, contrato, solicitante.id)
+        store.cancelar(contrato, solicitante.chave, regra.name)
+        log.info("Liberacao {} cancelada: contrato {} usuario {}", regra, contrato, solicitante.chave)
     }
 
     private fun validas(contrato: Int, usuario: String, nonces: List<String>?): Map<RegraLiberacaoContrato, Pair<String, Liberacao>> =
@@ -294,6 +306,8 @@ class LiberacaoContratoService(
         const val OPERACAO_TROCA = "TROCA"
         /** Teto de tentativas por contrato + regra = maxFalhas x este fator (somando os usuarios). */
         const val FATOR_TENTATIVAS_CONTRATO = 4
+        /** "Hoje" do negocio: depois das 20h em Porto Velho o UTC ja e amanha. */
+        val ZONA_NEGOCIO: java.time.ZoneId = java.time.ZoneId.of("America/Sao_Paulo")
 
         internal fun resultadoIncerto(e: Throwable): Boolean =
             generateSequence(e) { it.cause }.take(10).any {

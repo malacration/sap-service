@@ -41,6 +41,10 @@ class TravaOtpController(
 ) {
     private val log = LoggerFactory.getLogger(TravaOtpController::class.java)
 
+    /** Papeis proprios de travas da TN aceitos em U_Papel (ver PapelDaRegra). */
+    @field:org.springframework.beans.factory.annotation.Value("\${trava.papeis-extras:}")
+    var papeisExtras: String = ""
+
     /**
      * @param contrato obrigatorio nas regras de contrato de venda futura (RegraLiberacaoContrato): o
      *   codigo so vale para ele. Ignorado nas travas da TransactionNotification.
@@ -66,7 +70,7 @@ class TravaOtpController(
         val regraAtiva = travaRegraService.ativa(regraNorm)
             ?: throw Exception("Regra '$regraNorm' inexistente ou inativa. Cadastre ou ative em Configuracoes > Regras de Trava.")
 
-        if (user != null && !PapelDaRegra.podeGerar(user, regraAtiva))
+        if (user != null && !PapelDaRegra.podeGerar(user, regraAtiva, PapelDaRegra.extras(papeisExtras)))
             throw ResponseStatusException(HttpStatus.FORBIDDEN, "Sem permissao para gerar codigo de liberacao desta regra")
 
         val quem = user?.let { "${it._name} (${it.id})" } ?: "desconhecido"
@@ -76,7 +80,7 @@ class TravaOtpController(
             val doc = contrato ?: throw IllegalArgumentException("Informe o contrato: o codigo da regra $regraNorm so vale para um contrato")
             // Sem o registro de quem gerou, a troca do codigo e recusada: grava antes de devolver.
             liberacaoContratoService.registrarEmissao(regraContrato, doc, janela,
-                Solicitante(user?.id ?: "desconhecido", user?._name ?: "desconhecido"), limite, vencimento, frete)
+                Solicitante(user?.id ?: "desconhecido", user?._name ?: "desconhecido", user?.origin?.name), limite, vencimento, frete)
             travaOtpService.gerar(regraNorm, janela, doc.toString())
         } else {
             travaOtpService.gerar(regraNorm, janela)
@@ -102,7 +106,7 @@ class TravaOtpController(
     fun permitidas(auth: Authentication): List<RegraPermitidaDto> {
         val user = auth as? User
         return travaRegraService.listar(false)
-            .filter { user == null || PapelDaRegra.podeGerar(user, it) }
+            .filter { user == null || PapelDaRegra.podeGerar(user, it, PapelDaRegra.extras(papeisExtras)) }
             .map {
                 RegraPermitidaDto(
                     codigo = it.Code ?: "",
@@ -125,21 +129,40 @@ class TravaOtpController(
  *  - regra com U_Papel no catalogo: esse papel;
  *  - regra sem U_Papel: `liberacao_trava` (travas da TN, comportamento antigo);
  *  - regra de contrato de venda futura: U_Papel ou o papel padrao dela, nunca `liberacao_trava`.
- * Admin gera tudo.
+ * Admin gera tudo. U_Papel fora dos permitidos (ex.: `vendedor`, que daria o codigo a todo vendedor)
+ * nao vale: a regra passa a ser gerada so por admin. Papel proprio de trava da TN (ex.: `logistica`)
+ * entra pela propriedade `trava.papeis-extras` (lista separada por virgula).
  */
 object PapelDaRegra {
     const val ROLE_GENERICO = "liberacao_trava"
+    const val ADMIN = "admin"
 
-    fun exigido(regra: TravaRegra): String {
+    /** Papeis aceitos em TRAVA_REGRA.U_Papel: os de liberacao conhecidos, admin e os extras configurados. */
+    fun permitidos(extras: Set<String> = emptySet()): Set<String> =
+        RegraLiberacaoContrato.papeis + ROLE_GENERICO + ADMIN + extras
+
+    fun extras(config: String?): Set<String> =
+        config.orEmpty().split(",").map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+
+    fun validar(papel: String?, extras: Set<String> = emptySet()) {
+        val p = papel?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return
+        val permitidos = permitidos(extras)
+        if (p !in permitidos)
+            throw ResponseStatusException(HttpStatus.BAD_REQUEST,
+                "Papel '$p' nao pode liberar regras. Use um destes: ${permitidos.sorted().joinToString()}")
+    }
+
+    fun exigido(regra: TravaRegra, extras: Set<String> = emptySet()): String {
         val papel = regra.U_Papel?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        if (papel != null && papel !in permitidos(extras)) return ADMIN
         val contrato = RegraLiberacaoContrato.from(regra.Code)
         if (contrato != null)
             return if (papel == null || papel == ROLE_GENERICO) contrato.papelPadrao else papel
         return papel ?: ROLE_GENERICO
     }
 
-    fun podeGerar(user: User, regra: TravaRegra): Boolean =
-        user.isAdmin() || user.roles.contains(exigido(regra))
+    fun podeGerar(user: User, regra: TravaRegra, extras: Set<String> = emptySet()): Boolean =
+        user.isAdmin() || user.roles.contains(exigido(regra, extras))
 }
 
 data class TravaOtpResponse(

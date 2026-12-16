@@ -17,6 +17,8 @@ data class EmissaoOtp(
     val vencimento: String? = null,
     /** Frete por unidade aprovado pelo liberador. Obrigatorio na FRETE_TROCA: a troca exige o mesmo valor. */
     val frete: java.math.BigDecimal? = null,
+    /** Origem + id de quem gerou (Solicitante.chave): impede o proprio liberador de usar o codigo. */
+    val geradoPorChave: String? = null,
 )
 
 /** O que um nonce libera. Imutavel depois de emitido. */

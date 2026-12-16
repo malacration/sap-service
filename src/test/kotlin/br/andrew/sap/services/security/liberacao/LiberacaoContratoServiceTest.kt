@@ -277,6 +277,47 @@ class LiberacaoContratoServiceTest {
     }
 
     @Test
+    fun `quem gerou o codigo nao usa o proprio codigo`() {
+        val proprio = Solicitante("L1", "Liberador", "SalePerson")
+        val lib = Solicitante("L1", "Liberador", "SalePerson")
+        val j = janela
+        service.registrarEmissao(RegraLiberacaoContrato.FRETE_TROCA, 658, j, lib, frete = java.math.BigDecimal.ONE)
+        val erro = assertThrows<IllegalArgumentException> {
+            service.trocarCodigo(658, "FRETE_TROCA", otp.gerar("FRETE_TROCA", j, "658"), proprio)
+        }
+        assertTrue(erro.message!!.contains("gerado por voce"))
+        assertTrue(store.nonces.isEmpty())
+    }
+
+    @Test
+    fun `mesmo id com origem diferente e outra pessoa e o nonce fica amarrado a origem`() {
+        val colaborador = Solicitante("L1", "Colaborador", "EmployeesInfo")
+        service.registrarEmissao(RegraLiberacaoContrato.FRETE_TROCA, 658, janela,
+            Solicitante("L1", "Liberador", "SalePerson"), frete = java.math.BigDecimal.ONE)
+        val emitida = service.trocarCodigo(658, "FRETE_TROCA", otp.gerar("FRETE_TROCA", janela, "658"), colaborador)
+        assertEquals("EmployeesInfo:L1", store.nonces.values.single().usuario)
+
+        // vendedor com o mesmo numero nao usa o nonce do colaborador
+        val vendedorL1 = Solicitante("L1", "Vendedor", "SalePerson")
+        assertThrows<LiberacaoNecessariaException> {
+            service.exigir(658, vendedorL1.chave, listOf(emitida.nonce), setOf(RegraLiberacaoContrato.FRETE_TROCA))
+        }
+        service.exigir(658, colaborador.chave, listOf(emitida.nonce), setOf(RegraLiberacaoContrato.FRETE_TROCA))
+    }
+
+    @Test
+    fun `vencimento de hoje no fuso do negocio vale mesmo depois das 21h (UTC ja e amanha)`() {
+        // 2026-12-17T01:00Z = 2026-12-16 22:00 em Sao Paulo
+        service.clock = Clock.fixed(Instant.parse("2026-12-17T01:00:00Z"), ZoneOffset.UTC)
+        service.registrarEmissao(RegraLiberacaoContrato.INADIMPLENCIA_CONTRATO, 658, janela, liberador,
+            vencimento = LocalDate.of(2026, 12, 16))
+        assertThrows<IllegalArgumentException> {
+            service.registrarEmissao(RegraLiberacaoContrato.INADIMPLENCIA_CONTRATO, 658, janela, liberador,
+                vencimento = LocalDate.of(2026, 12, 15))
+        }
+    }
+
+    @Test
     fun `parametros fora da regra sao recusados`() {
         assertThrows<IllegalArgumentException> {
             service.registrarEmissao(RegraLiberacaoContrato.FRETE_TROCA, 658, janela, liberador, limite = 10.0, frete = java.math.BigDecimal.ONE)
