@@ -40,7 +40,7 @@ class DevolucaoAdiantamentoServiceTest {
     private val logs = mock<VinculoAdiantamentoLogService>()
     private val batch = mock<BatchService>()
     private val sql = mock<SqlQueriesService>()
-    private val service = DevolucaoAdiantamentoService(downPayments, candidatos, boletos, pix, creditNotes, logs, batch, sql,
+    private val service = DevolucaoAdiantamentoService(downPayments, candidatos, boletos, ConferenciaPixAdiantamento(pix), creditNotes, logs, batch, sql,
         TravaContratoVendaFutura(mock<ObjectProvider<StringRedisTemplate>>()))
     private val solicitante = Solicitante("7", "Financeiro")
 

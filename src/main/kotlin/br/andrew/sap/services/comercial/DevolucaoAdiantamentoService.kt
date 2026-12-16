@@ -15,7 +15,6 @@ import br.andrew.sap.services.comercial.operacao.DocumentoGerado
 import br.andrew.sap.services.documents.CreditNotesService
 import br.andrew.sap.services.documents.DownPaymentService
 import br.andrew.sap.services.security.liberacao.Solicitante
-import br.andrew.sap.services.uzzipay.PixPaymentVerificationService
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.math.BigDecimal
@@ -37,7 +36,7 @@ class DevolucaoAdiantamentoService(
     private val downPayments: DownPaymentService,
     private val candidatos: CandidatosVinculoAdiantamentoService,
     private val boletos: StatusBoletoAdiantamentoService,
-    private val pix: PixPaymentVerificationService,
+    private val pix: ConferenciaPixAdiantamento,
     private val creditNotes: CreditNotesService,
     private val logs: VinculoAdiantamentoLogService,
     private val batch: BatchService,
@@ -81,7 +80,7 @@ class DevolucaoAdiantamentoService(
         }
         if (motivos.isNotEmpty())
             throw IllegalStateException("O adiantamento Nº ${adiantamento.docNum} nao pode ser devolvido: ${motivos.joinToString("; ")}")
-        conferirPix(adiantamento)
+        pix.conferir(adiantamento)
 
         val agora = LocalDateTime.now()
         val data = agora.toLocalDate().toString()
@@ -113,21 +112,6 @@ class DevolucaoAdiantamentoService(
                 logger.warn("Nao foi possivel registrar a devolucao {} na auditoria {}", geradas, log.Code, e)
             }
         geradas
-    }
-
-    /** Any PIX reference is checked at the bank: paid -> settled now and blocked; still valid -> blocked. */
-    private fun conferirPix(adiantamento: DownPayment) {
-        val comPix = adiantamento.documentInstallments.orEmpty().filter { !it.U_pix_reference.isNullOrBlank() }
-        comPix.forEach { parcela ->
-            val transacao = try { pix.verificaPixEhBaixa(adiantamento, parcela) } catch (e: Exception) {
-                throw IllegalStateException("Nao foi possivel consultar o PIX do adiantamento Nº ${adiantamento.docNum}; tente de novo", e)
-            }
-            if (transacao.paid)
-                throw IllegalStateException("O PIX do adiantamento Nº ${adiantamento.docNum} foi pago e acabou de ser baixado no SAP; " +
-                    "o adiantamento nao foi devolvido")
-        }
-        if (temPixPotencialmenteValido(comPix))
-            throw IllegalStateException("O adiantamento Nº ${adiantamento.docNum} tem PIX ainda valido; aguarde expirar")
     }
 
     private fun devolucoes(docEntry: Int): List<Int> =

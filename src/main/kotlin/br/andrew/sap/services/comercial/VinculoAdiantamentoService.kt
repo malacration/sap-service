@@ -86,6 +86,7 @@ class VinculoAdiantamentoService(
     private val batch: BatchService,
     private val sql: SqlQueriesService,
     private val trava: TravaContratoVendaFutura,
+    private val pix: ConferenciaPixAdiantamento,
     @Value("\${venda-futura.conta-controle:}") private val contaControle: String,
     @Value("\${venda-futura.vinculo-adiantamento.tolerancia:0.10}") private val tolerancia: BigDecimal,
     @Value("\${venda-futura.spread-maximo:1.00}") private val spreadMaximo: BigDecimal,
@@ -143,6 +144,8 @@ class VinculoAdiantamentoService(
                 U_Usuario = solicitante.nome.take(100), U_UsuarioId = solicitante.id.take(100),
                 U_Data = agora.toLocalDate().toString(), U_Hora = agora.format(DateTimeFormatter.ofPattern("HH:mm")))
             val lote = factory.montar(idContrato, novoDocumento, antigos, log)
+            // Expiry is not enough for an advance that is about to be returned: check its PIX at the bank.
+            antigos.forEach { pix.conferir(it) }
             verificar()
             batch.run(lote)
             val documentos = documentosGerados(novoSnapshot, selecionados)
@@ -154,7 +157,7 @@ class VinculoAdiantamentoService(
     private class Avaliacao(
         val previa: PreviaVinculoAdiantamento,
         val documentoNovo: Document?,
-        val documentosAntigos: Map<Int, Document>,
+        val documentosAntigos: Map<Int, DownPayment>,
     )
 
     private fun avaliar(
@@ -171,7 +174,7 @@ class VinculoAdiantamentoService(
         val contratoPermitido = contrato.U_status == Status.aberto || contrato.U_status == Status.entregue
         if (!contratoPermitido) erros += "Contrato ${contrato.U_status}: vinculo permitido apenas em contrato aberto ou entregue"
 
-        val documentosAntigos = mutableMapOf<Int, Document>()
+        val documentosAntigos = mutableMapOf<Int, DownPayment>()
         val adiantamentos = linhas.map { linha ->
             val motivos = mutableListOf<String>()
             var status = emptyList<StatusBoletoAdiantamento>()

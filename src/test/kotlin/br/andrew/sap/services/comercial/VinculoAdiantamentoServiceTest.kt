@@ -15,6 +15,8 @@ import br.andrew.sap.services.batch.BatchService
 import br.andrew.sap.services.documents.CreditNotesService
 import br.andrew.sap.services.documents.DownPaymentService
 import br.andrew.sap.services.security.liberacao.Solicitante
+import br.andrew.sap.services.uzzipay.PixPaymentVerificationService
+import br.andrew.sap.model.uzzipay.Transaction
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -45,9 +47,11 @@ class VinculoAdiantamentoServiceTest {
     private val factory = VinculoAdiantamentoBatchFactory(downPayments, creditNotes, logs)
     private val trava = TravaContratoVendaFutura(mock<ObjectProvider<StringRedisTemplate>>())
     private val solicitante = Solicitante("7", "Financeiro")
+    private val pixBanco = mock<PixPaymentVerificationService>()
 
     private fun service(fallback: Boolean = true) = VinculoAdiantamentoService(contratos, classificacao, candidatos, boletos,
-        downPayments, creditNotes, factory, logs, batch, sql, trava, "CONTA", BigDecimal("0.10"), BigDecimal("1.00"), fallback)
+        downPayments, creditNotes, factory, logs, batch, sql, trava, ConferenciaPixAdiantamento(pixBanco), "CONTA", BigDecimal("0.10"),
+        BigDecimal("1.00"), fallback)
 
     private fun contrato(status: Status = Status.aberto) {
         val c = Contrato(10, "C1", mutableListOf(Item("A", "A", 1000.0, 1.0, 1000.0, 0.0, 1.0, "UN")), 1, "Cliente", 1)
@@ -180,7 +184,25 @@ class VinculoAdiantamentoServiceTest {
     fun `tolerancia acima do spread maximo e recusada no boot`() {
         assertThrows<IllegalArgumentException> {
             VinculoAdiantamentoService(contratos, classificacao, candidatos, boletos, downPayments, creditNotes, factory, logs,
-                batch, sql, trava, "CONTA", BigDecimal("1.50"), BigDecimal("1.00"), true)
+                batch, sql, trava, ConferenciaPixAdiantamento(pixBanco), "CONTA", BigDecimal("1.50"), BigDecimal("1.00"), true)
         }
+    }
+
+    @Test
+    fun `substituicao confere no banco o PIX expirado do antigo - pago e baixado e nada e devolvido`() {
+        cenarioSubstituicao()
+        odpi(3, "1000.00", pix = ",\"U_pix_reference\":\"abc\",\"U_pix_consultar_ate\":\"2000-01-01T00:00:00-03:00\"")
+        whenever(pixBanco.verificaPixEhBaixa(any<Document>(), any())).thenReturn(Transaction("abc").also { it.paid = true })
+        val e = assertThrows<IllegalStateException> {
+            service().executar(1, PedidoVinculoAdiantamento(7, listOf(3), BigDecimal("1000.00")), solicitante)
+        }
+        assertTrue(e.message!!.contains("foi pago"))
+        verify(batch, never()).run(any<BatchList>())
+
+        whenever(pixBanco.verificaPixEhBaixa(any<Document>(), any())).thenThrow(RuntimeException("uzzipay"))
+        assertThrows<IllegalStateException> {
+            service().executar(1, PedidoVinculoAdiantamento(7, listOf(3), BigDecimal("1000.00")), solicitante)
+        }
+        verify(batch, never()).run(any<BatchList>())
     }
 }
