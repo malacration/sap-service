@@ -1,7 +1,9 @@
 package br.andrew.sap.services.comercial
 
 import br.andrew.sap.infrastructure.odata.OData
+import br.andrew.sap.infrastructure.odata.Filter
 import br.andrew.sap.infrastructure.odata.Parameter
+import org.springframework.data.domain.Pageable
 import br.andrew.sap.model.sap.documents.CreditNotes
 import br.andrew.sap.model.sap.documents.DownPaymentUnsetVendaFutura
 import br.andrew.sap.model.sap.documents.base.Document
@@ -83,14 +85,47 @@ class DevolucaoAdiantamentoServiceTest {
         assertEquals("7", log.U_UsuarioId)
     }
 
-    @Test
-    fun `ja devolvido e desvinculado devolve a ORIN existente sem gravar`() {
+    private fun jaDevolvido(auditoria: String = "[]", comentarioOrin: String? = null) {
         odpi(contrato = null)
         whenever(sql.execute(eq("devolucao-adiantamento.sql"), any<Parameter>()))
             .thenReturn(OData(linkedMapOf("value" to """[{"DocEntry":90}]""")))
+        whenever(logs.get(any<Filter>(), any<Pageable>())).thenReturn(OData(linkedMapOf("value" to auditoria)))
+        val comentario = comentarioOrin?.let { ",\"Comments\":\"$it\"" } ?: ""
+        whenever(creditNotes.getById(90)).thenReturn(OData(linkedMapOf("value" to
+            """{"DocEntry":90,"DocNum":"900","CardCode":"C1","DocDueDate":"2026-12-16","BPL_IDAssignedToInvoice":"1","DocumentLines":[]$comentario}""")))
+    }
+
+    @Test
+    fun `ja devolvido e desvinculado devolve a ORIN existente sem gravar quando a auditoria do contrato lista o adiantamento`() {
+        jaDevolvido(auditoria = """[{"Code":"DA1-3-x","U_Contrato":1,"U_Tipo":"DEVOLUCAO","U_Antigos":"[{\"docEntry\":3,\"docNum\":\"30\"}]",
+            "U_Saldo":500,"U_Diferenca":0,"U_Usuario":"F","U_UsuarioId":"7","U_Data":"2026-12-16","U_Hora":"10:00"}]""")
         val docs = service.executar(1, 3, solicitante)
         verify(batch, never()).run(any<BatchList>())
         assertEquals(90, docs.single().docEntry)
+    }
+
+    @Test
+    fun `ja devolvido com ORIN que cita o contrato tambem conta como deste contrato`() {
+        jaDevolvido(comentarioOrin = "Substituido pelo adiantamento 70 (DocEntry 7) no contrato 1")
+        assertEquals(90, service.executar(1, 3, solicitante).single().docEntry)
+    }
+
+    @Test
+    fun `ja devolvido por outro contrato e recusado`() {
+        jaDevolvido(comentarioOrin = "Adiantamento 30 devolvido no portal por F em 2026-12-16 10:00 (contrato 12)")
+        val e = assertThrows<IllegalStateException> { service.executar(1, 3, solicitante) }
+        assertTrue(e.message!!.contains("nao por este contrato"))
+        verify(batch, never()).run(any<BatchList>())
+    }
+
+    @Test
+    fun `codigo de auditoria muda a cada operacao`() {
+        cenarioOk()
+        service.executar(1, 3, solicitante)
+        val lote = argumentCaptor<BatchList>()
+        verify(batch).run(lote.capture())
+        val code = (lote.firstValue.toList()[2].payload as VinculoAdiantamentoLog).Code
+        assertTrue(code.matches(Regex("DA1-3-\\d{15}")), code)
     }
 
     @Test
@@ -152,15 +187,5 @@ class DevolucaoAdiantamentoServiceTest {
                "DocumentLines":[],"DocumentInstallments":[{"InstallmentId":1,"Total":500.0}]}""")))
         assertThrows<IllegalStateException> { service.executar(1, 3, solicitante) }
         verify(batch, never()).run(any<BatchList>())
-    }
-
-    @Test
-    fun `codigo de auditoria muda a cada operacao`() {
-        cenarioOk()
-        service.executar(1, 3, solicitante)
-        val lote = argumentCaptor<BatchList>()
-        verify(batch).run(lote.capture())
-        val code = (lote.firstValue.toList()[2].payload as VinculoAdiantamentoLog).Code
-        assertTrue(code.matches(Regex("DA1-3-\\d{15}")), code)
     }
 }

@@ -1,6 +1,8 @@
 package br.andrew.sap.services.comercial
 
 import br.andrew.sap.infrastructure.json.JacksonMappers
+import br.andrew.sap.infrastructure.odata.Condicao
+import br.andrew.sap.infrastructure.odata.Filter
 import br.andrew.sap.infrastructure.odata.Parameter
 import br.andrew.sap.model.sap.comercial.DocEntry
 import br.andrew.sap.model.sap.documents.CreditNotes
@@ -16,6 +18,7 @@ import br.andrew.sap.services.documents.CreditNotesService
 import br.andrew.sap.services.documents.DownPaymentService
 import br.andrew.sap.services.security.liberacao.Solicitante
 import org.slf4j.LoggerFactory
+import org.springframework.data.domain.Pageable
 import org.springframework.stereotype.Service
 import java.math.BigDecimal
 import java.time.LocalDateTime
@@ -52,6 +55,8 @@ class DevolucaoAdiantamentoService(
         val devolucoes = devolucoes(docEntry)
         if (devolucoes.isNotEmpty()) {
             if (vinculo == null) {
+                if (!pertenciaAoContrato(contrato, docEntry, devolucoes))
+                    throw IllegalStateException("O adiantamento Nº ${adiantamento.docNum} ja foi devolvido, mas nao por este contrato")
                 logger.info("Adiantamento {} do contrato {} ja estava devolvido", docEntry, contrato)
                 return@executarAdiantamentos devolucoes.map { documento(it) }
             }
@@ -118,6 +123,31 @@ class DevolucaoAdiantamentoService(
             }
         geradas
     } }
+
+    /**
+     * Evidence for the already-returned retry: an audit row of this contract that lists the advance
+     * (DEVOLUCAO or SUBSTITUICAO), or an ORIN whose comment names this contract. Without it the
+     * advance was returned by another contract and this one must not report it as its own.
+     */
+    private fun pertenciaAoContrato(contrato: Int, docEntry: Int, devolucoes: List<Int>): Boolean {
+        val auditoria = try {
+            logs.get(Filter("U_Contrato", contrato, Condicao.EQUAL), Pageable.ofSize(1000)).tryGetValues<VinculoAdiantamentoLog>()
+                .any { docEntry in entriesAntigos(it.U_Antigos) }
+        } catch (e: Exception) {
+            logger.warn("Nao foi possivel ler a auditoria do contrato {}", contrato, e)
+            false
+        }
+        if (auditoria) return true
+        val marca = Regex("\\bcontrato $contrato\\b")
+        return devolucoes.any { orin ->
+            try { creditNotes.getById(orin).tryGetValue<CreditNotes>().comments?.let { marca.containsMatchIn(it) } == true }
+            catch (e: Exception) { false }
+        }
+    }
+
+    private fun entriesAntigos(json: String?): List<Int> = try {
+        JacksonMappers.kotlin().readTree(json ?: "[]").mapNotNull { it.get("docEntry")?.asInt() }
+    } catch (e: Exception) { emptyList() }
 
     private fun devolucoes(docEntry: Int): List<Int> =
         sql.execute("devolucao-adiantamento.sql", Parameter("docEntry", docEntry))
