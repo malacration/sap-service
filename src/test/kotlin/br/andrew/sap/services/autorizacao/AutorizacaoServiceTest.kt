@@ -101,4 +101,33 @@ class AutorizacaoServiceTest {
         verify(aprovacao).vincular(org.mockito.kotlin.eq("lib1"), org.mockito.kotlin.eq("PEDIDO"),
             org.mockito.kotlin.argThat { docEntry == 991 })
     }
+
+    @Test
+    fun `falha ao ligar o LIB_DESCONTO nao deixa a autorizacao pendente - sem segundo pedido`() {
+        val orders = mock<br.andrew.sap.services.documents.OrdersService>()
+        val aprovacao = mock<AprovacaoDescontoService>()
+        val svc = spy(AutorizacaoService(mock(), mock(), mock(), mock(), orders, autorizadorService, mock())).also {
+            it.aprovacaoDesconto = aprovacao
+        }
+        val pendente = Autorizacao("PEDIDO_VENDA", DescontoAcimaComissaoRegra.MOTIVO, "C0001",
+            """{"CardCode":"C0001","BPL_IDAssignedToInvoice":"2","DocumentLines":[]}""").also { it.Code = 12; it.U_status = br.andrew.sap.model.sistema.StatusAutorizacao.PENDENTE }
+        doReturn(pendente).whenever(svc).get(12)
+        val gravadas = mutableListOf<String?>()
+        org.mockito.kotlin.doAnswer { gravadas.add(pendente.U_status); OData(linkedMapOf()) }
+            .whenever(svc).update(any(), any())
+        whenever(aprovacao.preparar(any(), any<br.andrew.sap.model.sap.documents.OrderSales>(), any(), any())).thenAnswer {
+            it.getArgument<br.andrew.sap.model.sap.documents.OrderSales>(1).also { d -> d.U_lib_desconto = "lib1" }
+        }
+        whenever(orders.save(any())).doReturn(OData(linkedMapOf("value" to """{"CardCode":"C0001","BPL_IDAssignedToInvoice":"2","DocumentLines":[],"DocEntry":991}""")))
+        whenever(aprovacao.vincular(any(), any(), any())).thenThrow(RuntimeException("SL fora"))
+
+        svc.aprovar(12, "gerente")
+
+        assertEquals(listOf(br.andrew.sap.model.sistema.StatusAutorizacao.APROVADO), gravadas)
+        assertEquals(991, pendente.U_docEntryCriado)
+        val ordem = org.mockito.kotlin.inOrder(orders, svc, aprovacao)
+        ordem.verify(orders).save(any())
+        ordem.verify(svc).update(any(), any())
+        ordem.verify(aprovacao).vincular(any(), any(), any())
+    }
 }

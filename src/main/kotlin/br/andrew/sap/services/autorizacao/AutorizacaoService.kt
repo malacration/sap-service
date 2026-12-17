@@ -36,6 +36,7 @@ class AutorizacaoService(
     //Document/Quotation/OrderSales) que OData.tryGetValue ja usa pra desserializar
     //essas mesmas classes vindas do SAP - reaproveitado aqui pro round-trip do payload
     private val objectMapper = OData().mapper
+    private val logger = org.slf4j.LoggerFactory.getLogger(AutorizacaoService::class.java)
 
     /** Venda retida por desconto acima da comissao grava o @LIB_DESCONTO antes do reenvio. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -134,13 +135,21 @@ class AutorizacaoService(
             }
             else -> throw Exception("Tipo de documento desconhecido: ${autorizacao.U_tipoDocumento}")
         }
-        // liga o @LIB_DESCONTO ao documento criado: uso unico, conferido pela TN da venda
-        liberacaoDesconto?.let { (codigo, tipo) -> aprovacaoDesconto?.vincular(codigo, tipo, documentoCriado) }
-
+        // o documento ja existe: a autorizacao sai de PENDENTE antes de qualquer passo que possa falhar,
+        // senao uma nova aprovacao criaria um segundo pedido
         autorizacao.U_status = StatusAutorizacao.APROVADO
         autorizacao.U_autorizador = usuario
         autorizacao.U_docEntryCriado = documentoCriado.docEntry
         update(autorizacao, "'$id'")
+
+        // liga o @LIB_DESCONTO ao documento criado (uso unico, conferido pela TN da venda). Falha aqui nao
+        // desfaz nada: a liberacao fica ATIVA e sem documento, e a TN aceita so um documento nessa janela.
+        liberacaoDesconto?.let { (codigo, tipo) ->
+            runCatching { aprovacaoDesconto?.vincular(codigo, tipo, documentoCriado) }.onFailure {
+                logger.error("Autorizacao {}: documento {} criado, mas a liberacao de desconto {} nao foi ligada a ele; ligue no SAP",
+                    id, documentoCriado.docEntry, codigo, it)
+            }
+        }
         return get(id)
     }
 
