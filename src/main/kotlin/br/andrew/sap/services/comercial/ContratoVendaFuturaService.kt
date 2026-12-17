@@ -1,4 +1,6 @@
 package br.andrew.sap.services.comercial
+import br.andrew.sap.model.self.vendafutura.CampoNovoVendaFutura
+import br.andrew.sap.model.self.vendafutura.CamposNovosVendaFutura
 import br.andrew.sap.infrastructure.odata.Condicao
 import br.andrew.sap.infrastructure.odata.Filter
 import br.andrew.sap.infrastructure.odata.OData
@@ -121,12 +123,17 @@ class ContratoVendaFuturaService(restTemplate: RestTemplate,
             Parameter("dataLimite", "'${LocalDate.now().minusDays(3)}'")
         )
         val resultado = sqlQueriesService
-            .execute(VIEW_TITULO_VENCIDO_CONTRATO, parametros)
+            .execute(viewTituloVencidoContrato(), parametros)
             ?.tryGetValues<TituloVencidoDto>()
             ?: throw Exception("Não foi possível validar a inadimplência do contrato $idContrato.")
         return resultado.isNotEmpty()
     }
 
+    /**
+     * Devolve o contrato como o SAP respondeu. Sem o U_tipoFrete confirmado no SAP (CamposNovosVendaFutura) a
+     * resposta volta sem ele: o tipo calculado do pedido volta para o objeto, senao o aviso de Incoterms x frete
+     * trataria todo contrato novo como INDEFINIDO.
+     */
     fun saveOnly(contrato: Contrato): Contrato {
         val resultado = get(Filter(
             "U_orderDocEntry",
@@ -135,9 +142,9 @@ class ContratoVendaFuturaService(restTemplate: RestTemplate,
         return if(resultado.size > 1)
             throw Exception("Nao e possivel criar contrado de vende de pedido que ja tem contrato. Pedido entry [${contrato.U_orderDocEntry}]")
         else if(resultado.size == 1)
-            resultado.first()
+            resultado.first().also { it.U_tipoFrete = it.U_tipoFrete ?: contrato.U_tipoFrete }
         else
-            save(contrato).tryGetValue<Contrato>()
+            save(contrato).tryGetValue<Contrato>().also { it.U_tipoFrete = it.U_tipoFrete ?: contrato.U_tipoFrete }
     }
 
 }
@@ -157,3 +164,9 @@ class ContratoCabecalho(
 
 /** v2: mesmos parametros da v1, mas considera o vencimento original do boleto reemitido pela troca. */
 const val VIEW_TITULO_VENCIDO_CONTRATO = "cliente-em-atraso-venda-futura-v2.sql"
+const val VIEW_TITULO_VENCIDO_CONTRATO_V1 = "cliente-em-atraso-venda-futura.sql"
+
+/** A v2 le ODPI.U_vencimento_original: sem o campo confirmado no SAP ela falharia (HANA 260), entao vale a v1. */
+fun viewTituloVencidoContrato(): String =
+    if (CamposNovosVendaFutura.ativo(CampoNovoVendaFutura.VENCIMENTO_ORIGINAL)) VIEW_TITULO_VENCIDO_CONTRATO
+    else VIEW_TITULO_VENCIDO_CONTRATO_V1

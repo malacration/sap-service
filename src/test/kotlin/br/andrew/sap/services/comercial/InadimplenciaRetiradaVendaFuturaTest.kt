@@ -2,7 +2,10 @@ package br.andrew.sap.services.comercial
 
 import br.andrew.sap.infrastructure.odata.OData
 import br.andrew.sap.infrastructure.odata.Parameter
+import br.andrew.sap.model.self.vendafutura.CampoNovoVendaFutura
+import br.andrew.sap.model.self.vendafutura.CamposNovosVendaFutura
 import br.andrew.sap.services.abstracts.SqlQueriesService
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -33,6 +36,23 @@ class InadimplenciaRetiradaVendaFuturaTest {
         assertTrue(nome.firstValue == "cliente-em-atraso-venda-futura-v2.sql")
         assertTrue(parametros.firstValue.any { it.toString() == "cardCode='CLI001'" })
         assertTrue(parametros.firstValue.any { it.toString() == "idContrato=42" })
+    }
+
+    @Test
+    fun `com a sonda no ar, sem U_vencimento_original confirmado usa a v1`() {
+        doReturn(OData(linkedMapOf("value" to "[]"))).`when`(sqlQueriesService)
+            .execute(any<String>(), any<List<Parameter>>())
+        try {
+            CamposNovosVendaFutura.exigirConfirmacao()
+            service.temTituloVencidoNoContrato("CLI001", 42)
+            CamposNovosVendaFutura.ativar(CampoNovoVendaFutura.VENCIMENTO_ORIGINAL)
+            service.temTituloVencidoNoContrato("CLI001", 42)
+        } finally {
+            CamposNovosVendaFutura.reiniciar()
+        }
+        val nome = argumentCaptor<String>()
+        verify(sqlQueriesService, org.mockito.kotlin.times(2)).execute(nome.capture(), any<List<Parameter>>())
+        assertEquals(listOf("cliente-em-atraso-venda-futura.sql", "cliente-em-atraso-venda-futura-v2.sql"), nome.allValues)
     }
 
     @Test

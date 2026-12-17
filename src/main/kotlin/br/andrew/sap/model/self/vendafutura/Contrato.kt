@@ -66,6 +66,7 @@ class Contrato(
      * Nulo em contrato anterior ao campo: a troca resolve pelo pedido e grava no PUT dela.
      */
     @JsonProperty("U_tipoFrete")
+    @get:JsonInclude(value = JsonInclude.Include.CUSTOM, valueFilter = OmiteTipoFrete::class) //so vai ao SAP depois de confirmado (CamposNovosVendaFutura)
     var U_tipoFrete : String? = null
 
     @JsonProperty("U_valorProdutos")
