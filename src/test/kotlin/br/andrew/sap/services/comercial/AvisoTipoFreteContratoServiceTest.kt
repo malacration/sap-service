@@ -8,15 +8,21 @@ import br.andrew.sap.services.cadastro.SalesPersonsService
 import br.andrew.sap.services.integracao.From
 import br.andrew.sap.services.integracao.MailService
 import br.andrew.sap.services.integracao.MyMailMessage
+import br.andrew.sap.services.odbc.OdbcClient
+import br.andrew.sap.services.odbc.OdbcException
+import br.andrew.sap.services.odbc.QueryResponse
+import br.andrew.sap.services.odbc.SqlResource
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.times
@@ -27,7 +33,8 @@ class AvisoTipoFreteContratoServiceTest {
 
     private val vendedores = mock<SalesPersonsService>()
     private val mail = mock<MailService>()
-    private val service = AvisoTipoFreteContratoService(vendedores, mail)
+    private val odbc = mock<OdbcClient>()
+    private val service = AvisoTipoFreteContratoService(vendedores, mail, odbc)
 
     private fun contrato(tipo: TipoFrete, frete: Double) =
         Contrato(79769, "C0001", mutableListOf(Item("A", "", 1.0, 1.0, 1.0, 0.0, 0.0, "SC")), 7, "Cliente Fulano", 2, frete).also {
@@ -37,6 +44,18 @@ class AvisoTipoFreteContratoServiceTest {
     private fun vendedorComEmail(email: String?) {
         val json = """{"SalesEmployeeCode":7,"SalesEmployeeName":"Vendedor","Email":${email?.let { "\"$it\"" } ?: "null"},"Active":"tYES"}"""
         whenever(vendedores.getById(7)).doReturn(OData(linkedMapOf("value" to json)))
+    }
+
+    private fun usuarioDoPedido(vararg linhas: Map<String, Any?>) {
+        whenever(odbc.consultar(any(), eq(mapOf("pedido" to 79769)), any())).doReturn(QueryResponse(rows = linhas.toList()))
+    }
+
+    private fun usuarioComEmail(email: String?) = usuarioDoPedido(mapOf("Usuario" to 12, "Email" to email))
+
+    private fun enviado(): MyMailMessage {
+        val msg = argumentCaptor<MyMailMessage>()
+        verify(mail, times(1)).sendEmail(msg.capture(), any())
+        return msg.firstValue
     }
 
     @Test
@@ -49,17 +68,41 @@ class AvisoTipoFreteContratoServiceTest {
     }
 
     @Test
-    fun `entrega sem frete avisa o vendedor uma vez, sem dado do cliente`() {
+    fun `entrega sem frete avisa uma vez o ultimo usuario do pedido com o vendedor em copia, sem dado do cliente`() {
+        usuarioComEmail(" usuario@empresa.com.br ")
         vendedorComEmail("vendedor@empresa.com.br")
         service.avisar(contrato(TipoFrete.ENTREGA, 0.0))
         service.avisar(contrato(TipoFrete.ENTREGA, 0.0))
 
-        val msg = argumentCaptor<MyMailMessage>()
-        verify(mail, times(1)).sendEmail(msg.capture(), any())
-        assertEquals("vendedor@empresa.com.br", msg.firstValue.to.single().email)
-        assertEquals(From.COMERCIAL, msg.firstValue.from)
-        assertFalse(msg.firstValue.body.contains("Fulano"))
-        assertFalse(msg.firstValue.body.contains("C0001"))
+        val msg = enviado()
+        assertEquals("usuario@empresa.com.br", msg.to.single().email)
+        assertEquals("vendedor@empresa.com.br", msg.cc.single().email)
+        assertEquals(From.COMERCIAL, msg.from)
+        assertFalse(msg.body.contains("Fulano"))
+        assertFalse(msg.body.contains("C0001"))
+    }
+
+    @Test
+    fun `consulta usa quem atualizou o pedido e, sem atualizacao, quem criou`() {
+        val sql = SqlResource.carregar("odbc/pedido-ultimo-usuario-email.sql")
+        assertTrue(sql.contains("""usuario."USERID" = IFNULL(pedido."UserSign2", pedido."UserSign")"""))
+        assertTrue(sql.contains("""pedido."DocEntry" = :pedido"""))
+    }
+
+    @Test
+    fun `vendedor sem e-mail nao impede o aviso ao usuario`() {
+        usuarioComEmail("usuario@empresa.com.br")
+        vendedorComEmail(null)
+        service.avisar(contrato(TipoFrete.RETIRADA, 10.0))
+        assertTrue(enviado().cc.isEmpty())
+    }
+
+    @Test
+    fun `vendedor com o mesmo e-mail do usuario nao vai em copia`() {
+        usuarioComEmail("vendedor@empresa.com.br")
+        vendedorComEmail("Vendedor@empresa.com.br")
+        service.avisar(contrato(TipoFrete.RETIRADA, 10.0))
+        assertTrue(enviado().cc.isEmpty())
     }
 
     @Test
@@ -69,15 +112,28 @@ class AvisoTipoFreteContratoServiceTest {
     }
 
     @Test
-    fun `vendedor sem e-mail so registra em log e nao quebra`() {
-        vendedorComEmail(null)
+    fun `usuario sem e-mail valido so registra em log, mesmo com vendedor cadastrado`() {
+        vendedorComEmail("vendedor@empresa.com.br")
+        listOf(null, "  ", "sem-arroba", "com espaco@empresa.com.br").forEachIndexed { i, email ->
+            usuarioComEmail(email)
+            service.avisar(contrato(TipoFrete.RETIRADA, 10.0).also { it.DocEntry = 800 + i })
+        }
+        usuarioDoPedido()
+        service.avisar(contrato(TipoFrete.RETIRADA, 10.0).also { it.DocEntry = 900 })
+        verify(odbc, times(5)).consultar(any(), any(), any())
+        verify(mail, never()).sendEmail(any(), any())
+    }
+
+    @Test
+    fun `falha na consulta do usuario nao propaga`() {
+        whenever(odbc.consultar(any(), any(), any())).thenThrow(OdbcException("erro_odbc", "fora do ar"))
         service.avisar(contrato(TipoFrete.RETIRADA, 10.0))
         verify(mail, never()).sendEmail(any(), any())
     }
 
     @Test
     fun `falha no envio nao propaga`() {
-        vendedorComEmail("vendedor@empresa.com.br")
+        usuarioComEmail("vendedor@empresa.com.br")
         whenever(mail.sendEmail(any(), any())).thenThrow(RuntimeException("smtp fora"))
         service.avisar(contrato(TipoFrete.INDEFINIDO, 0.0))
     }
