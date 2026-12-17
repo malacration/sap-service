@@ -161,7 +161,7 @@ class EmissaoAdiantamentoVendaFuturaServiceTest {
     fun `primeira emissao registra adiantamento emitido por documento criado`() {
         val linha = emitirComHistorico(listOf()).single()
         assertEquals("ADIANTAMENTO_EMITIDO", linha.U_Tipo)
-        assertEquals("ADIANTAMENTO_EMITIDO-ODPI-9", linha.Code)
+        assertEquals("ADIANTAMENTO_EMITIDO-ODPI-9-C1", linha.Code)
         assertEquals(90, linha.U_DocNum)
         assertEquals(1, linha.U_Contrato)
     }

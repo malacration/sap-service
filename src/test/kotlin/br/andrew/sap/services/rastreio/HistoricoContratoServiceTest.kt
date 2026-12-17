@@ -65,7 +65,7 @@ class HistoricoContratoServiceTest {
         service.registrar(700, TipoEventoContrato.TROCA, DocumentoEvento("ODPI", 55, 1055), BigDecimal("10.50"),
             "x".repeat(300), BigDecimal("1.00"), BigDecimal("2.00"))
         val linha = gravado()
-        assertEquals("TROCA-ODPI-55", linha.Code)
+        assertEquals("TROCA-ODPI-55-C700", linha.Code)
         assertEquals("TROCA", linha.Name)
         assertEquals(700, linha.U_Contrato)
         assertEquals("TROCA", linha.U_Tipo)
@@ -106,14 +106,21 @@ class HistoricoContratoServiceTest {
     }
 
     @Test
-    fun `Code fixo por documento ou chave, unico sem eles, sempre ate 50`() {
-        assertEquals("NOTA_EMITIDA-OINV-9", HistoricoContratoService.codigo(TipoEventoContrato.NOTA_EMITIDA, DocumentoEvento("OINV", 9), null))
-        assertEquals("LIB-x", HistoricoContratoService.codigo(TipoEventoContrato.LIBERACAO_USADA, DocumentoEvento("OINV", 9), "LIB-x"))
-        assertNotEquals(HistoricoContratoService.codigo(TipoEventoContrato.TROCA, null, null),
-            HistoricoContratoService.codigo(TipoEventoContrato.TROCA, null, null))
-        assertEquals(50, HistoricoContratoService.codigo(TipoEventoContrato.TROCA, null, "x".repeat(80)).length)
+    fun `Code fixo por documento ou chave e contrato, unico sem eles, sempre ate 50`() {
+        assertEquals("NOTA_EMITIDA-OINV-9-C7", HistoricoContratoService.codigo(TipoEventoContrato.NOTA_EMITIDA, DocumentoEvento("OINV", 9), null, 7))
+        assertEquals("LIB-x-C7", HistoricoContratoService.codigo(TipoEventoContrato.LIBERACAO_USADA, DocumentoEvento("OINV", 9), "LIB-x", 7))
+        // o mesmo adiantamento vinculado depois a outro contrato e outra linha
+        assertNotEquals(HistoricoContratoService.codigo(TipoEventoContrato.ADIANTAMENTO_VINCULADO, DocumentoEvento("ODPI", 5), null, 1),
+            HistoricoContratoService.codigo(TipoEventoContrato.ADIANTAMENTO_VINCULADO, DocumentoEvento("ODPI", 5), null, 2))
+        assertNotEquals(HistoricoContratoService.codigo(TipoEventoContrato.TROCA, null, null, 7),
+            HistoricoContratoService.codigo(TipoEventoContrato.TROCA, null, null, 7))
+        // chave longa e cortada, o contrato nao
+        val longo = HistoricoContratoService.codigo(TipoEventoContrato.TROCA, null, "x".repeat(80), Int.MAX_VALUE)
+        assertEquals(50, longo.length)
+        assertTrue(longo.endsWith("-C${Int.MAX_VALUE}"), longo)
         TipoEventoContrato.entries.forEach {
-            assertTrue(HistoricoContratoService.codigo(it, DocumentoEvento("ODPI", Int.MAX_VALUE), null).length <= 50)
+            val codigo = HistoricoContratoService.codigo(it, DocumentoEvento("ODPI", Int.MAX_VALUE), null, Int.MAX_VALUE)
+            assertTrue(codigo.length <= 50 && codigo.endsWith("-C${Int.MAX_VALUE}"), codigo)
         }
     }
 
@@ -158,7 +165,7 @@ class HistoricoContratoServiceTest {
             BatchResponse(201, "nao e json", true),
         ), "Ordem de carregamento 5")
         val linha = gravado()
-        assertEquals("NOTA_EMITIDA-OINV-10", linha.Code)
+        assertEquals("NOTA_EMITIDA-OINV-10-C700", linha.Code)
         assertEquals(700, linha.U_Contrato)
         assertEquals(110, linha.U_DocNum)
         assertEquals(250.75, linha.U_Valor)

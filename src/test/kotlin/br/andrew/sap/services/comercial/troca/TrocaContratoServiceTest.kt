@@ -796,9 +796,9 @@ class TrocaContratoServiceTest {
         assertEquals(180.0, troca.U_FreteAntes)
         assertEquals(120.0, troca.U_FreteDepois)
         assertTrue(troca.U_Detalhe!!.contains("Sai: A 10"), troca.U_Detalhe)
-        assertEquals("ADIANTAMENTO_DEVOLVIDO-ODPI-2", linhas[1].Code)
+        assertEquals("ADIANTAMENTO_DEVOLVIDO-ODPI-2-C658", linhas[1].Code)
         assertEquals(1767.30, linhas[1].U_Valor)
-        assertEquals("SALDO_EMITIDO-ODPI-900", linhas[2].Code)
+        assertEquals("SALDO_EMITIDO-ODPI-900-C658", linhas[2].Code)
         assertEquals(77, linhas[2].U_DocNum)
     }
 

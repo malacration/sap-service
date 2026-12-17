@@ -90,7 +90,7 @@ class DevolucaoEntregaVendaFuturaServiceTest {
         service.liberarParaDevolucao(270040, admin)
         val liberada = historico.linhas().single()
         assertEquals("CONCILIACAO_CANCELADA", liberada.U_Tipo)
-        assertEquals("CONCILIACAO_CANCELADA-900", liberada.Code)
+        assertEquals("CONCILIACAO_CANCELADA-900-C658", liberada.Code)
         assertEquals("OINV", liberada.U_DocTipo)
         assertEquals(270040, liberada.U_DocEntry)
     }

@@ -131,7 +131,7 @@ class VinculoAdiantamentoServiceTest {
             .executar(1, PedidoVinculoAdiantamento(7, listOf(3), BigDecimal("1000.00")), solicitante)
         val linha = historico.linhas().single()
         assertEquals("ADIANTAMENTO_SUBSTITUIDO", linha.U_Tipo)
-        assertEquals("ADIANTAMENTO_SUBSTITUIDO-ODPI-7", linha.Code)
+        assertEquals("ADIANTAMENTO_SUBSTITUIDO-ODPI-7-C1", linha.Code)
         assertEquals(1, linha.U_Contrato)
         assertTrue(linha.U_Detalhe!!.contains("3"), linha.U_Detalhe)
     }
@@ -143,7 +143,7 @@ class VinculoAdiantamentoServiceTest {
         whenever(candidatos.consultar(1)).thenReturn(listOf(snapshot(7, "1000.00", contrato = 1)))
         service().also { it.historico = historico.service }
             .executar(1, PedidoVinculoAdiantamento(7, listOf(), BigDecimal("1000.00")), solicitante)
-        assertEquals(listOf("ADIANTAMENTO_VINCULADO-ODPI-7"), historico.linhas().map { it.Code })
+        assertEquals(listOf("ADIANTAMENTO_VINCULADO-ODPI-7-C1"), historico.linhas().map { it.Code })
     }
 
     @Test

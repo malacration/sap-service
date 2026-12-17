@@ -93,7 +93,7 @@ class DevolucaoAdiantamentoServiceTest {
         service.executar(1, 3, solicitante)
         val linha = historico.linhas().single()
         assertEquals("ADIANTAMENTO_DEVOLVIDO", linha.U_Tipo)
-        assertEquals("ADIANTAMENTO_DEVOLVIDO-ODPI-3", linha.Code)
+        assertEquals("ADIANTAMENTO_DEVOLVIDO-ODPI-3-C1", linha.Code)
         assertEquals(1, linha.U_Contrato)
         assertEquals(30, linha.U_DocNum)
         assertEquals(500.0, linha.U_Valor)
@@ -115,7 +115,7 @@ class DevolucaoAdiantamentoServiceTest {
         service.historico = historico.service
         jaDevolvido(comentarioOrin = "Substituido pelo adiantamento 70 (DocEntry 7) no contrato 1")
         service.executar(1, 3, solicitante)
-        assertEquals(listOf("ADIANTAMENTO_DEVOLVIDO-ODPI-3"), historico.linhas().map { it.Code })
+        assertEquals(listOf("ADIANTAMENTO_DEVOLVIDO-ODPI-3-C1"), historico.linhas().map { it.Code })
     }
 
     private fun jaDevolvido(auditoria: String = "[]", comentarioOrin: String? = null) {

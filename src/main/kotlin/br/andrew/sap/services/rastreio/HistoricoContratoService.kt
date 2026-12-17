@@ -131,7 +131,7 @@ class HistoricoContratoService(private val eventos: EventoContratoService) {
     ): EventoContrato {
         val agora = CarimboPortal.agora()
         return EventoContrato(
-            Code = codigo(tipo, documento, chave),
+            Code = codigo(tipo, documento, chave, contrato),
             Name = tipo.name,
             U_Contrato = contrato,
             U_Tipo = tipo.name,
@@ -183,10 +183,17 @@ class HistoricoContratoService(private val eventos: EventoContratoService) {
         val SISTEMA = IdentidadePortal(nome = "Sistema", usuario = "sistema")
         private val HORA = DateTimeFormatter.ofPattern("HH:mm:ss")
 
-        /** Code de @AR_CF_EVENTO (ate 50). Com documento (ou chave) e fixo; sem, e unico. */
-        internal fun codigo(tipo: TipoEventoContrato, documento: DocumentoEvento?, chave: String?): String {
+        /**
+         * Code de @AR_CF_EVENTO (ate 50). Com documento (ou chave) e fixo, para a nova tentativa da mesma operacao
+         * cair no -2035 e nao duplicar; o contrato entra no fim e nunca e cortado: o mesmo adiantamento vinculado
+         * depois a outro contrato e outra operacao (os servicos de vinculo e devolucao identificam a operacao por
+         * contrato + documento). Sem documento nem chave, e unico.
+         */
+        internal fun codigo(tipo: TipoEventoContrato, documento: DocumentoEvento?, chave: String?, contrato: Int): String {
             val fixo = chave ?: documento?.docEntry?.let { "${tipo.name}-${documento.tipo}-$it" }
-            return (fixo ?: UUID.randomUUID().toString().replace("-", "")).take(50)
+                ?: return UUID.randomUUID().toString().replace("-", "").take(50)
+            val sufixo = "-C$contrato"
+            return fixo.take(50 - sufixo.length) + sufixo
         }
 
         /** "Sai: A 10; entra: B 10" (codigo e quantidade de cada item do pedido de troca). */
