@@ -84,14 +84,14 @@ class CarimboPortalTest {
 
     @Test
     fun `sem usuario logado (schedule) o corpo segue igual`() {
-        val pedido = Pedido("C1", BigDecimal.ONE)
+        val pedido = mapOf("CardCode" to "C1", "DocTotal" to BigDecimal.ONE)
         assertSame(pedido, CarimboPortal.carimbar(TipoCarimbo.DOCUMENTO, pedido, criacao = true))
     }
 
     @Test
     fun `desligado ou servico sem carimbo nao mexe no corpo`() {
         logar()
-        val pedido = Pedido("C1", BigDecimal.ONE)
+        val pedido = mapOf("CardCode" to "C1", "DocTotal" to BigDecimal.ONE)
         assertSame(pedido, CarimboPortal.carimbar(null, pedido, criacao = true))
         CarimboPortal.desativar(TipoCarimbo.DOCUMENTO)
         assertSame(pedido, CarimboPortal.carimbar(TipoCarimbo.DOCUMENTO, pedido, criacao = true))
@@ -127,8 +127,95 @@ class CarimboPortalTest {
     fun `falha ao identificar o usuario nao derruba a gravacao`() {
         CarimboPortal.resolver = { throw IllegalStateException("SAP fora") }
         logar()
-        val pedido = Pedido("C1", BigDecimal.ONE)
+        val pedido = mapOf("CardCode" to "C1", "DocTotal" to BigDecimal.ONE)
         assertSame(pedido, CarimboPortal.carimbar(TipoCarimbo.DOCUMENTO, pedido, criacao = true))
+    }
+
+    private val forjado = linkedMapOf<String, Any?>("CardCode" to "C1",
+        "U_portal_criado_por" to "forjado", "U_portal_criado_sap" to "E1", "U_portal_criado_email" to "x@forjado.com",
+        "U_portal_criado_em" to "2020-01-01T00:00:00", "U_portal_alterado_por" to "forjado",
+        "U_portal_alterado_sap" to "E1", "U_portal_alterado_email" to "x@forjado.com", "U_portal_alterado_em" to "2020-01-01T00:00:00")
+    private val forjadoTexto = leitor.writeValueAsString(forjado)
+
+    private fun valores(corpo: Any): Map<String, String?> = json(corpo).properties()
+        .filter { it.key.startsWith("U_portal_") }.associate { it.key to it.value.takeUnless { v -> v.isNull }?.asText() }
+
+    @Test
+    fun `campos do cliente em Map ou texto nunca passam - criacao e alteracao, ligado, desligado e sem usuario`() {
+        // identidade sem e-mail nem codigo SAP: o nulo do servidor nao pode deixar o valor do cliente
+        CarimboPortal.resolver = { IdentidadePortal("Fulano", "fulano") }
+        logar()
+        listOf<Any>(forjado, forjadoTexto).forEach { corpo ->
+            val criado = valores(CarimboPortal.carimbar(TipoCarimbo.DOCUMENTO, corpo, criacao = true))
+            assertEquals(mapOf("U_portal_criado_por" to "fulano", "U_portal_criado_em" to "2026-12-17T11:30:00",
+                "U_portal_alterado_por" to "fulano", "U_portal_alterado_em" to "2026-12-17T11:30:00"), criado)
+            val alterado = valores(CarimboPortal.carimbar(TipoCarimbo.DOCUMENTO, corpo, criacao = false))
+            assertEquals(mapOf("U_portal_alterado_por" to "fulano", "U_portal_alterado_sap" to null,
+                "U_portal_alterado_email" to null, "U_portal_alterado_em" to "2026-12-17T11:30:00"), alterado)
+            // PUT de Map ou texto tambem e do cliente
+            assertFalse(valores(CarimboPortal.carimbar(TipoCarimbo.DOCUMENTO, corpo, criacao = false, substituicao = true))
+                .containsKey("U_portal_criado_por"))
+        }
+        SecurityContextHolder.clearContext()
+        listOf<Any>(forjado, forjadoTexto).forEach { corpo ->
+            listOf(true, false).forEach { criacao ->
+                val semUsuario = CarimboPortal.carimbar(TipoCarimbo.DOCUMENTO, corpo, criacao)
+                assertTrue(valores(semUsuario).isEmpty(), "schedule: $semUsuario")
+                assertEquals("C1", json(semUsuario)["CardCode"].asText())
+            }
+        }
+        logar()
+        CarimboPortal.desativar(TipoCarimbo.DOCUMENTO)
+        listOf<Any>(forjado, forjadoTexto).forEach { corpo ->
+            assertTrue(valores(CarimboPortal.carimbar(TipoCarimbo.DOCUMENTO, corpo, criacao = true)).isEmpty())
+            assertTrue(valores(CarimboPortal.carimbar(TipoCarimbo.DOCUMENTO, corpo, criacao = false)).isEmpty())
+        }
+        assertTrue(json(CarimboPortal.carimbar(TipoCarimbo.DOCUMENTO, Pedido("C1", BigDecimal.ONE, "forjado"), true))
+            .properties().none { it.key.startsWith("U_portal_") })
+    }
+
+    @Test
+    fun `PUT do contrato lido do SAP mantem o criador e so troca o alterado quando carimba`() {
+        val contrato = leitor.readValue("""{"U_orderDocEntry":1,"U_cardCode":"C1","AR_CF_LINHACollection":[],"U_vendedor":7,
+            |"U_cardName":"X","U_filial":2,"U_portal_criado_por":"criador","U_portal_criado_sap":"V7",
+            |"U_portal_alterado_por":"anterior","U_portal_alterado_em":"2026-12-01T08:00:00"}""".trimMargin(), Contrato::class.java)
+        logar()
+        val carimbado = valores(CarimboPortal.carimbar(TipoCarimbo.CONTRATO, contrato, criacao = false, substituicao = true))
+        assertEquals("criador", carimbado["U_portal_criado_por"])
+        assertEquals("V7", carimbado["U_portal_criado_sap"])
+        assertEquals("12345678900", carimbado["U_portal_alterado_por"])
+        assertEquals("2026-12-17T11:30:00", carimbado["U_portal_alterado_em"])
+        // desligado (ou schedule): o PUT regrava o que o SAP tinha, sem zerar nada
+        CarimboPortal.desativar(TipoCarimbo.CONTRATO)
+        assertSame(contrato, CarimboPortal.carimbar(TipoCarimbo.CONTRATO, contrato, criacao = false, substituicao = true))
+        // PATCH com o mesmo model nao leva o criador
+        CarimboPortal.ativar(TipoCarimbo.CONTRATO)
+        assertFalse(valores(CarimboPortal.carimbar(TipoCarimbo.CONTRATO, contrato, criacao = false)).containsKey("U_portal_criado_por"))
+    }
+
+    @Test
+    fun `semCampos tira todos os U_portal e devolve o proprio corpo quando nao ha nenhum`() {
+        assertTrue(valores(CarimboPortal.semCampos(TipoCarimbo.DOCUMENTO, forjado)).isEmpty())
+        assertEquals("C1", json(CarimboPortal.semCampos(TipoCarimbo.DOCUMENTO, forjadoTexto))["CardCode"].asText())
+        val limpo = mapOf("CardCode" to "C1")
+        assertSame(limpo, CarimboPortal.semCampos(TipoCarimbo.DOCUMENTO, limpo))
+        assertSame(forjado, CarimboPortal.semCampos(null, forjado))
+    }
+
+    @Test
+    fun `nenhum controller recebe Contrato do navegador - o PUT confia no criador do model`() {
+        val scanner = org.springframework.context.annotation.ClassPathScanningCandidateComponentProvider(false)
+        scanner.addIncludeFilter(org.springframework.core.type.filter.AnnotationTypeFilter(
+            org.springframework.web.bind.annotation.RestController::class.java))
+        val controllers = scanner.findCandidateComponents("br.andrew.sap").map { Class.forName(it.beanClassName) }
+        assertTrue(controllers.size > 20, "achou ${controllers.size} controllers")
+        val recebem = controllers.flatMap { c -> c.declaredMethods.toList() }.filter { m ->
+            m.parameters.any { p ->
+                p.isAnnotationPresent(org.springframework.web.bind.annotation.RequestBody::class.java) &&
+                    (p.type == Contrato::class.java || p.parameterizedType.typeName.contains(Contrato::class.java.name))
+            }
+        }
+        assertTrue(recebem.isEmpty(), recebem.joinToString())
     }
 
     @Test

@@ -141,7 +141,7 @@ open abstract class EntitiesService<T>(protected val env: SapEnvrioment,
     }
 
     fun put(entry : Any, id : String): OData?{
-        val corpo = CarimboPortal.carimbar(carimbo, entry, criacao = false)
+        val corpo = CarimboPortal.carimbar(carimbo, entry, criacao = false, substituicao = true)
         return exchangeWithValidSession(OData::class.java) { session ->
             RequestEntity
                 .put(env.host+this.path()+"($id)")

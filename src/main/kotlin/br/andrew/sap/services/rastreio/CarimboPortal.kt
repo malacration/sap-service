@@ -6,6 +6,7 @@ import br.andrew.sap.model.authentication.User
 import org.slf4j.LoggerFactory
 import org.springframework.security.core.context.SecurityContextHolder
 import tools.jackson.databind.cfg.JsonNodeFeature
+import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 import tools.jackson.module.kotlin.KotlinModule
 import java.time.Clock
@@ -25,7 +26,8 @@ enum class TipoCarimbo { DOCUMENTO, CONTRATO }
  * Um ponto so: [br.andrew.sap.services.abstracts.EntitiesService] e o BatchService passam por aqui todo
  * corpo de POST/PATCH/PUT dos servicos que declaram `carimbo`. Regras:
  *  - criacao grava criado_* e alterado_*; alteracao grava so alterado_*;
- *  - sem usuario logado (schedules) nada muda;
+ *  - sem usuario logado (schedules) nada e carimbado;
+ *  - U_portal_* vindos do cliente nunca chegam ao SAP (ver [carimbar]);
  *  - os campos entram so no JSON que vai para o SAP, nao no model Document: o mesmo model responde ao
  *    navegador (o usuario do SSO e o CPF) e recebe JSON dele (daria para forjar o valor);
  *  - desligado por tipo ate o [AtivacaoCarimboPortal] confirmar que o SAP conhece os campos: com um campo
@@ -42,7 +44,8 @@ object CarimboPortal {
     const val ALTERADO_SAP = "U_portal_alterado_sap"
     const val ALTERADO_EMAIL = "U_portal_alterado_email"
     const val ALTERADO_EM = "U_portal_alterado_em"
-    val CAMPOS = listOf(CRIADO_POR, CRIADO_SAP, CRIADO_EMAIL, CRIADO_EM, ALTERADO_POR, ALTERADO_SAP, ALTERADO_EMAIL, ALTERADO_EM)
+    val CAMPOS_ALTERADO = listOf(ALTERADO_POR, ALTERADO_SAP, ALTERADO_EMAIL, ALTERADO_EM)
+    val CAMPOS = listOf(CRIADO_POR, CRIADO_SAP, CRIADO_EMAIL, CRIADO_EM) + CAMPOS_ALTERADO
 
     private val logger = LoggerFactory.getLogger(CarimboPortal::class.java)
     // sem o ajuste a arvore troca BigDecimal 100.00 por 1E+2 e o corpo deixa de ser igual ao do model
@@ -85,14 +88,31 @@ object CarimboPortal {
         }
     }
 
-    /** Corpo a enviar ao SAP. Qualquer falha devolve o corpo original: o rastreio nao derruba a gravacao. */
-    fun carimbar(tipo: TipoCarimbo?, corpo: Any, criacao: Boolean): Any {
-        if (tipo == null || !ativo(tipo)) return corpo
+    /**
+     * Corpo a enviar ao SAP. Os U_portal_* que vierem no corpo sao do cliente (Map, texto JSON ou model que
+     * leu o JSON dele) e saem sempre, mesmo com o carimbo desligado ou sem usuario; o servidor poe os dele
+     * depois. Unica excecao: o PUT ([substituicao]) de um model tipado, que o servidor leu do SAP para
+     * regravar inteiro (a troca grava o contrato assim, e o PUT zera o campo omitido): os criado_* dele sao
+     * do SAP e ficam; os alterado_* ficam so se nao houver carimbo novo. Nenhum controller recebe Contrato
+     * do navegador (CarimboPortalTest confere).
+     *
+     * Sem nada a tirar nem a por, devolve o proprio corpo. Falha ao ler o corpo devolve o original: o
+     * rastreio nao derruba a gravacao.
+     */
+    fun carimbar(tipo: TipoCarimbo?, corpo: Any, criacao: Boolean, substituicao: Boolean = false): Any {
+        if (tipo == null) return corpo
         return try {
-            val campos = campos(criacao)
-            if (campos.isEmpty()) return corpo
             val texto = corpo is String
-            val json = (if (texto) mapper.readTree(corpo as String) else mapper.valueToTree(corpo)) as ObjectNode
+            val json = arvore(corpo) ?: return corpo
+            val doServidor = substituicao && !texto && corpo !is Map<*, *> && corpo !is JsonNode
+            val campos = if (ativo(tipo)) campos(criacao) else emptyMap()
+            val remover = when {
+                !doServidor -> CAMPOS
+                campos.isEmpty() -> emptyList()
+                else -> CAMPOS_ALTERADO
+            }
+            val tirou = remover.filter { json.has(it) }.onEach { json.remove(it) }
+            if (tirou.isEmpty() && campos.isEmpty()) return corpo
             campos.forEach { (campo, valor) -> if (valor == null) json.putNull(campo) else json.put(campo, valor) }
             if (texto) mapper.writeValueAsString(json) else json
         } catch (e: Exception) {
@@ -100,6 +120,27 @@ object CarimboPortal {
             corpo
         }
     }
+
+    /** O corpo sem nenhum U_portal_*: a nova tentativa depois de o SAP recusar os campos do rastreio. */
+    fun semCampos(tipo: TipoCarimbo?, corpo: Any): Any {
+        if (tipo == null) return corpo
+        return try {
+            val json = arvore(corpo) ?: return corpo
+            if (CAMPOS.none { json.has(it) }) return corpo
+            CAMPOS.forEach { json.remove(it) }
+            if (corpo is String) mapper.writeValueAsString(json) else json
+        } catch (e: Exception) {
+            logger.error("Rastreio: campos do portal nao retirados do corpo", e)
+            corpo
+        }
+    }
+
+    /** Copia editavel do corpo como objeto JSON; nulo se o corpo nao for um objeto. */
+    private fun arvore(corpo: Any): ObjectNode? = when (corpo) {
+        is String -> mapper.readTree(corpo)
+        is JsonNode -> corpo.deepCopy()
+        else -> mapper.valueToTree(corpo)
+    } as? ObjectNode
 
     /**
      * Guarda quem pediu num documento retido para aprovacao (U_payload de @AUTORIZACAO), com as mesmas chaves

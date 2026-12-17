@@ -61,7 +61,8 @@ class BatchService(val rest : RestTemplate,
         val temCorpo = item.method.temCorpo()
         // o usuario do portal entra aqui tambem: o batch nao passa pelo save/update do servico
         val json = if(temCorpo) mapper.writeValueAsString(
-            CarimboPortal.carimbar(item.service.carimbo, item.payload, criacao = item.method == BatchMethod.POST)) else ""
+            CarimboPortal.carimbar(item.service.carimbo, item.payload, criacao = item.method == BatchMethod.POST,
+                substituicao = item.method == BatchMethod.PUT)) else ""
         val batchId : BatchId? = if(item.payload is BatchId) item.payload as BatchId else null
         return getChangeSet(
             changeSetUUID,
