@@ -153,6 +153,7 @@ class TrocaContratoService(
             erros += "So contrato aberto pode ser trocado (situacao atual: ${contrato.U_status})."
         if (pedido.itemSaida.isEmpty() && pedido.itemRecebido.isEmpty())
             erros += "Informe os itens que saem e/ou entram na troca."
+        validaQuantidades(pedido, erros)
         if (orderService.getByContrato(contrato).size > 0)
             erros += "Existe entregas programadas para esse contrato, cancele elas para realizar a troca!"
 
@@ -175,6 +176,11 @@ class TrocaContratoService(
         if (descontos.acimaDoLimite.isNotEmpty()) regras += RegraLiberacaoContrato.DESCONTO_CONTRATO
 
         capturar(erros) { contrato.troca(pedido, itemService, comissaoService) }
+        // contrato sem linha nao e reducao, e cancelamento: e o PUT omitiria a colecao vazia
+        // (@JsonInclude NON_EMPTY), deixando no SAP os itens antigos com o frete e os adiantamentos novos
+        if (contrato.itens.isEmpty() && pedido.itemSaida.isNotEmpty())
+            erros += "Nao e possivel remover todos os produtos do contrato pela troca. Para desistir do contrato inteiro, " +
+                "devolva os adiantamentos em aberto e use \"Cancelar Contrato\"."
 
         val frete = FreteTroca.calcular(EntradaFreteTroca(
             tipo = tipo,
@@ -309,7 +315,9 @@ class TrocaContratoService(
         val classificados = classificacaoAdiantamentos.classificar(id)
         val validos = classificados.filter { it.classe() != ClasseAdiantamento.CANCELADO && it.classe() != ClasseAdiantamento.DEVOLVIDO }
         if (validos.isEmpty()) {
-            avisos += "O contrato ainda nao tem adiantamento valido: a diferenca de R$ $diferenca fica para \"Gerar adiantamentos\"."
+            avisos += if (diferenca.signum() > 0)
+                "O contrato ainda nao tem adiantamento valido: a diferenca de R$ $diferenca fica para \"Gerar adiantamentos\"."
+            else "O contrato ainda nao tem adiantamento valido: nada a devolver, \"Gerar adiantamentos\" ja usa o novo total."
             return
         }
         val hoje = LocalDate.now(clock)
@@ -356,7 +364,8 @@ class TrocaContratoService(
         }
         if (acumulado < abatimento) {
             erros += "Valor insuficiente nos adiantamentos em aberto e sem pagamento para abater R$ $abatimento " +
-                "(disponivel R$ $acumulado). Adiantamentos pagos ou parcialmente pagos nao sao devolvidos pela troca."
+                "(disponivel R$ $acumulado). Adiantamentos pagos ou parcialmente pagos nao sao devolvidos pela troca: " +
+                "remova uma quantidade menor, inclua produtos para compensar ou trate o credito com o financeiro."
             return
         }
         val documentos = adiantamentoService.getByContratoVendaFutura(id).associateBy { it.docEntry }
@@ -410,6 +419,19 @@ class TrocaContratoService(
         }
         contrato.U_tipoFrete = tipo.name
         return tipo
+    }
+
+    /**
+     * Quantidade zero passaria por "lista preenchida" sem trocar nada, e negativa inverteria o lado
+     * do item (incluir -10 removeria sem conferir o que ja foi entregue).
+     */
+    private fun validaQuantidades(pedido: PedidoTroca, erros: MutableList<String>) {
+        val saidas = pedido.itemSaida.map { it.itemCode to it.quantidade }
+        val entradas = pedido.itemRecebido.map { it.ItemCode to it.Quantity.replace(',', '.').toDoubleOrNull() }
+        (saidas + entradas).forEach { (item, quantidade) ->
+            if (quantidade == null || !quantidade.isFinite() || quantidade <= 0.0)
+                erros += "A quantidade do produto $item precisa ser maior que zero."
+        }
     }
 
     /** F8: a troca nao pode tirar do contrato quantidade que ja foi entregue. */
