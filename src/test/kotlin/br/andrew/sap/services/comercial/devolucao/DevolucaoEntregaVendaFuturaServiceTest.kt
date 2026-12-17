@@ -249,6 +249,34 @@ class DevolucaoEntregaVendaFuturaServiceTest {
     }
 
     @Test
+    fun `POST sem resposta que nao gravou a ORIN - nova tentativa da mesma operacao emite e concilia a nota`() {
+        val operacao = "devolucao-entrega:270040:chave-0001"
+        whenever(creditNotes.save(any())).thenThrow(org.springframework.web.client.ResourceAccessException("connect timeout"))
+        assertThrows<org.springframework.web.client.ResourceAccessException> {
+            service.executar(658, 270040, pedido, operacao, papelFilial2)
+        }
+
+        // depois do timeout: nota reaberta (marcada, sem conciliacao com o VFET) e nenhuma ORIN da operacao
+        whenever(invoices.getById(270040)).doReturn(odata(nota().also { it.U_vf_estornada = 1 }))
+        whenever(recons.reconciliacaoEntre(270040, 13, 1525641, 30)).doReturn(listOf())
+        whenever(conciliacao.partidas(270040, 1525641)).doReturn(listOf(
+            PartidaAberta("NF", 270040, 777, 0, "C1", BigDecimal("5200.00"), BigDecimal.ZERO),
+            PartidaAberta("VFET", 1525641, 1525641, 1, "C1", BigDecimal.ZERO, BigDecimal("5200.00"))))
+        org.mockito.Mockito.reset(creditNotes)
+        whenever(creditNotes.get(any<Filter>())).doReturn(OData(linkedMapOf("value" to listOf<Any>())))
+        val enviado = salvaDevolucao()
+
+        val docs = service.executar(658, 270040, pedido, operacao, papelFilial2)
+
+        assertEquals(operacao, (enviado.firstValue as DevolucaoEntregaPayload).U_operacao_portal)
+        assertEquals(listOf("DEVOLUCAO", "VFDV"), docs.map { it.tipo })
+        verify(estorno).estornar(any(), eq(listOf(270040)))
+        verify(conciliacao).conciliar(270040, 1525641)
+        // a previa da tela continua bloqueando esse estado para outra devolucao
+        assertTrue(service.previa(658, 270040, papelFilial2).bloqueios.any { it.contains("recuperacao pendente") })
+    }
+
+    @Test
     fun `previa bloqueia nova devolucao com devolucao do portal sem VFDV ou nota reaberta sem conciliacao`() {
         whenever(conciliacao.devolucoesSemEstorno(270040)).doReturn(listOf(DevolucaoPendente(351225, "4410", "devolucao-entrega:270040:k1")))
         val pendente = service.previa(658, 270040, papelFilial2)

@@ -141,7 +141,13 @@ class DevolucaoEntregaVendaFuturaService(
     fun previa(contrato: Int, docEntry: Int, usuario: User): PreviaDevolucaoEntrega =
         avaliar(contrato, invoiceService.getById(docEntry).tryGetValue<Invoice>(), usuario)
 
-    private fun avaliar(contrato: Int, nota: Invoice, usuario: User): PreviaDevolucaoEntrega {
+    /**
+     * [naOperacao]: chamado pelo job ([executar]) sob a trava do contrato. Ai a nota reaberta sem conciliacao
+     * com o VFET nao bloqueia: e o estado que um POST sem resposta (que nao gravou a ORIN) deixa, e a nova
+     * tentativa da mesma operacao precisa passar. O conciliar final, sob a mesma trava, ainda exige que nota,
+     * VFDV e VFET fechem no centavo. ORIN do portal sem VFDV continua bloqueando.
+     */
+    private fun avaliar(contrato: Int, nota: Invoice, usuario: User, naOperacao: Boolean = false): PreviaDevolucaoEntrega {
         if (nota.U_venda_futura != contrato)
             throw IllegalArgumentException("A nota ${nota.docNum} nao pertence ao contrato $contrato")
         val filial = exigirFilial(nota, usuario)
@@ -153,7 +159,7 @@ class DevolucaoEntregaVendaFuturaService(
             bloqueios += "A entrega ja teve o adiantamento apropriado: a devolucao e feita manualmente no SAP"
         else try {
             val vfet = conciliacao.vfetAtivo(nota)
-            bloqueios += pendencias(nota, vfet)
+            bloqueios += pendencias(nota, vfet, naOperacao)
         } catch (e: IllegalStateException) {
             bloqueios += e.message ?: "Reclassificacao da entrega nao encontrada"
         }
@@ -183,9 +189,9 @@ class DevolucaoEntregaVendaFuturaService(
      * de outra devolucao da mesma nota: ORIN do portal sem VFDV, ou nota/VFDV/VFET com saldo em aberto
      * (a nota nao esta conciliada com a reclassificacao). Falha na consulta tambem bloqueia.
      */
-    private fun pendencias(nota: Invoice, vfet: Int): List<String> = try {
+    private fun pendencias(nota: Invoice, vfet: Int, naOperacao: Boolean): List<String> = try {
         val semEstorno = conciliacao.devolucoesSemEstorno(nota.docEntry!!)
-        val abertas = conciliacao.partidas(nota.docEntry!!, vfet)
+        val abertas = if (naOperacao) emptyList() else conciliacao.partidas(nota.docEntry!!, vfet)
         semEstorno.map {
             "A devolucao Nº ${it.docNum ?: it.docEntry} desta nota ainda nao terminou (sem o estorno VFDV). Repita a operacao " +
                 "pendente com a mesma confirmacao${it.operacao?.let { op -> " ($op)" } ?: ""} ou procure o financeiro antes de outra devolucao"
@@ -217,7 +223,7 @@ class DevolucaoEntregaVendaFuturaService(
 
     private fun emitir(contrato: Int, nota: Invoice, pedido: PedidoDevolucaoEntrega, operacao: String,
                        usuario: User, verificar: () -> Unit): Invoice {
-        val previa = avaliar(contrato, nota, usuario)
+        val previa = avaliar(contrato, nota, usuario, naOperacao = true)
         if (previa.bloqueios.isNotEmpty())
             throw IllegalStateException(previa.bloqueios.joinToString("; "))
         val linhas = linhasDaDevolucao(nota, previa, pedido)
