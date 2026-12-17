@@ -74,6 +74,7 @@ class TrocaContratoServiceTest {
     private val classificacao = mock<AdiantamentoContratoService>()
     private val batch = mock<BatchService>()
     private val prazos = mock<br.andrew.sap.services.comercial.PrazoPagamentoService>()
+    private val originais = mock<VencimentosOriginaisService>()
     private val registroDesconto = mock<br.andrew.sap.services.pricing.LiberacaoDescontoService>()
     private val otp = TravaOtpService("segredo", 120, 6)
     private val store = InMemoryLiberacaoStore()
@@ -81,12 +82,15 @@ class TrocaContratoServiceTest {
     private val trava = TravaContratoVendaFutura(StaticListableBeanFactory().getBeanProvider(StringRedisTemplate::class.java))
     private val service = TrocaContratoService(contratoService, orderService, invoiceService, creditNotesService, itemService,
         comissaoService, freteService, condicao, adiantamentos, classificacao, liberacao, trava, batch,
-        DescontoTrocaService(LimiteDescontoService(comissaoService, prazos)), registroDesconto).also {
+        DescontoTrocaService(LimiteDescontoService(comissaoService, prazos)), registroDesconto, originais).also {
         it.clock = Clock.fixed(Instant.parse("2026-12-16T15:00:00Z"), ZoneId.of("America/Porto_Velho"))
     }
     private val vendedor = Solicitante("V1", "Vendedor")
 
     init {
+        whenever(originais.consultar(any())).thenAnswer { call ->
+            call.getArgument<List<Int>>(0).associateWith { null }
+        }
         whenever(orderService.getByContrato(any<Contrato>(), any())).doReturn(PageImpl(listOf()))
         whenever(invoiceService.getAll(any<Class<Document>>(), any())).doReturn(listOf())
         whenever(creditNotesService.getAll(any<Class<Document>>(), any())).doReturn(listOf())
@@ -288,7 +292,9 @@ class TrocaContratoServiceTest {
             boleto(2, "300", "20270105"),
             boleto(3, "400", "20270101")))
         whenever(adiantamentos.getByContratoVendaFutura(any(), any())).doReturn(listOf(1, 2, 3).map { id ->
-            Document("C0001", "2027-01-01", listOf(), "2").also { it.docEntry = id }
+            val json = OData().mapper.writeValueAsString(Document("C0001", "2027-01-01", listOf(), "2").also { it.docEntry = id })
+            assertFalse(json.contains("U_vencimento_original"), json)
+            OData(linkedMapOf("value" to json)).tryGetValue<Document>()
         })
 
         val previa = service.previa(PedidoTroca("658", listOf(ItemTroca("A", 10.0, 52.91)), listOf()), vendedor)
@@ -485,7 +491,7 @@ class TrocaContratoServiceTest {
         whenever(batch.run(any<BatchList>())).thenAnswer { ordem += "sap"; listOf<br.andrew.sap.services.batch.BatchResponse>() }
         return TrocaContratoService(contratoService, orderService, invoiceService, creditNotesService, itemService,
             comissaoService, freteService, condicao, adiantamentos, classificacao, liberacaoService, trava, batch,
-            DescontoTrocaService(LimiteDescontoService(comissaoService, prazos)), registroDesconto)
+            DescontoTrocaService(LimiteDescontoService(comissaoService, prazos)), registroDesconto, originais)
     }
 
     @Test
@@ -528,7 +534,9 @@ class TrocaContratoServiceTest {
 
     private fun documentos(vararg ids: Int) {
         whenever(adiantamentos.getByContratoVendaFutura(any(), any())).doReturn(ids.map { id ->
-            Document("C0001", "2027-01-01", listOf(), "2").also { it.docEntry = id }
+            val json = OData().mapper.writeValueAsString(Document("C0001", "2027-01-01", listOf(), "2").also { it.docEntry = id })
+            assertFalse(json.contains("U_vencimento_original"), json)
+            OData(linkedMapOf("value" to json)).tryGetValue<Document>()
         })
     }
 
@@ -998,8 +1006,14 @@ class TrocaContratoServiceTest {
 
     /** Adiantamentos do contrato com o U_vencimento_original que uma troca anterior gravou (nulo = nunca renegociado). */
     private fun documentosRenegociados(vararg docs: Pair<Int, String?>) {
+        whenever(originais.consultar(any())).thenAnswer { call ->
+            val valores = docs.toMap()
+            call.getArgument<List<Int>>(0).associateWith { id -> valores[id]?.let { LocalDate.parse(it.take(10)) } }
+        }
         whenever(adiantamentos.getByContratoVendaFutura(any(), any())).doReturn(docs.map { (id, original) ->
-            Document("C0001", "2027-01-01", listOf(), "2").also { it.docEntry = id; it.U_vencimento_original = original }
+            val json = OData().mapper.writeValueAsString(Document("C0001", "2027-01-01", listOf(), "2").also { it.docEntry = id })
+            assertFalse(json.contains("U_vencimento_original"), json)
+            OData(linkedMapOf("value" to json)).tryGetValue<Document>()
         })
     }
 
@@ -1061,4 +1075,17 @@ class TrocaContratoServiceTest {
         assertEquals("2027-01-15", previa.boletosEmitir.single().vencimento)
         assertNull(previa.boletosEmitir.single().vencimentoOriginal)
     }
+    @Test
+    fun `falha no HANA impede a troca e nenhum batch e gravado`() {
+        carrega(contrato(qtd = 30.0, frete = 180.0))
+        whenever(classificacao.classificar(658)).doReturn(listOf(boleto(2, "1767.30", "20270115")))
+        whenever(originais.consultar(any())).thenThrow(IllegalStateException("offline"))
+        val pedido = PedidoTroca("658", listOf(ItemTroca("A", 10.0, 52.91)), listOf())
+        val previa = service.previa(pedido, vendedor)
+        assertFalse(previa.podeConfirmar)
+        assertTrue(previa.erros.any { it.contains("vencimentos originais") })
+        assertThrows<IllegalStateException> { service.executar(pedido, vendedor) }
+        verify(batch, never()).run(any<BatchList>())
+    }
+
 }

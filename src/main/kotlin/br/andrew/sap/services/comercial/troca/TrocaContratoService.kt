@@ -126,6 +126,7 @@ class TrocaContratoService(
     private val batchService: BatchService,
     private val descontoTroca: DescontoTrocaService,
     private val liberacaoDesconto: LiberacaoDescontoService,
+    private val vencimentosOriginais: VencimentosOriginaisService,
 ) {
     private val log = LoggerFactory.getLogger(TrocaContratoService::class.java)
     internal var clock: Clock = Clock.systemDefaultZone()
@@ -388,6 +389,19 @@ class TrocaContratoService(
                 "remova uma quantidade menor, inclua produtos para compensar ou trate o credito com o financeiro."
             return
         }
+        // A stale Service Layer node can omit the UDF entirely, indistinguishable from null.
+        // Only an authoritative HANA null permits the ordinary due-date fallback.
+        val originais = try {
+            vencimentosOriginais.consultar(escolhidos.map { it.DocEntry })
+        } catch (e: Exception) {
+            log.error("Nao foi possivel consultar vencimentos originais do contrato {}", id, e)
+            erros += "Nao foi possivel verificar os vencimentos originais dos adiantamentos; tente novamente."
+            return
+        }
+        if (!originais.keys.containsAll(escolhidos.map { it.DocEntry })) {
+            erros += "Nao foi possivel verificar os vencimentos originais dos adiantamentos; tente novamente."
+            return
+        }
         val documentos = adiantamentoService.getByContratoVendaFutura(id).associateBy { it.docEntry }
         escolhidos.forEach { b ->
             val doc = documentos[b.DocEntry]
@@ -402,16 +416,13 @@ class TrocaContratoService(
             // adiantamento ja renegociado (troca anterior com liberacao) guarda o vencimento vencido de verdade:
             // o boleto novo leva o mais antigo, senao a inadimplencia (IFNULL(U_vencimento_original, DueDate))
             // deixaria de ver a divida na segunda troca
-            val renegociado = escolhidos.mapNotNull { b ->
-                documentos[b.DocEntry]?.U_vencimento_original?.takeIf { it.isNotBlank() }?.let { data(it) }
-            }.minOrNull()
+            val renegociado = escolhidos.mapNotNull { originais[it.DocEntry] }.minOrNull()
             val decidido = vencimento(vigente, hoje, inadimplencia, regras, erros, avisos, detalhes) ?: run {
                 previaEmitir += BoletoTroca(null, null, residual, null, listOfNotNull(renegociado, vigente).min().toString())
                 return
             }
             val original = if (renegociado != null) escolhidos.minOf { b ->
-                documentos[b.DocEntry]?.U_vencimento_original?.takeIf { it.isNotBlank() }?.let { data(it) }
-                    ?: data(b.DocDueDate)
+                originais[b.DocEntry] ?: data(b.DocDueDate)
             } else decidido.original
             val venc = decidido.copy(original = original)
             emitir += novoBoleto(contrato, residual, venc)
