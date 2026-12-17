@@ -1,6 +1,5 @@
 package br.andrew.sap.model.sap.documents.base
 
-import br.andrew.sap.model.self.vendafutura.OmiteVencimentoOriginal
 import br.andrew.sap.model.enums.CancelStatus
 import br.andrew.sap.model.enums.Cancelled
 import br.andrew.sap.model.sistema.WarehouseDefault
@@ -105,8 +104,7 @@ open class Document(val CardCode : String,
     var U_assinatura : String = "0"
     var U_rd_station : String? = null
     var U_venda_futura: Int? = null
-    /** Vencimento do boleto vencido que a troca de venda futura substituiu (yyyy-MM-dd). So vai ao SAP depois de confirmado (CamposNovosVendaFutura). */
-    @get:JsonInclude(value = JsonInclude.Include.CUSTOM, valueFilter = OmiteVencimentoOriginal::class)
+    /** Vencimento do boleto vencido que a troca de venda futura substituiu (yyyy-MM-dd). */
     var U_vencimento_original: String? = null
     /**
      * Code do @LIB_DESCONTO que liberou desconto acima do limite da comissao neste documento. So o

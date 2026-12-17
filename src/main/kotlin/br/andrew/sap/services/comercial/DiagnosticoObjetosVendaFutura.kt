@@ -1,0 +1,76 @@
+package br.andrew.sap.services.comercial
+
+import br.andrew.sap.infrastructure.odata.Condicao
+import br.andrew.sap.infrastructure.odata.Filter
+import br.andrew.sap.infrastructure.odata.Predicate
+import br.andrew.sap.model.entity.FieldMd
+import br.andrew.sap.model.entity.UserDefinedObject
+import br.andrew.sap.model.sap.sistema.TableMd
+import br.andrew.sap.services.structs.UserFieldsMDService
+import br.andrew.sap.services.structs.UserObjectsMDService
+import br.andrew.sap.services.structs.UserTablesMDService
+import org.slf4j.LoggerFactory
+import org.springframework.boot.context.event.ApplicationReadyEvent
+import org.springframework.context.annotation.Profile
+import org.springframework.context.event.EventListener
+import org.springframework.stereotype.Component
+
+/** Read-only diagnostic: metadata errors are reported separately from confirmed missing objects. */
+@Component
+@Profile("!test")
+class DiagnosticoObjetosVendaFutura(
+    private val fields: UserFieldsMDService,
+    private val tables: UserTablesMDService,
+    private val objects: UserObjectsMDService,
+) {
+    private val log = LoggerFactory.getLogger(javaClass)
+
+    @EventListener(ApplicationReadyEvent::class)
+    fun verificar() {
+        val ausentes = mutableListOf<String>()
+        val falhas = mutableListOf<String>()
+        fun consultar(nome: String, existe: () -> Boolean) {
+            try { if (!existe()) ausentes += nome }
+            catch (e: Exception) { falhas += "$nome (${e.message})" }
+        }
+        CAMPOS.forEach { (tabela, nome) ->
+            consultar("$tabela.U_$nome") {
+                fields.get(Filter(mutableListOf(Predicate("Name", nome, Condicao.EQUAL),
+                    Predicate("TableName", tabela, Condicao.EQUAL)))).tryGetValues<FieldMd>().isNotEmpty()
+            }
+        }
+        TABELAS.forEach { nome ->
+            consultar("UDT @$nome") {
+                tables.get(Filter(mutableListOf(Predicate("TableName", nome, Condicao.EQUAL))))
+                    .tryGetValues<TableMd>().isNotEmpty()
+            }
+            consultar("UDO $nome") {
+                objects.get(Filter(mutableListOf(Predicate("Code", nome, Condicao.EQUAL))))
+                    .tryGetValues<UserDefinedObject>().isNotEmpty()
+            }
+        }
+        if (ausentes.isNotEmpty()) log.error("Venda futura: objetos SAP ausentes: {}", ausentes.joinToString())
+        if (falhas.isNotEmpty()) log.error("Venda futura: nao foi possivel verificar metadados SAP: {}", falhas.joinToString())
+    }
+
+    companion object {
+        internal val TABELAS = listOf("LIB_DESCONTO", "AR_CF_ADT_VINCULO", "AR_CF_EVENTO")
+        internal val CAMPOS = buildList {
+            addAll(listOf("@AR_CONTRATO_FUTURO" to "tipoFrete", "@AR_CF_LINHA" to "idTabela",
+                "OINV" to "vencimento_original", "OINV" to "operacao_portal", "OINV" to "lib_desconto",
+                "@TRAVA_REGRA" to "Papel"))
+            listOf("OINV", "@AR_CONTRATO_FUTURO").forEach { tabela ->
+                listOf("criado_por", "criado_sap", "criado_email", "criado_em", "alterado_por",
+                    "alterado_sap", "alterado_email", "alterado_em").forEach { add(tabela to "portal_$it") }
+            }
+            mapOf(
+                "@LIB_DESCONTO" to listOf("regra", "tipoDoc", "docEntry", "autorizacao", "cardCode", "filial",
+                    "liberadoPor", "liberadoPorId", "solicitante", "solicitanteId", "criadoEm", "hora", "status", "tetoLiberado", "itens"),
+                "@AR_CF_ADT_VINCULO" to listOf("Contrato", "Tipo", "NovoEntry", "NovoNum", "NovoValor", "Antigos",
+                    "Devolucoes", "Saldo", "Diferenca", "Usuario", "UsuarioId", "Data", "Hora"),
+                "@AR_CF_EVENTO" to listOf("Contrato", "Tipo", "Nome", "Usuario", "EmpId", "SlpCode", "Email", "Data",
+                    "Hora", "DocTipo", "DocEntry", "DocNum", "Valor", "FreteAntes", "FreteDepois", "Detalhe"),
+            ).forEach { (tabela, nomes) -> nomes.forEach { add(tabela to it) } }
+        }
+    }
+}

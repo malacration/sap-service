@@ -1,11 +1,7 @@
 package br.andrew.sap.services.comercial
-import br.andrew.sap.model.self.vendafutura.CampoNovoVendaFutura
-import br.andrew.sap.model.self.vendafutura.CamposNovosVendaFutura
 import br.andrew.sap.infrastructure.odata.Condicao
 import br.andrew.sap.infrastructure.odata.Filter
 import br.andrew.sap.infrastructure.odata.OData
-import br.andrew.sap.infrastructure.odata.OrderBy
-import org.springframework.data.domain.Pageable
 import br.andrew.sap.infrastructure.odata.Parameter
 import br.andrew.sap.model.authentication.User
 import br.andrew.sap.model.sistema.SapEnvrioment
@@ -41,17 +37,6 @@ class ContratoVendaFuturaService(restTemplate: RestTemplate,
     override fun path(): String {
         return "/b1s/v1/AR_CONTRATO_FUTURO"
     }
-
-    /**
-     * Toda leitura do contrato no Service Layer registra os campos novos que vieram na resposta
-     * (CamposNovosVendaFutura.registrarLeituraDoContrato): se o SAP devolve U_tipoFrete/U_idTabela, o metadado
-     * dele ja os conhece e o valor gravado tem que voltar no PUT da troca, que substitui o contrato inteiro.
-     * Sem isso, uma sonda que falhou apagaria o tipo de frete e a tabela de preco ja gravados.
-     */
-    override fun getById(id: String): OData = super.getById(id).also { CamposNovosVendaFutura.registrarLeituraDoContrato(it) }
-
-    override fun get(filter: Filter, order: OrderBy, page: Pageable): OData =
-        super.get(filter, order, page).also { CamposNovosVendaFutura.registrarLeituraDoContrato(it) }
 
     fun getContratos(auth: User,
                      status : Status,
@@ -136,17 +121,12 @@ class ContratoVendaFuturaService(restTemplate: RestTemplate,
             Parameter("dataLimite", "'${LocalDate.now().minusDays(3)}'")
         )
         val resultado = sqlQueriesService
-            .execute(viewTituloVencidoContrato(), parametros)
+            .execute(VIEW_TITULO_VENCIDO_CONTRATO, parametros)
             ?.tryGetValues<TituloVencidoDto>()
             ?: throw Exception("Não foi possível validar a inadimplência do contrato $idContrato.")
         return resultado.isNotEmpty()
     }
 
-    /**
-     * Devolve o contrato como o SAP respondeu. Sem o U_tipoFrete confirmado no SAP (CamposNovosVendaFutura) a
-     * resposta volta sem ele: o tipo calculado do pedido volta para o objeto, senao o aviso de Incoterms x frete
-     * trataria todo contrato novo como INDEFINIDO.
-     */
     fun saveOnly(contrato: Contrato): Contrato {
         val resultado = get(Filter(
             "U_orderDocEntry",
@@ -155,9 +135,9 @@ class ContratoVendaFuturaService(restTemplate: RestTemplate,
         return if(resultado.size > 1)
             throw Exception("Nao e possivel criar contrado de vende de pedido que ja tem contrato. Pedido entry [${contrato.U_orderDocEntry}]")
         else if(resultado.size == 1)
-            resultado.first().also { it.U_tipoFrete = it.U_tipoFrete ?: contrato.U_tipoFrete }
+            resultado.first()
         else
-            save(contrato).tryGetValue<Contrato>().also { it.U_tipoFrete = it.U_tipoFrete ?: contrato.U_tipoFrete }
+            save(contrato).tryGetValue<Contrato>()
     }
 
 }
@@ -177,15 +157,3 @@ class ContratoCabecalho(
 
 /** v2: mesmos parametros da v1, mas considera o vencimento original do boleto reemitido pela troca. */
 const val VIEW_TITULO_VENCIDO_CONTRATO = "cliente-em-atraso-venda-futura-v2.sql"
-const val VIEW_TITULO_VENCIDO_CONTRATO_V1 = "cliente-em-atraso-venda-futura.sql"
-
-/**
- * A v2 le ODPI.U_vencimento_original. A v1 so vale quando a sonda viu que a coluna NAO existe no banco: ai nao ha
- * vencimento original gravado e a v1 da o mesmo resultado. Em qualquer outro caso (campo confirmado, sonda
- * pendente ou com falha) vale a v2: a SQLQuery roda direto no HANA, entao le o vencimento original ja gravado
- * mesmo com o metadado do Service Layer velho; e se a coluna faltar ela falha e a retirada fica bloqueada
- * (fail-closed), em vez de a v1 liberar uma divida renegociada.
- */
-fun viewTituloVencidoContrato(): String =
-    if (CamposNovosVendaFutura.ausenteNoBanco(CampoNovoVendaFutura.VENCIMENTO_ORIGINAL)) VIEW_TITULO_VENCIDO_CONTRATO_V1
-    else VIEW_TITULO_VENCIDO_CONTRATO

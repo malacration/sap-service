@@ -2,8 +2,6 @@ package br.andrew.sap.services.comercial
 
 import br.andrew.sap.infrastructure.odata.OData
 import br.andrew.sap.infrastructure.odata.Parameter
-import br.andrew.sap.model.self.vendafutura.CampoNovoVendaFutura
-import br.andrew.sap.model.self.vendafutura.CamposNovosVendaFutura
 import br.andrew.sap.services.abstracts.SqlQueriesService
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -14,6 +12,7 @@ import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.doThrow
+import org.mockito.kotlin.times
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.verifyNoInteractions
@@ -41,36 +40,15 @@ class InadimplenciaRetiradaVendaFuturaTest {
     }
 
     @Test
-    fun `v1 so quando a sonda viu a coluna ausente no banco - pendente ou com falha usa a v2`() {
-        doReturn(OData(linkedMapOf("value" to "[]"))).`when`(sqlQueriesService)
-            .execute(any<String>(), any<List<Parameter>>())
-        try {
-            CamposNovosVendaFutura.exigirConfirmacao()
-            service.temTituloVencidoNoContrato("CLI001", 42) // sonda ainda nao respondeu
-            CamposNovosVendaFutura.registrarNoBanco(CampoNovoVendaFutura.VENCIMENTO_ORIGINAL, existe = false)
-            service.temTituloVencidoNoContrato("CLI001", 42) // coluna ausente: nao ha original gravado
-            CamposNovosVendaFutura.registrarNoBanco(CampoNovoVendaFutura.VENCIMENTO_ORIGINAL, existe = true)
-            service.temTituloVencidoNoContrato("CLI001", 42) // coluna existe, Service Layer ainda nao confirmou
-        } finally {
-            CamposNovosVendaFutura.reiniciar()
-        }
-        val nome = argumentCaptor<String>()
-        verify(sqlQueriesService, org.mockito.kotlin.times(3)).execute(nome.capture(), any<List<Parameter>>())
-        assertEquals(listOf("cliente-em-atraso-venda-futura-v2.sql", "cliente-em-atraso-venda-futura.sql",
-            "cliente-em-atraso-venda-futura-v2.sql"), nome.allValues)
-    }
-
-    @Test
-    fun `divida renegociada com a sonda pendente - falha da v2 bloqueia, nunca cai na v1`() {
+    fun `sempre a v2 - se ela falhar (ex - coluna U_vencimento_original ausente) a retirada fica bloqueada`() {
         doThrow(RuntimeException("invalid column name U_vencimento_original")).`when`(sqlQueriesService)
             .execute(any<String>(), any<List<Parameter>>())
-        try {
-            CamposNovosVendaFutura.exigirConfirmacao()
-            assertThrows<RuntimeException> { service.temTituloVencidoNoContrato("CLI001", 42) }
-        } finally {
-            CamposNovosVendaFutura.reiniciar()
-        }
-        verify(sqlQueriesService, org.mockito.kotlin.times(1)).execute(any<String>(), any<List<Parameter>>())
+
+        assertThrows<RuntimeException> { service.temTituloVencidoNoContrato("CLI001", 42) }
+
+        val nome = argumentCaptor<String>()
+        verify(sqlQueriesService, times(1)).execute(nome.capture(), any<List<Parameter>>())
+        assertEquals(listOf("cliente-em-atraso-venda-futura-v2.sql"), nome.allValues, "nunca cai na v1")
     }
 
     @Test

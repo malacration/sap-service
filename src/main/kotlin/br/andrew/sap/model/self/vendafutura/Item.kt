@@ -31,7 +31,6 @@ class Item(
 
     /** Tabela de preco da linha: fixa qual comissao (e qual teto de desconto) valia para ela. */
     @JsonProperty("U_idTabela")
-    @get:JsonInclude(value = JsonInclude.Include.CUSTOM, valueFilter = OmiteIdTabelaLinha::class) //so vai ao SAP depois de confirmado (CamposNovosVendaFutura)
     var U_idTabela : Int? = null
 
     @JsonProperty("LineId")
