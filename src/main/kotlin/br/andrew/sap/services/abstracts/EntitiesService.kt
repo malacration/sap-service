@@ -38,22 +38,35 @@ open abstract class EntitiesService<T>(protected val env: SapEnvrioment,
         responseType: Class<R>,
         requestBuilder: (Session) -> RequestEntity<*>
     ) = authService.executeWithValidSession(env.getLogin()) { session ->
-        try {
-            restT.exchange(requestBuilder(session), responseType)
+        restT.exchange(requestBuilder(session), responseType)
+    }
+
+    /**
+     * Envia o corpo com o usuario do portal (U_portal_*). Se o SAP recusar por causa desses campos (no do Service
+     * Layer com metadado velho), a recusa prova que nada foi gravado: o carimbo desliga e o mesmo corpo vai de
+     * novo sem eles, para a gravacao do usuario passar.
+     */
+    private fun <R> comCarimbo(entry: Any, criacao: Boolean, substituicao: Boolean = false, envio: (Any) -> R): R {
+        val corpo = CarimboPortal.carimbar(carimbo, entry, criacao, substituicao)
+        return try {
+            envio(corpo)
         } catch (e: HttpClientErrorException) {
-            if (carimbo != null) CarimboPortal.conferirRecusa(e.responseBodyAsString)
-            throw e
+            if (carimbo == null || !CarimboPortal.conferirRecusa(e.responseBodyAsString)) throw e
+            val limpo = CarimboPortal.semCampos(carimbo, corpo)
+            if (limpo === corpo) throw e
+            envio(limpo)
         }
     }
 
     open fun save(entry: T & Any) : OData {
         try{
-            val corpo = CarimboPortal.carimbar(carimbo, entry, criacao = true)
-            return exchangeWithValidSession(OData::class.java) { session ->
-                RequestEntity
-                    .post(env.host+this.path())
-                    .header("cookie", session.cookieHeader())
-                    .body(corpo)
+            return comCarimbo(entry, criacao = true) { corpo ->
+                exchangeWithValidSession(OData::class.java) { session ->
+                    RequestEntity
+                        .post(env.host+this.path())
+                        .header("cookie", session.cookieHeader())
+                        .body(corpo)
+                }
             }.body!!
         }catch (t : HttpClientErrorException){
             throw t.getResponseBodyAs(SapError::class.java)?.getError(t,entry) ?: t
@@ -61,16 +74,17 @@ open abstract class EntitiesService<T>(protected val env: SapEnvrioment,
     }
 
     fun update(entry : Any, id : String): OData?{
-        val corpo = CarimboPortal.carimbar(carimbo, entry, criacao = false)
         val idNew = if(id.toIntOrNull() == null && id[0] != "'"[0])
             "'$id'"
         else
             id
-        return exchangeWithValidSession(OData::class.java) { session ->
-            RequestEntity
-                .patch(env.host+this.path()+"($idNew)")
-                .header("cookie", session.cookieHeader())
-                .body(corpo)
+        return comCarimbo(entry, criacao = false) { corpo ->
+            exchangeWithValidSession(OData::class.java) { session ->
+                RequestEntity
+                    .patch(env.host+this.path()+"($idNew)")
+                    .header("cookie", session.cookieHeader())
+                    .body(corpo)
+            }
         }.body
     }
 
@@ -103,14 +117,15 @@ open abstract class EntitiesService<T>(protected val env: SapEnvrioment,
      * instancia/usuario), nada foi gravado. Sem ETag grava sem condicao, como o update.
      */
     fun updateIfMatch(entry: Any, id: String, etag: String?): Boolean {
-        val corpo = CarimboPortal.carimbar(carimbo, entry, criacao = false)
         return try {
-            exchangeWithValidSession(OData::class.java) { session ->
-                val requisicao = RequestEntity
-                    .patch(env.host+this.path()+"($id)")
-                    .header("cookie", session.cookieHeader())
-                if (etag != null) requisicao.header("If-Match", etag)
-                requisicao.body(corpo)
+            comCarimbo(entry, criacao = false) { corpo ->
+                exchangeWithValidSession(OData::class.java) { session ->
+                    val requisicao = RequestEntity
+                        .patch(env.host+this.path()+"($id)")
+                        .header("cookie", session.cookieHeader())
+                    if (etag != null) requisicao.header("If-Match", etag)
+                    requisicao.body(corpo)
+                }
             }
             true
         } catch (e: HttpClientErrorException) {
@@ -126,27 +141,29 @@ open abstract class EntitiesService<T>(protected val env: SapEnvrioment,
      * descoberto primeiro).
      */
     fun updateReplacingCollections(entry : Any, id : String): OData?{
-        val corpo = CarimboPortal.carimbar(carimbo, entry, criacao = false)
         val idNew = if(id.toIntOrNull() == null && id[0] != "'"[0])
             "'$id'"
         else
             id
-        return exchangeWithValidSession(OData::class.java) { session ->
-            RequestEntity
-                .patch(env.host+this.path()+"($idNew)")
-                .header("cookie", session.cookieHeader())
-                .header("B1S-ReplaceCollectionsOnPatch", "true")
-                .body(corpo)
+        return comCarimbo(entry, criacao = false) { corpo ->
+            exchangeWithValidSession(OData::class.java) { session ->
+                RequestEntity
+                    .patch(env.host+this.path()+"($idNew)")
+                    .header("cookie", session.cookieHeader())
+                    .header("B1S-ReplaceCollectionsOnPatch", "true")
+                    .body(corpo)
+            }
         }.body
     }
 
     fun put(entry : Any, id : String): OData?{
-        val corpo = CarimboPortal.carimbar(carimbo, entry, criacao = false, substituicao = true)
-        return exchangeWithValidSession(OData::class.java) { session ->
-            RequestEntity
-                .put(env.host+this.path()+"($id)")
-                .header("cookie", session.cookieHeader())
-                .body(corpo)
+        return comCarimbo(entry, criacao = false, substituicao = true) { corpo ->
+            exchangeWithValidSession(OData::class.java) { session ->
+                RequestEntity
+                    .put(env.host+this.path()+"($id)")
+                    .header("cookie", session.cookieHeader())
+                    .body(corpo)
+            }
         }.body
     }
 

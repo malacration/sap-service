@@ -128,13 +128,74 @@ class CarimboGravacaoTest {
         server.verify()
     }
 
+    private val recusaCarimbo = """{"error":{"code":-1000,"message":"Invalid property name: U_portal_alterado_por"}}"""
+
     @Test
-    fun `SAP que recusa o campo do rastreio desliga o carimbo para a proxima tentativa`() {
+    fun `SAP que recusa o campo do rastreio desliga o carimbo e a mesma gravacao vai de novo sem os campos`() {
+        server.expect(requestTo("http://sap.test/b1s/v1/Quotations(7)")).andExpect(corpoTem("U_portal_alterado_por"))
+            .andRespond(withStatus(HttpStatus.BAD_REQUEST).contentType(MediaType.APPLICATION_JSON).body(recusaCarimbo))
+        server.expect(requestTo("http://sap.test/b1s/v1/Quotations(7)")).andExpect(method(HttpMethod.PATCH))
+            .andExpect(content().json("""{"Comments":"x"}""", org.springframework.test.json.JsonCompareMode.STRICT))
+            .andRespond(withSuccess())
+        cotacoes.update("""{"Comments":"x"}""", "7")
+        server.verify()
+        assertFalse(CarimboPortal.ativo(TipoCarimbo.DOCUMENTO))
+    }
+
+    @Test
+    fun `POST recusado pelo campo do rastreio cria o documento na segunda tentativa`() {
+        server.expect(requestTo("http://sap.test/b1s/v1/Quotations")).andExpect(corpoTem("U_portal_criado_por"))
+            .andRespond(withStatus(HttpStatus.BAD_REQUEST).contentType(MediaType.APPLICATION_JSON).body(recusaCarimbo))
+        server.expect(requestTo("http://sap.test/b1s/v1/Quotations")).andExpect(corpoSem("U_portal_"))
+            .andRespond(withSuccess("""{"DocEntry":9}""", MediaType.APPLICATION_JSON))
+        assertEquals(9, cotacoes.save(br.andrew.sap.model.sap.documents.base.Document("C1", "2027-01-01", listOf(), "2"))["DocEntry"])
+        server.verify()
+    }
+
+    @Test
+    fun `outra recusa do SAP nao repete a gravacao nem desliga o carimbo`() {
         server.expect(requestTo("http://sap.test/b1s/v1/Quotations(7)"))
             .andRespond(withStatus(HttpStatus.BAD_REQUEST).contentType(MediaType.APPLICATION_JSON)
-                .body("""{"error":{"code":-1000,"message":"Invalid property name: U_portal_alterado_por"}}"""))
+                .body("""{"error":{"code":-5002,"message":"Quantity invalida"}}"""))
         assertThrows<HttpClientErrorException> { cotacoes.update("""{"Comments":"x"}""", "7") }
+        server.verify()
+        assertTrue(CarimboPortal.ativo(TipoCarimbo.DOCUMENTO))
+    }
+
+    private fun respostaBatch(http: String, json: String) =
+        "--batchresponse_r\r\nContent-Type: application/http\r\nContent-Transfer-Encoding: binary\r\nContent-ID: 1\r\n\r\n" +
+            "HTTP/1.1 $http\r\nContent-Type: application/json\r\n\r\n$json\r\n--batchresponse_r--"
+
+    private fun batchService() = BatchService(restTemplate, env, mock(), auth)
+
+    private fun umItem() = BatchList().add(BatchMethod.POST,
+        br.andrew.sap.model.sap.documents.base.Document("C1", "2027-01-01", listOf(), "2"), cotacoes)
+
+    @Test
+    fun `batch de um changeset recusado pelo campo do rastreio vai de novo sem os campos`() {
+        server.expect(requestTo("http://sap.test/b1s/v1/\$batch")).andExpect(corpoTem("U_portal_criado_por"))
+            .andRespond(withSuccess(respostaBatch("400 Bad Request", recusaCarimbo), MediaType.TEXT_PLAIN))
+        server.expect(requestTo("http://sap.test/b1s/v1/\$batch")).andExpect(corpoSem("U_portal_"))
+            .andRespond(withSuccess(respostaBatch("201 Created", """{"DocEntry":9}"""), MediaType.TEXT_PLAIN))
+        val resposta = batchService().run(umItem())
+        server.verify()
+        assertTrue(resposta.single().success)
         assertFalse(CarimboPortal.ativo(TipoCarimbo.DOCUMENTO))
+    }
+
+    @Test
+    fun `batch com outra recusa ou com varios changesets nao e repetido`() {
+        server.expect(requestTo("http://sap.test/b1s/v1/\$batch"))
+            .andRespond(withSuccess(respostaBatch("400 Bad Request", """{"error":{"code":-5002,"message":"Quantity"}}"""), MediaType.TEXT_PLAIN))
+        assertThrows<br.andrew.sap.services.batch.BatchRecusadoException> { batchService().run(umItem()) }
+        server.verify()
+        server.reset()
+        // dois changesets: o outro pode ter gravado e a resposta nao diz qual falhou
+        server.expect(requestTo("http://sap.test/b1s/v1/\$batch"))
+            .andRespond(withSuccess(respostaBatch("400 Bad Request", recusaCarimbo), MediaType.TEXT_PLAIN))
+        assertThrows<br.andrew.sap.services.batch.BatchRecusadoException> { batchService().run(listOf(umItem(), umItem())) }
+        server.verify()
+        assertFalse(CarimboPortal.ativo(TipoCarimbo.DOCUMENTO), "desligado para a proxima tentativa")
     }
 
     @Test

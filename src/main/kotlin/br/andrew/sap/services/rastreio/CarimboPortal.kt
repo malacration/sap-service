@@ -168,12 +168,16 @@ object CarimboPortal {
 
     /**
      * O SAP recusou uma gravacao por causa dos proprios campos do rastreio (ex.: um no do Service Layer com
-     * metadado velho): desliga, para a proxima tentativa passar. O [AtivacaoCarimboPortal] religa depois.
+     * metadado velho)? Se sim, desliga e responde true: quem gravou manda de novo sem os campos
+     * ([semCampos]), e o [AtivacaoCarimboPortal] religa depois. A recusa (4xx) prova que nada foi gravado.
      */
-    fun conferirRecusa(mensagem: String?) {
-        if (mensagem == null || !mensagem.contains("U_portal_") || ativos.isEmpty()) return
-        ativos.clear()
-        logger.error("Rastreio do usuario do portal desligado: o SAP recusou os campos U_portal_*: {}", mensagem)
+    fun conferirRecusa(mensagem: String?): Boolean {
+        if (mensagem == null || !mensagem.contains("U_portal_")) return false
+        if (ativos.isNotEmpty()) {
+            ativos.clear()
+            logger.error("Rastreio do usuario do portal desligado: o SAP recusou os campos U_portal_*: {}", mensagem)
+        }
+        return true
     }
 
     private fun campos(criacao: Boolean): Map<String, String?> {

@@ -33,10 +33,11 @@ class BatchService(val rest : RestTemplate,
         return body(batchUUID, listOf(bathList))
     }
 
-    fun body(batchUUID: String, batchGroups: List<BatchList>): ByteArray {
+    /** [semCarimbo] = nova tentativa depois de o SAP recusar os U_portal_*: nenhum vai no corpo. */
+    fun body(batchUUID: String, batchGroups: List<BatchList>, semCarimbo: Boolean = false): ByteArray {
         val body = batchGroups
             .filter { it.isNotEmpty() }
-            .map { getBatchGroup(batchUUID, it) }
+            .map { getBatchGroup(batchUUID, it, semCarimbo) }
             .fold(ByteArray(0)) { acc, byteArray ->
                 acc + byteArray
             }
@@ -44,24 +45,25 @@ class BatchService(val rest : RestTemplate,
         return body.plus(footer.toByteArray())
     }
 
-    private fun getBatchGroup(batchUUID: String, batchList: BatchList): ByteArray {
+    private fun getBatchGroup(batchUUID: String, batchList: BatchList, semCarimbo: Boolean): ByteArray {
         val changesetUUID = "changeset_" + UUID.randomUUID().toString()
         val header = (
             "--batch_$batchUUID$lineBreak" +
                 "Content-Type: multipart/mixed;boundary=$changesetUUID$lineBreak$lineBreak"
             ).toByteArray()
         val content = batchList.mapIndexed { index, item ->
-            getChangeSet(changesetUUID, item, index + 1).toByteArray()
+            getChangeSet(changesetUUID, item, index + 1, semCarimbo).toByteArray()
         }.fold(ByteArray(0)) { acc, byteArray -> acc + byteArray }
         val footer = "--$changesetUUID--$lineBreak"
         return header.plus(content).plus(footer.toByteArray())
     }
 
-    private fun getChangeSet(changeSetUUID : String, item : BatchItem, contentId : Int) : String{
+    private fun getChangeSet(changeSetUUID : String, item : BatchItem, contentId : Int, semCarimbo: Boolean) : String{
         val temCorpo = item.method.temCorpo()
         // o usuario do portal entra aqui tambem: o batch nao passa pelo save/update do servico
-        val json = if(temCorpo) corpoJson(CarimboPortal.carimbar(item.service.carimbo, item.payload,
-            criacao = item.method == BatchMethod.POST, substituicao = item.method == BatchMethod.PUT)) else ""
+        val json = if(!temCorpo) "" else if (semCarimbo) corpoJson(CarimboPortal.semCampos(item.service.carimbo, item.payload))
+            else corpoJson(CarimboPortal.carimbar(item.service.carimbo, item.payload,
+                criacao = item.method == BatchMethod.POST, substituicao = item.method == BatchMethod.PUT))
         val batchId : BatchId? = if(item.payload is BatchId) item.payload as BatchId else null
         return getChangeSet(
             changeSetUUID,
@@ -111,8 +113,28 @@ class BatchService(val rest : RestTemplate,
     }
 
     fun run(batchGroups: List<BatchList>): List<BatchResponse> {
+        val (corpo, resposta) = enviar(batchGroups, semCarimbo = false)
+        val erros = resposta.filter { !it.success }
+        // nao pare no primeiro: conferirRecusa desliga o carimbo
+        val recusouCarimbo = erros.map { CarimboPortal.conferirRecusa(it.errorMessage ?: it.body) }.any { it }
+        // Um changeset so: a recusa desfez o changeset inteiro, nada foi gravado, e vai de novo sem os U_portal_*.
+        // Com varios, outro changeset pode ter gravado e a resposta nao diz qual falhou: nao repete (o carimbo ja
+        // esta desligado para a proxima tentativa).
+        if (recusouCarimbo && batchGroups.count { it.isNotEmpty() } == 1 && corpo.toString(Charsets.UTF_8).contains("U_portal_")) {
+            val (_, segunda) = enviar(batchGroups, semCarimbo = true)
+            val errosSegunda = segunda.filter { !it.success }
+            if (errosSegunda.isNotEmpty())
+                throw BatchRecusadoException(mensagemDeErro(errosSegunda, batchGroups.filter { it.isNotEmpty() }))
+            return segunda
+        }
+        if (erros.isNotEmpty())
+            throw BatchRecusadoException(mensagemDeErro(erros, batchGroups.filter { it.isNotEmpty() }))
+        return resposta
+    }
+
+    private fun enviar(batchGroups: List<BatchList>, semCarimbo: Boolean): Pair<ByteArray, List<BatchResponse>> {
         val batchUUID = UUID.randomUUID().toString()
-        val body = body(batchUUID, batchGroups)
+        val body = body(batchUUID, batchGroups, semCarimbo)
         val retorno = authService.executeWithValidSession(env.getLogin()) { session ->
             val request = RequestEntity
                 .post(env.host+this.path())
@@ -122,12 +144,7 @@ class BatchService(val rest : RestTemplate,
                 .header("Content-Length",body.size.toString())
             rest.exchange(request.body(body), String::class.java).body
         }
-        val resposta = BatchRespondeHandler().parseBatchResponse(retorno!!)
-        val erros = resposta.filter { !it.success }
-        erros.forEach { CarimboPortal.conferirRecusa(it.errorMessage ?: it.body) }
-        if (erros.isNotEmpty())
-            throw BatchRecusadoException(mensagemDeErro(erros, batchGroups.filter { it.isNotEmpty() }))
-        return resposta
+        return body to BatchRespondeHandler().parseBatchResponse(retorno!!)
     }
 
     /**
