@@ -2,6 +2,7 @@ package br.andrew.sap.controllers.comercial
 
 import br.andrew.sap.model.self.vendafutura.PedidoTroca
 import br.andrew.sap.services.batch.BatchResponse
+import br.andrew.sap.services.comercial.troca.PreviaDivergenteException
 import br.andrew.sap.services.comercial.troca.PreviaTroca
 import br.andrew.sap.services.comercial.troca.TrocaContratoService
 import br.andrew.sap.services.security.liberacao.LiberacaoIndisponivelException
@@ -20,7 +21,9 @@ import org.springframework.web.bind.annotation.RestController
  *
  *  - POST troca/previa  roda a troca inteira sem gravar: frete atual e novo com a base de cada parte,
  *    diferencas, boletos a devolver e a emitir, liberacoes exigidas, erros e avisos;
- *  - POST troca         mesma regra, grava. Recusa (409) se a previa tiver erro ou faltar liberacao.
+ *  - POST troca         mesma regra, grava. Recusa (409) se a previa tiver erro ou faltar liberacao,
+ *    e (409, codigo PREVIA_DIVERGENTE, com a previa nova) se o recalculo dentro da trava nao bater
+ *    com a previaEsperada que o vendedor confirmou.
  */
 @RestController
 @RequestMapping("contrato-venda-futura")
@@ -43,6 +46,10 @@ class TrocaContratoController(val trocaService: TrocaContratoService) {
     @ExceptionHandler(LiberacaoNecessariaException::class)
     fun necessaria(e: LiberacaoNecessariaException) = ResponseEntity.status(HttpStatus.CONFLICT)
         .body(mapOf("mensagem" to e.message, "liberacoesNecessarias" to e.regras.map { it.name }))
+
+    @ExceptionHandler(PreviaDivergenteException::class)
+    fun divergente(e: PreviaDivergenteException) = ResponseEntity.status(HttpStatus.CONFLICT)
+        .body(mapOf("mensagem" to e.message, "codigo" to "PREVIA_DIVERGENTE", "previa" to e.previa))
 
     @ExceptionHandler(LiberacaoIndisponivelException::class)
     fun indisponivel(e: LiberacaoIndisponivelException) =

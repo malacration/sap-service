@@ -11,6 +11,7 @@ import br.andrew.sap.model.sap.documents.base.Document
 import br.andrew.sap.model.sap.partner.AddresType
 import br.andrew.sap.model.self.vendafutura.Contrato
 import br.andrew.sap.model.self.vendafutura.PedidoTroca
+import br.andrew.sap.model.self.vendafutura.PreviaEsperada
 import br.andrew.sap.model.self.vendafutura.Status
 import br.andrew.sap.model.self.vendafutura.TipoFrete
 import br.andrew.sap.services.batch.BatchList
@@ -83,9 +84,15 @@ data class PreviaTroca(
     val avisos: List<String>,
     /** Regiao e localidade do frete (so contrato de entrega). */
     val localFrete: LocalFrete? = null,
+    /** Hash do plano sem os valores em dinheiro (ver TrocaContratoService.assinatura). Volta na confirmacao. */
+    val assinatura: String = "",
 ) {
     val podeConfirmar: Boolean get() = erros.isEmpty() && liberacoesFaltantes.isEmpty()
 }
+
+/** A troca recalculada na gravacao nao bate com a previa que o vendedor confirmou. */
+class PreviaDivergenteException(val motivo: String, val previa: PreviaTroca) : RuntimeException(
+    "Os valores da troca mudaram desde a previa ($motivo). Revise a previa e confirme de novo.")
 
 class PlanoTroca(
     val contrato: Contrato,
@@ -133,6 +140,8 @@ class TrocaContratoService(
                 throw IllegalStateException(plano.previa.erros.joinToString(" "))
             if (plano.previa.liberacoesFaltantes.isNotEmpty())
                 throw LiberacaoNecessariaException(plano.previa.liberacoesFaltantes.map { RegraLiberacaoContrato.exigir(it) }.toSet())
+            // antes de reservar as liberacoes: recusada aqui, nenhum nonce fica preso
+            divergencia(plano.previa, pedido.previaEsperada)?.let { throw PreviaDivergenteException(it, plano.previa) }
             val batch = plano.batch ?: throw IllegalStateException("Troca sem gravacao montada")
             liberacaoService.executar(id, solicitante, pedido.liberacoes, plano.regras, detalhes = { plano.detalhes }) { _ ->
                 verificar()
@@ -265,7 +274,7 @@ class TrocaContratoService(
             erros = erros.distinct(),
             avisos = avisos.distinct(),
             localFrete = if (tipo == TipoFrete.ENTREGA) localFrete(contrato, frete.adicionado?.tabela) else null,
-        )
+        ).let { it.copy(assinatura = assinatura(contrato, it)) }
         val batch = if (previa.podeConfirmar) BatchList().also { b ->
             b.add(BatchMethod.PUT, contrato, contratoService)
             cancelar.forEach {
@@ -422,6 +431,45 @@ class TrocaContratoService(
         }
         contrato.U_tipoFrete = tipo.name
         return tipo
+    }
+
+    /**
+     * O que foi confirmado e o que sera gravado. Valores em dinheiro com tolerancia de R$ 0,01
+     * (diferenca e frete novo); o resto do plano pela assinatura. Sem previa = diverge: a gravacao
+     * nunca acontece sem o vendedor ter visto o resultado.
+     */
+    internal fun divergencia(atual: PreviaTroca, esperada: PreviaEsperada?): String? {
+        if (esperada == null) return "a confirmacao veio sem a previa"
+        if (atual.diferencaTotal.subtract(esperada.diferencaTotal).abs() > CENTAVO)
+            return "diferenca de R$ ${esperada.diferencaTotal.setScale(2, RoundingMode.HALF_UP)} para R$ ${atual.diferencaTotal}"
+        if (atual.freteNovo.subtract(esperada.freteNovo).abs() > CENTAVO)
+            return "frete de R$ ${esperada.freteNovo.setScale(2, RoundingMode.HALF_UP)} para R$ ${atual.freteNovo}"
+        if (atual.assinatura != esperada.assinatura)
+            return "itens, adiantamentos, vencimentos ou liberacoes da troca"
+        return null
+    }
+
+    /**
+     * Hash do plano SEM os valores em dinheiro (esses vao comparados com tolerancia): linhas do contrato
+     * depois da troca (item, quantidade), tipo e base do frete, adiantamentos devolvidos, vencimentos
+     * dos emitidos e liberacoes exigidas. Avisos e erros ficam de fora (texto, nao plano).
+     */
+    internal fun assinatura(contrato: Contrato, previa: PreviaTroca): String {
+        fun n(v: Any?): String = when (v) {
+            null -> "-"
+            is BigDecimal -> v.stripTrailingZeros().toPlainString()
+            is Double -> BigDecimal(v.toString()).stripTrailingZeros().toPlainString()
+            else -> v.toString()
+        }
+        val partes = mutableListOf("contrato=${previa.contrato}", "tipo=${previa.tipoFrete}")
+        contrato.itens.forEach { partes += "linha=${it.LineId ?: "nova"}|${it.U_itemCode}|${n(it.U_quantity)}" }
+        partes += "quantidade=${n(previa.quantidadeNova)}"
+        listOf(previa.freteRemovido, previa.freteAdicionado).forEach { partes += "frete=${it?.base ?: "-"}|${n(it?.quantidade)}" }
+        previa.boletosCancelar.forEach { partes += "devolve=${it.docEntry}" }
+        previa.boletosEmitir.forEach { partes += "emite=${it.vencimento ?: "-"}|${it.vencimentoOriginal ?: "-"}" }
+        partes += "liberacoes=${previa.liberacoesNecessarias.joinToString(",")}"
+        val hash = java.security.MessageDigest.getInstance("SHA-256").digest(partes.joinToString("\n").toByteArray())
+        return hash.joinToString("") { "%02x".format(it) }.take(32)
     }
 
     /** So exibicao: falha de cadastro nao derruba a previa (o calculo ja validou o que precisava). */

@@ -10,6 +10,7 @@ import br.andrew.sap.model.self.vendafutura.Contrato
 import br.andrew.sap.model.self.vendafutura.Item
 import br.andrew.sap.model.self.vendafutura.ItemTroca
 import br.andrew.sap.model.self.vendafutura.PedidoTroca
+import br.andrew.sap.model.self.vendafutura.PreviaEsperada
 import br.andrew.sap.model.sistema.Comissao
 import br.andrew.sap.services.batch.BatchList
 import br.andrew.sap.services.batch.BatchMethod
@@ -43,6 +44,7 @@ import org.junit.jupiter.api.assertThrows
 import org.mockito.kotlin.any
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.clearInvocations
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
@@ -131,6 +133,13 @@ class TrocaContratoServiceTest {
             limite = limite.takeIf { regra == RegraLiberacaoContrato.DESCONTO_CONTRATO }, vencimento = vencimento,
             frete = BigDecimal(frete).takeIf { regra == RegraLiberacaoContrato.FRETE_TROCA })
         return liberacao.trocarCodigo(658, regra.name, otp.gerar(regra.name, janela, "658"), vendedor).nonce
+    }
+
+    /** O que a tela faz: pede a previa e confirma com a impressao digital dela. */
+    private fun confirmado(p: PedidoTroca, s: TrocaContratoService = service): PedidoTroca {
+        val previa = s.previa(p, vendedor)
+        return PedidoTroca(p.docEntry, p.itemSaida, p.itemRecebido, p.liberacoes, p.freteManualPorUnidade,
+            PreviaEsperada(previa.diferencaTotal, previa.freteNovo, previa.assinatura))
     }
 
     @Test
@@ -349,7 +358,7 @@ class TrocaContratoServiceTest {
         verify(freteService, never()).freteUnitario(any(), any(), any())
 
         val n = nonce(RegraLiberacaoContrato.FRETE_TROCA)
-        val pedido = PedidoTroca("658", listOf(), listOf(produto(10.0)), liberacoes = listOf(n), freteManualPorUnidade = 1.0)
+        val pedido = confirmado(PedidoTroca("658", listOf(), listOf(produto(10.0)), liberacoes = listOf(n), freteManualPorUnidade = 1.0))
         service.executar(pedido, vendedor)
 
         val enviado = argumentCaptor<BatchList>()
@@ -380,9 +389,10 @@ class TrocaContratoServiceTest {
         carrega(contrato())
         whenever(batch.run(any<BatchList>())).thenThrow(RuntimeException("SAP recusou"))
         val n = nonce(RegraLiberacaoContrato.FRETE_TROCA)
-        val pedido = PedidoTroca("658", listOf(), listOf(produto(10.0)), liberacoes = listOf(n), freteManualPorUnidade = 1.0)
+        val pedido = confirmado(PedidoTroca("658", listOf(), listOf(produto(10.0)), liberacoes = listOf(n), freteManualPorUnidade = 1.0))
 
         assertThrows<RuntimeException> { service.executar(pedido, vendedor) }
+        verify(batch).run(any<BatchList>())
         assertEquals(1, store.nonces.size)
     }
 
@@ -402,7 +412,9 @@ class TrocaContratoServiceTest {
         whenever(registroDesconto.montar(any(), any(), anyOrNull(), any(), anyOrNull(), any(), any(), any(), anyOrNull(), anyOrNull(), any()))
             .doReturn(registro)
         val n = nonce(RegraLiberacaoContrato.DESCONTO_CONTRATO)
-        service.executar(PedidoTroca("658", listOf(), listOf(produto(10.0, desconto = 17.0)), liberacoes = listOf(n)), vendedor)
+        val pedido = confirmado(PedidoTroca("658", listOf(), listOf(produto(10.0, desconto = 17.0)), liberacoes = listOf(n)))
+        clearInvocations(registroDesconto)
+        service.executar(pedido, vendedor)
 
         val enviado = argumentCaptor<BatchList>()
         verify(batch).run(enviado.capture())
@@ -419,11 +431,11 @@ class TrocaContratoServiceTest {
         val comTrava = servicoComOrdem(ordem, liberacao)
         val pedido = PedidoTroca("658", listOf(), listOf(produto(10.0)))
 
-        comTrava.previa(pedido, vendedor)
+        val confirmado = confirmado(pedido, comTrava)
         assertFalse("trava" in ordem)
 
         ordem.clear()
-        comTrava.executar(pedido, vendedor)
+        comTrava.executar(confirmado, vendedor)
         // the contract is re-read (and the plan redone) inside the lock, before verificar and SAP
         assertEquals("trava", ordem.first())
         assertTrue("ler" in ordem.subList(1, ordem.size), ordem.toString())
@@ -448,9 +460,10 @@ class TrocaContratoServiceTest {
         liberacaoComOrdem.registrarEmissao(RegraLiberacaoContrato.FRETE_TROCA, 658, janela, Solicitante("L", "Liberador"),
             frete = BigDecimal("1.00"))
         val n = liberacaoComOrdem.trocarCodigo(658, "FRETE_TROCA", otp.gerar("FRETE_TROCA", janela, "658"), vendedor).nonce
+        val pedido = confirmado(PedidoTroca("658", listOf(), listOf(produto(10.0)), liberacoes = listOf(n), freteManualPorUnidade = 1.0), comTrava)
         ordem.clear()
 
-        comTrava.executar(PedidoTroca("658", listOf(), listOf(produto(10.0)), liberacoes = listOf(n), freteManualPorUnidade = 1.0), vendedor)
+        comTrava.executar(pedido, vendedor)
 
         val semLeitura = ordem.filter { it != "ler" }
         assertEquals(listOf("trava", "reservar", "verificar", "sap", "consumir"), semLeitura)
@@ -547,7 +560,7 @@ class TrocaContratoServiceTest {
         assertEquals(BigDecimal("214.47"), previa.diferencaFrete)
         assertEquals(BigDecimal("744.47"), previa.diferencaTotal)
 
-        service.executar(pedido, vendedor)
+        service.executar(confirmado(pedido), vendedor)
 
         val itens = gravado()
         assertEquals(listOf(BatchMethod.PUT, BatchMethod.POST), itens.map { it.method })
@@ -573,7 +586,7 @@ class TrocaContratoServiceTest {
         assertEquals(BigDecimal("-589.10"), previa.diferencaTotal)
         assertEquals(BigDecimal("1178.20"), previa.boletosEmitir.single().valor)
 
-        service.executar(pedido, vendedor)
+        service.executar(confirmado(pedido), vendedor)
 
         val itens = gravado()
         assertEquals(listOf(BatchMethod.PUT, BatchMethod.PATCH, BatchMethod.POST, BatchMethod.POST), itens.map { it.method })
@@ -623,7 +636,7 @@ class TrocaContratoServiceTest {
         val pedido = PedidoTroca("658", listOf(ItemTroca("A", 10.0, 52.91)), listOf())
 
         assertTrue(service.previa(pedido, vendedor).avisos.any { it.contains("nada a devolver") })
-        service.executar(pedido, vendedor)
+        service.executar(confirmado(pedido), vendedor)
 
         assertEquals(listOf(BatchMethod.PUT), gravado().map { it.method })
     }
@@ -641,7 +654,7 @@ class TrocaContratoServiceTest {
         // produtos -529,10 + 212,00; frete so das 6 liquidas x 6,00
         assertEquals(BigDecimal("-317.10"), previa.diferencaProdutos)
         assertEquals(BigDecimal("-36.00"), previa.diferencaFrete)
-        service.executar(pedido, vendedor)
+        service.executar(confirmado(pedido), vendedor)
         assertEquals(listOf(BatchMethod.PUT, BatchMethod.PATCH, BatchMethod.POST, BatchMethod.POST), gravado().map { it.method })
     }
 
@@ -747,5 +760,84 @@ class TrocaContratoServiceTest {
     fun `retirada nao mostra local de frete`() {
         carrega(contrato(frete = 0.0, tipo = "RETIRADA"))
         assertNull(service.previa(PedidoTroca("658", listOf(), listOf(produto(10.0))), vendedor).localFrete)
+    }
+
+    @Test
+    fun `confirmacao igual a previa grava`() {
+        carrega(contrato())
+        whenever(classificacao.classificar(658)).doReturn(listOf(boleto(6808, "23082.24", "20270126")))
+
+        service.executar(confirmado(PedidoTroca("658", listOf(), listOf(produto(10.0)))), vendedor)
+
+        verify(batch).run(any<BatchList>())
+    }
+
+    @Test
+    fun `frete da tabela mudou entre a previa e a confirmacao - 409 com a previa nova, nada gravado nem reservado`() {
+        carrega(contrato())
+        val n = nonce(RegraLiberacaoContrato.DESCONTO_CONTRATO)
+        val pedido = confirmado(PedidoTroca("658", listOf(), listOf(produto(10.0, desconto = 17.0)), liberacoes = listOf(n)))
+        assertEquals(BigDecimal("3094.47"), pedido.previaEsperada!!.freteNovo)
+        whenever(freteService.freteUnitario(any(), any(), any())).thenAnswer {
+            FreteTabela("FABRICA", 36, 322.0, 200, 6.35, 1.0, it.getArgument(2), 50, BigDecimal("25.0000"))
+        }
+
+        val erro = assertThrows<PreviaDivergenteException> { service.executar(pedido, vendedor) }
+
+        assertTrue(erro.message!!.contains("Revise a previa"), erro.message)
+        assertTrue(erro.motivo.startsWith("diferenca de R$"), erro.motivo)
+        assertEquals(BigDecimal("3130.00"), erro.previa.freteNovo, "a resposta leva a previa recalculada")
+        verify(batch, never()).run(any<BatchList>())
+        assertEquals(1, store.nonces.size, "liberacao nao reservada nem consumida")
+        // a mesma liberacao confirma a previa nova
+        service.executar(confirmado(PedidoTroca("658", listOf(), listOf(produto(10.0, desconto = 17.0)), liberacoes = listOf(n))), vendedor)
+        verify(batch).run(any<BatchList>())
+    }
+
+    @Test
+    fun `adiantamento pago entre a previa e a confirmacao muda o plano e e recusado`() {
+        carrega(contrato(qtd = 30.0, frete = 180.0))
+        whenever(classificacao.classificar(658)).doReturn(listOf(boleto(1, "1178.20", "20270105"), boleto(2, "589.10", "20270110")))
+        documentos(1, 2)
+        val pedido = confirmado(PedidoTroca("658", listOf(ItemTroca("A", 10.0, 52.91)), listOf()))
+        // o boleto 2 (o que a previa devolvia) foi pago: agora a troca devolveria o 1 e emitiria residual
+        whenever(classificacao.classificar(658)).doReturn(listOf(boleto(1, "1178.20", "20270105"), pago(2, "589.10")))
+
+        val erro = assertThrows<PreviaDivergenteException> { service.executar(pedido, vendedor) }
+
+        assertEquals("itens, adiantamentos, vencimentos ou liberacoes da troca", erro.motivo)
+        verify(batch, never()).run(any<BatchList>())
+    }
+
+    @Test
+    fun `confirmacao sem previa e recusada`() {
+        carrega(contrato())
+        val erro = assertThrows<PreviaDivergenteException> { service.executar(PedidoTroca("658", listOf(), listOf(produto(10.0))), vendedor) }
+        assertEquals("a confirmacao veio sem a previa", erro.motivo)
+        verify(batch, never()).run(any<BatchList>())
+    }
+
+    @Test
+    fun `tolerancia de um centavo nos valores, assinatura exata`() {
+        carrega(contrato())
+        val previa = service.previa(PedidoTroca("658", listOf(), listOf(produto(10.0))), vendedor)
+        val um = BigDecimal("0.01")
+        assertNull(service.divergencia(previa, PreviaEsperada(previa.diferencaTotal.add(um), previa.freteNovo.subtract(um), previa.assinatura)))
+        assertTrue(service.divergencia(previa, PreviaEsperada(previa.diferencaTotal.add(BigDecimal("0.02")), previa.freteNovo, previa.assinatura))!!.startsWith("diferenca"))
+        assertTrue(service.divergencia(previa, PreviaEsperada(previa.diferencaTotal, previa.freteNovo.add(BigDecimal("0.02")), previa.assinatura))!!.startsWith("frete"))
+        assertTrue(service.divergencia(previa, PreviaEsperada(previa.diferencaTotal, previa.freteNovo, "outra")) != null)
+    }
+
+    @Test
+    fun `assinatura e estavel entre previas iguais e muda com a quantidade`() {
+        carrega(contrato())
+        val a = service.previa(PedidoTroca("658", listOf(), listOf(produto(10.0))), vendedor).assinatura
+        carrega(contrato())
+        val b = service.previa(PedidoTroca("658", listOf(), listOf(produto(10.0))), vendedor).assinatura
+        carrega(contrato())
+        val c = service.previa(PedidoTroca("658", listOf(), listOf(produto(11.0))), vendedor).assinatura
+        assertEquals(32, a.length)
+        assertEquals(a, b)
+        assertTrue(a != c)
     }
 }
