@@ -146,7 +146,8 @@ class DevolucaoEntregaVendaFuturaService(
         if (estornoService.apropriacoes(listOf(nota.docEntry!!)).isNotEmpty())
             bloqueios += "A entrega ja teve o adiantamento apropriado: a devolucao e feita manualmente no SAP"
         else try {
-            conciliacao.vfetAtivo(nota)
+            val vfet = conciliacao.vfetAtivo(nota)
+            bloqueios += pendencias(nota, vfet)
         } catch (e: IllegalStateException) {
             bloqueios += e.message ?: "Reclassificacao da entrega nao encontrada"
         }
@@ -169,6 +170,25 @@ class DevolucaoEntregaVendaFuturaService(
 
         return PreviaDevolucaoEntrega(contrato, nota.docEntry!!, nota.docNum, nota.CardCode, nota.cardName, filial,
             BigDecimal(nota.DocTotal ?: "0"), linhas, bloqueios)
+    }
+
+    /**
+     * Uma operacao anterior que parou depois de reabrir a nota ou de gravar a ORIN tem que terminar antes
+     * de outra devolucao da mesma nota: ORIN do portal sem VFDV, ou nota/VFDV/VFET com saldo em aberto
+     * (a nota nao esta conciliada com a reclassificacao). Falha na consulta tambem bloqueia.
+     */
+    private fun pendencias(nota: Invoice, vfet: Int): List<String> = try {
+        val semEstorno = conciliacao.devolucoesSemEstorno(nota.docEntry!!)
+        val abertas = conciliacao.partidas(nota.docEntry!!, vfet)
+        semEstorno.map {
+            "A devolucao Nº ${it.docNum ?: it.docEntry} desta nota ainda nao terminou (sem o estorno VFDV). Repita a operacao " +
+                "pendente com a mesma confirmacao${it.operacao?.let { op -> " ($op)" } ?: ""} ou procure o financeiro antes de outra devolucao"
+        } + if (abertas.isEmpty() || semEstorno.isNotEmpty()) emptyList() else listOf(
+            "A nota esta reaberta sem conciliacao com a reclassificacao (VFET) - recuperacao pendente de uma operacao anterior " +
+                "(${abertas.joinToString { "${it.origem} ${it.transId}" }}). Repita a operacao pendente ou procure o financeiro")
+    } catch (e: Exception) {
+        logger.warn("Nao foi possivel conferir pendencias de devolucao da nota {}", nota.docNum, e)
+        listOf("Nao foi possivel conferir se ha devolucao pendente desta nota; tente de novo")
     }
 
     /** Corpo do job (ExecutorOperacoesVendaFutura). Idempotente por [operacao]. */
@@ -201,24 +221,35 @@ class DevolucaoEntregaVendaFuturaService(
             throw IllegalStateException("Mais de uma conciliacao entre a nota ${nota.docNum} e a reclassificacao; resolva no SAP")
         val marcas = "{ \"U_conciliar_automatico\" : \"${if (nota.U_vf_estornada == 1) "0" else "1"}\", \"U_vf_estornada\" : \"${nota.U_vf_estornada}\"}"
 
-        // marca antes de reabrir: com U_conciliar_automatico = 1 o schedule de reclassificacao
-        // reconciliaria a nota aberta com o VFET de novo no meio da operacao
-        invoiceService.update("{ \"U_conciliar_automatico\" : \"0\", \"U_vf_estornada\" : \"1\"}", nota.docEntry.toString())
-        anteriores.forEach { cancelar(it) }
-        verificar()
-        val payload = DevolucaoEntregaPayload(nota.CardCode, linhas, nota.getBPL_IDAssignedToInvoice()).also {
-            it.U_venda_futura = contrato
-            it.U_operacao_portal = operacao
-            it.salesPersonCode = nota.salesPersonCode
-            it.comments = "Devolucao da entrega NF ${nota.docNum} do contrato $contrato pelo portal (${usuario.name})"
-        }
+        // Tudo ate o POST da ORIN: qualquer falha que comprovadamente aconteceu antes dele (marca, cancelamento
+        // parcial da conciliacao, trava perdida no verificar, erro fora do SAP) ou a recusa do SAP no POST
+        // devolvem a nota ao estado anterior. Sem resposta do POST (timeout) nada e desfeito: a ORIN pode ter
+        // entrado e a nova tentativa com a mesma operacao a acha por U_operacao_portal.
+        var postSemResposta = false
         val gravada = try {
-            creditNotesService.save(payload).tryGetValue<Invoice>()
+            // marca antes de reabrir: com U_conciliar_automatico = 1 o schedule de reclassificacao
+            // reconciliaria a nota aberta com o VFET de novo no meio da operacao
+            invoiceService.update("{ \"U_conciliar_automatico\" : \"0\", \"U_vf_estornada\" : \"1\"}", nota.docEntry.toString())
+            anteriores.forEach { cancelar(it) }
+            verificar()
+            val payload = DevolucaoEntregaPayload(nota.CardCode, linhas, nota.getBPL_IDAssignedToInvoice()).also {
+                it.U_venda_futura = contrato
+                it.U_operacao_portal = operacao
+                it.salesPersonCode = nota.salesPersonCode
+                it.comments = "Devolucao da entrega NF ${nota.docNum} do contrato $contrato pelo portal (${usuario.name})"
+            }
+            try {
+                creditNotesService.save(payload).tryGetValue<Invoice>()
+            } catch (e: Exception) {
+                if (e is SapGenericException || e is HttpClientErrorException)
+                    throw IllegalStateException("O SAP recusou a devolucao: ${e.message}.", e)
+                postSemResposta = true
+                throw e
+            }
         } catch (e: Exception) {
-            if (e !is SapGenericException && e !is HttpClientErrorException) throw e
-            // recusa do SAP: nada foi gravado, a nota volta a ficar conciliada com o VFET
+            if (postSemResposta) throw e
             restaurar(nota, vfet, marcas)
-            throw IllegalStateException("O SAP recusou a devolucao: ${e.message}. A nota voltou ao estado anterior.")
+            throw IllegalStateException("${e.message ?: "A devolucao nao foi emitida"} A nota voltou ao estado anterior.", e)
         }
         return creditNotesService.getById(gravada.docEntry!!).tryGetValue<Invoice>()
     }
@@ -228,8 +259,8 @@ class DevolucaoEntregaVendaFuturaService(
             conciliacao.conciliar(nota.docEntry!!, vfet)
             invoiceService.update(marcas, nota.docEntry.toString())
         } catch (e: Exception) {
-            logger.error("Nao foi possivel refazer a conciliacao da nota {} depois da recusa da devolucao", nota.docNum, e)
-            throw IllegalStateException("O SAP recusou a devolucao e a conciliacao anterior da nota ${nota.docNum} " +
+            logger.error("Nao foi possivel refazer a conciliacao da nota {} depois da falha da devolucao", nota.docNum, e)
+            throw IllegalStateException("A devolucao nao foi emitida e a conciliacao anterior da nota ${nota.docNum} " +
                 "nao pode ser refeita (${e.message}); confira no SAP")
         }
     }

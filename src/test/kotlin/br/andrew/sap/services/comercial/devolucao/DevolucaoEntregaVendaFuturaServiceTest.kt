@@ -203,6 +203,61 @@ class DevolucaoEntregaVendaFuturaServiceTest {
     }
 
     @Test
+    fun `falha antes do POST da devolucao - cancelamento ou erro fora do SAP - devolve a nota ao estado anterior`() {
+        whenever(recons.serviceCancel(any())).thenThrow(RuntimeException("conexao caiu"))
+
+        val e = assertThrows<IllegalStateException> {
+            service.executar(658, 270040, pedido, "devolucao-entrega:270040:chave-0001", papelFilial2)
+        }
+        assertTrue(e.message!!.contains("estado anterior"), e.message)
+        verify(creditNotes, never()).save(any())
+        verify(conciliacao).conciliar(270040, 1525641)
+        verify(invoices).update(eq("{ \"U_conciliar_automatico\" : \"1\", \"U_vf_estornada\" : \"0\"}"), eq("270040"))
+    }
+
+    @Test
+    fun `trava perdida no verificar antes do POST tambem restaura`() {
+        val travaPerdida = mock<TravaContratoVendaFutura>()
+        whenever(travaPerdida.executar<List<br.andrew.sap.services.comercial.operacao.DocumentoGerado>>(any(), any())).thenAnswer {
+            @Suppress("UNCHECKED_CAST")
+            (it.getArgument<Any>(1) as (() -> Unit) -> List<br.andrew.sap.services.comercial.operacao.DocumentoGerado>)
+                .invoke { throw br.andrew.sap.services.comercial.ContratoOcupadoException("A trava do contrato foi perdida") }
+        }
+        val comTrava = DevolucaoEntregaVendaFuturaService(invoices, creditNotes, recons, estorno, conciliacao, travaPerdida, odbc)
+
+        assertThrows<IllegalStateException> { comTrava.executar(658, 270040, pedido, "op", papelFilial2) }
+        verify(creditNotes, never()).save(any())
+        verify(conciliacao).conciliar(270040, 1525641)
+    }
+
+    @Test
+    fun `POST sem resposta (timeout) nao restaura - a ORIN pode ter entrado`() {
+        whenever(creditNotes.save(any())).thenThrow(org.springframework.web.client.ResourceAccessException("read timeout"))
+
+        assertThrows<org.springframework.web.client.ResourceAccessException> {
+            service.executar(658, 270040, pedido, "devolucao-entrega:270040:chave-0001", papelFilial2)
+        }
+        verify(conciliacao, never()).conciliar(any(), any())
+        verify(invoices, never()).update(eq("{ \"U_conciliar_automatico\" : \"1\", \"U_vf_estornada\" : \"0\"}"), any())
+    }
+
+    @Test
+    fun `previa bloqueia nova devolucao com devolucao do portal sem VFDV ou nota reaberta sem conciliacao`() {
+        whenever(conciliacao.devolucoesSemEstorno(270040)).doReturn(listOf(DevolucaoPendente(351225, "4410", "devolucao-entrega:270040:k1")))
+        val pendente = service.previa(658, 270040, papelFilial2)
+        assertTrue(pendente.bloqueios.any { it.contains("4410") && it.contains("mesma confirmacao") }, pendente.bloqueios.toString())
+
+        whenever(conciliacao.devolucoesSemEstorno(270040)).doReturn(listOf())
+        whenever(conciliacao.partidas(270040, 1525641)).doReturn(listOf(
+            PartidaAberta("NF", 270040, 777, 0, "C1", BigDecimal("5200.00"), BigDecimal.ZERO)))
+        val reaberta = service.previa(658, 270040, papelFilial2)
+        assertTrue(reaberta.bloqueios.any { it.contains("recuperacao pendente") }, reaberta.bloqueios.toString())
+
+        whenever(conciliacao.partidas(270040, 1525641)).thenThrow(RuntimeException("odbc"))
+        assertTrue(service.previa(658, 270040, papelFilial2).bloqueios.any { it.contains("devolucao pendente") })
+    }
+
+    @Test
     fun `quantidade acima do disponivel nao grava nada`() {
         assertThrows<IllegalArgumentException> {
             service.executar(658, 270040, PedidoDevolucaoEntrega("chave-0002", listOf(LinhaPedidoDevolucao(0, BigDecimal(61)))),

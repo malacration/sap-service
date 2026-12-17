@@ -32,6 +32,9 @@ data class PartidaAberta(
     }
 }
 
+/** Devolucao do portal gravada sem o VFDV: a operacao parou no meio. */
+data class DevolucaoPendente(val docEntry: Int, val docNum: String?, val operacao: String?)
+
 /** A entrega ja teve o adiantamento apropriado (VFEC): fora do fluxo do portal, acerto manual. */
 class EntregaApropriadaException(mensagem: String) : IllegalStateException(mensagem)
 
@@ -137,6 +140,11 @@ class ConciliacaoDevolucaoEntregaService(
         reconciliacoes.save(conciliacao)
         return conciliacao
     }
+
+    fun devolucoesSemEstorno(nota: Int): List<DevolucaoPendente> =
+        odbc.consultar(SqlResource.carregar("odbc/devolucao-entrega-portal-sem-estorno.sql"), mapOf("nota" to nota), 50)
+            .rows.map { DevolucaoPendente(it["DocEntry"].toString().toBigDecimal().intValueExact(), it["DocNum"]?.toString(),
+                it["Operacao"]?.toString()) }
 
     /** Concilia o que estiver em aberto; null quando nao havia nada. */
     fun conciliar(nota: Int, vfet: Int): InternalReconciliations? {
