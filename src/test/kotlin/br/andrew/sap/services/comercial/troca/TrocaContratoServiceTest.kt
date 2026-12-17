@@ -923,4 +923,49 @@ class TrocaContratoServiceTest {
         service.executar(confirmado(PedidoTroca("658", listOf(), listOf(produto(10.0)))), vendedor)
         verify(batch).run(any<BatchList>())
     }
+
+    @Test
+    fun `quantidade malformada, nao finita ou enorme vira erro da previa e nunca excecao`() {
+        carrega(contrato())
+        val recebidos = listOf("abc", "NaN", "Infinity", "1d", "", "10000000.01").map { q -> produto(1.0).also { it.Quantity = q } }
+        val saidas = listOf(Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, 1e12)
+        val pedidos = recebidos.map { PedidoTroca("658", listOf(), listOf(it)) } +
+            saidas.map { PedidoTroca("658", listOf(ItemTroca("A", it, 52.91)), listOf()) } +
+            listOf(PedidoTroca("658", listOf(ItemTroca("A", Double.NaN, 52.91)), listOf(produto(10.0))))
+
+        pedidos.forEach { pedido ->
+            val previa = service.previa(pedido, vendedor)
+            assertFalse(previa.podeConfirmar)
+            assertTrue(previa.erros.any { it.contains("e invalida") && it.contains("maior que zero") }, previa.erros.toString())
+            assertThrows<IllegalStateException> { service.executar(pedido, vendedor) }
+        }
+        verify(batch, never()).run(any<BatchList>())
+    }
+
+    @Test
+    fun `quantidade invalida de um lado nao impede o calculo do outro na previa`() {
+        carrega(contrato())
+        val previa = service.previa(PedidoTroca("658", listOf(ItemTroca("A", Double.NaN, 52.91)), listOf(produto(10.0))), vendedor)
+        assertEquals(1, previa.erros.size, previa.erros.toString())
+        assertEquals(0, BigDecimal("10").compareTo(previa.quantidadeAdicionada))
+        assertEquals(0, BigDecimal.ZERO.compareTo(previa.quantidadeRemovida))
+    }
+
+    @Test
+    fun `frete digitado nao finito ou enorme e recusado sem excecao`() {
+        carrega(contrato())
+        listOf(Double.NaN, Double.POSITIVE_INFINITY, 2e6).forEach { f ->
+            val previa = service.previa(PedidoTroca("658", listOf(), listOf(produto(10.0)), freteManualPorUnidade = f), vendedor)
+            assertFalse(previa.podeConfirmar)
+            assertTrue(previa.erros.any { it.contains("frete digitado") && it.contains("invalido") }, previa.erros.toString())
+        }
+    }
+
+    @Test
+    fun `quantidade com virgula e notacao cientifica valida continuam aceitas`() {
+        carrega(contrato())
+        val previa = service.previa(PedidoTroca("658", listOf(), listOf(produto(1.0).also { it.Quantity = "1e1" })), vendedor)
+        assertTrue(previa.erros.none { it.contains("invalida") }, previa.erros.toString())
+        assertEquals(0, BigDecimal("10").compareTo(previa.quantidadeAdicionada))
+    }
 }

@@ -156,7 +156,10 @@ class TrocaContratoService(
         }
     }
 
-    fun planejar(pedido: PedidoTroca, solicitante: Solicitante): PlanoTroca {
+    fun planejar(pedidoRecebido: PedidoTroca, solicitante: Solicitante): PlanoTroca {
+        // o plano so ve quantidades validas: com erro de quantidade a previa sai bloqueada, sem 500
+        val errosQuantidade = mutableListOf<String>()
+        val pedido = quantidadesValidas(pedidoRecebido, errosQuantidade)
         val contrato = contratoService.getById(pedido.docEntry).tryGetValue<Contrato>()
         val id = contrato.DocEntry ?: throw IllegalStateException("Contrato sem DocEntry")
         val erros = mutableListOf<String>()
@@ -166,9 +169,9 @@ class TrocaContratoService(
 
         if (contrato.U_status != Status.aberto)
             erros += "So contrato aberto pode ser trocado (situacao atual: ${contrato.U_status})."
-        if (pedido.itemSaida.isEmpty() && pedido.itemRecebido.isEmpty())
+        if (pedidoRecebido.itemSaida.isEmpty() && pedidoRecebido.itemRecebido.isEmpty())
             erros += "Informe os itens que saem e/ou entram na troca."
-        validaQuantidades(pedido, erros)
+        erros += errosQuantidade
         if (orderService.getByContrato(contrato).size > 0)
             erros += "Existe entregas programadas para esse contrato, cancele elas para realizar a troca!"
 
@@ -184,7 +187,7 @@ class TrocaContratoService(
         val produtosAtual = contrato.totalProdutos().setScale(2, RoundingMode.HALF_UP)
         val freteAtual = BigDecimal(contrato.U_valorFrete.toString()).setScale(2, RoundingMode.HALF_UP)
         val totalAtual = contrato.total()
-        val adicionada = pedido.itemRecebido.fold(BigDecimal.ZERO) { acc, it -> acc.add(BigDecimal(it.Quantity.replace(',', '.'))) }
+        val adicionada = pedido.itemRecebido.fold(BigDecimal.ZERO) { acc, it -> acc.add(quantidade(it.Quantity)!!) }
         val removida = pedido.itemSaida.fold(BigDecimal.ZERO) { acc, it -> acc.add(BigDecimal(it.quantidade.toString())) }
 
         val descontos = descontoTroca.verificar(contrato, pedido)
@@ -494,16 +497,36 @@ class TrocaContratoService(
     }
 
     /**
-     * Quantidade zero passaria por "lista preenchida" sem trocar nada, e negativa inverteria o lado
-     * do item (incluir -10 removeria sem conferir o que ja foi entregue).
+     * Pedido so com as quantidades validas; cada invalida vira erro. Zero passaria por "lista preenchida"
+     * sem trocar nada, negativa inverteria o lado do item (incluir -10 removeria sem conferir o que ja
+     * foi entregue), e texto, NaN, infinito ou numero enorme quebrariam o calculo depois da validacao.
+     * Frete digitado nao finito ou enorme tambem (negativo segue para a mensagem do FreteTroca).
      */
-    private fun validaQuantidades(pedido: PedidoTroca, erros: MutableList<String>) {
-        val saidas = pedido.itemSaida.map { it.itemCode to it.quantidade }
-        val entradas = pedido.itemRecebido.map { it.ItemCode to it.Quantity.replace(',', '.').toDoubleOrNull() }
-        (saidas + entradas).forEach { (item, quantidade) ->
-            if (quantidade == null || !quantidade.isFinite() || quantidade <= 0.0)
-                erros += "A quantidade do produto $item precisa ser maior que zero."
+    private fun quantidadesValidas(pedido: PedidoTroca, erros: MutableList<String>): PedidoTroca {
+        fun valida(item: String?, bruta: Any?, quantidade: BigDecimal?): Boolean {
+            if (quantidade != null && quantidade.signum() > 0 && quantidade <= MAXIMO_QUANTIDADE) return true
+            erros += "A quantidade do produto $item ($bruta) e invalida: informe um numero maior que zero e de no " +
+                "maximo ${MAXIMO_QUANTIDADE.toPlainString()}."
+            return false
         }
+        val saidas = pedido.itemSaida.filter { valida(it.itemCode, it.quantidade, quantidade(it.quantidade)) }
+        val entradas = pedido.itemRecebido.filter { valida(it.ItemCode, it.Quantity, quantidade(it.Quantity)) }
+        val frete = pedido.freteManualPorUnidade?.takeIf { f ->
+            (f.isFinite() && kotlin.math.abs(f) <= MAXIMO_FRETE_UNIDADE.toDouble()).also { ok ->
+                if (!ok) erros += "O frete digitado ($f) e invalido: informe um valor por unidade de no maximo " +
+                    "R$ ${MAXIMO_FRETE_UNIDADE.toPlainString()}."
+            }
+        }
+        if (saidas.size == pedido.itemSaida.size && entradas.size == pedido.itemRecebido.size && frete == pedido.freteManualPorUnidade)
+            return pedido
+        return PedidoTroca(pedido.docEntry, saidas, entradas, pedido.liberacoes, frete, pedido.previaEsperada)
+    }
+
+    /** Texto do JSON (virgula aceita) ou Double; nulo se nao for numero finito. */
+    private fun quantidade(valor: Any?): BigDecimal? = when (valor) {
+        is Double -> if (valor.isFinite()) BigDecimal(valor.toString()) else null
+        is String -> try { BigDecimal(valor.trim().replace(',', '.')) } catch (e: NumberFormatException) { null }
+        else -> null
     }
 
     /** F8: a troca nao pode tirar do contrato quantidade que ja foi entregue. */
@@ -571,5 +594,7 @@ class TrocaContratoService(
 
     companion object {
         private val CENTAVO = BigDecimal("0.01")
+        private val MAXIMO_QUANTIDADE = BigDecimal("10000000")
+        private val MAXIMO_FRETE_UNIDADE = BigDecimal("1000000")
     }
 }
