@@ -450,9 +450,11 @@ class TrocaContratoService(
     }
 
     /**
-     * Hash do plano SEM os valores em dinheiro (esses vao comparados com tolerancia): linhas do contrato
-     * depois da troca (item, quantidade), tipo e base do frete, adiantamentos devolvidos, vencimentos
-     * dos emitidos e liberacoes exigidas. Avisos e erros ficam de fora (texto, nao plano).
+     * Hash do plano: linhas do contrato depois da troca (item, quantidade), tipo e base do frete,
+     * adiantamentos devolvidos e emitidos com o valor de cada um (em centavos) e o vencimento, e
+     * liberacoes exigidas. A diferenca total e o frete novo ficam fora (comparados com tolerancia de
+     * R$ 0,01); avisos e erros tambem (texto, nao plano). Nao e assinado: detecta mudanca entre a
+     * previa e a gravacao, nao prova que o vendedor viu a previa.
      */
     internal fun assinatura(contrato: Contrato, previa: PreviaTroca): String {
         fun n(v: Any?): String = when (v) {
@@ -465,12 +467,16 @@ class TrocaContratoService(
         contrato.itens.forEach { partes += "linha=${it.LineId ?: "nova"}|${it.U_itemCode}|${n(it.U_quantity)}" }
         partes += "quantidade=${n(previa.quantidadeNova)}"
         listOf(previa.freteRemovido, previa.freteAdicionado).forEach { partes += "frete=${it?.base ?: "-"}|${n(it?.quantidade)}" }
-        previa.boletosCancelar.forEach { partes += "devolve=${it.docEntry}" }
-        previa.boletosEmitir.forEach { partes += "emite=${it.vencimento ?: "-"}|${it.vencimentoOriginal ?: "-"}" }
+        // valor de cada documento arredondado a centavos: mesmo total com outro rateio (residual de outro
+        // adiantamento, parcelas da condicao) tambem diverge
+        previa.boletosCancelar.forEach { partes += "devolve=${it.docEntry}|${centavos(it.valor)}" }
+        previa.boletosEmitir.forEach { partes += "emite=${centavos(it.valor)}|${it.vencimento ?: "-"}|${it.vencimentoOriginal ?: "-"}" }
         partes += "liberacoes=${previa.liberacoesNecessarias.joinToString(",")}"
         val hash = java.security.MessageDigest.getInstance("SHA-256").digest(partes.joinToString("\n").toByteArray())
         return hash.joinToString("") { "%02x".format(it) }.take(32)
     }
+
+    private fun centavos(v: BigDecimal): String = v.setScale(2, RoundingMode.HALF_UP).toPlainString()
 
     /** So exibicao: falha de cadastro nao derruba a previa (o calculo ja validou o que precisava). */
     private fun localFrete(contrato: Contrato, tabela: FreteTabela?): LocalFrete? = try {

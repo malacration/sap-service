@@ -840,4 +840,46 @@ class TrocaContratoServiceTest {
         assertEquals(a, b)
         assertTrue(a != c)
     }
+
+    @Test
+    fun `mesmo adiantamento devolvido com outro valor muda o residual e diverge, com o total igual`() {
+        carrega(contrato(qtd = 30.0, frete = 180.0))
+        whenever(classificacao.classificar(658)).doReturn(listOf(boleto(2, "100.00", "20270105")))
+        documentos(2)
+        val pedido = confirmado(PedidoTroca("658", listOf(ItemTroca("A", 1.0, 52.91)), listOf()))
+        assertEquals(BigDecimal("41.09"), service.previa(pedido, vendedor).boletosEmitir.single().valor)
+        // o mesmo adiantamento passou a valer R$ 150: devolve o mesmo DocEntry, mas o residual vira R$ 91,09
+        whenever(classificacao.classificar(658)).doReturn(listOf(boleto(2, "150.00", "20270105")))
+
+        val erro = assertThrows<PreviaDivergenteException> { service.executar(pedido, vendedor) }
+
+        assertEquals(pedido.previaEsperada!!.diferencaTotal, erro.previa.diferencaTotal, "o total nao mudou")
+        assertEquals(pedido.previaEsperada!!.freteNovo, erro.previa.freteNovo)
+        assertEquals(BigDecimal("91.09"), erro.previa.boletosEmitir.single().valor)
+        assertEquals("itens, adiantamentos, vencimentos ou liberacoes da troca", erro.motivo)
+        verify(batch, never()).run(any<BatchList>())
+    }
+
+    @Test
+    fun `parcelas da condicao com outro rateio nas mesmas datas divergem`() {
+        carrega(contrato())
+        whenever(classificacao.classificar(658)).doReturn(listOf(pago(6808, "23082.24")))
+        fun rateio(primeira: String) = whenever(adiantamentos.vencimentosPelaCondicao(any(), any(), any())).thenAnswer {
+            val total = it.getArgument<BigDecimal>(1)
+            listOf(br.andrew.sap.model.payment.PaymentDueDates(BigDecimal(primeira), LocalDate.of(2027, 1, 15)),
+                br.andrew.sap.model.payment.PaymentDueDates(total.subtract(BigDecimal(primeira)), LocalDate.of(2027, 2, 15)))
+        }
+        rateio("500.00")
+        val pedido = confirmado(PedidoTroca("658", listOf(), listOf(produto(10.0))))
+        rateio("400.00")
+
+        val erro = assertThrows<PreviaDivergenteException> { service.executar(pedido, vendedor) }
+
+        assertEquals(pedido.previaEsperada!!.diferencaTotal, erro.previa.diferencaTotal)
+        assertEquals(listOf("400.00", "344.47"), erro.previa.boletosEmitir.map { it.valor.toPlainString() })
+        verify(batch, never()).run(any<BatchList>())
+
+        service.executar(confirmado(PedidoTroca("658", listOf(), listOf(produto(10.0)))), vendedor)
+        verify(batch).run(any<BatchList>())
+    }
 }
