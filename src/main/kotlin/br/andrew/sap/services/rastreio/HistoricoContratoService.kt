@@ -103,15 +103,18 @@ class HistoricoContratoService(private val eventos: EventoContratoService) {
     fun registrarTroca(previa: PreviaTroca, pedido: PedidoTroca, respostas: List<BatchResponse>?) {
         try {
             val contrato = previa.contrato
+            val gerados = (respostas ?: listOf()).filter { it.success && !it.body.isNullOrBlank() }
+                .mapNotNull { runCatching { leitor.readValue(it.body, NotaGerada::class.java) }.getOrNull() }
+                .filter { it.DocEntry != null }
+            val chave = chaveTroca(contrato, previa.assinatura, previa.boletosCancelar.mapNotNull { it.docEntry },
+                gerados.map { "${it.DocObjectCode}:${it.DocEntry}" }, pedido.liberacoes.orEmpty())
             registrar(contrato, TipoEventoContrato.TROCA, valor = previa.diferencaTotal, detalhe = detalheTroca(pedido),
-                freteAntes = previa.freteAtual, freteDepois = previa.freteNovo)
+                freteAntes = previa.freteAtual, freteDepois = previa.freteNovo, chave = chave)
             previa.boletosCancelar.filter { it.docEntry != null }.forEach {
                 registrar(contrato, TipoEventoContrato.ADIANTAMENTO_DEVOLVIDO, DocumentoEvento("ODPI", it.docEntry, it.docNum),
                     valor = it.valor, detalhe = "Devolvido pela troca de produtos")
             }
-            (respostas ?: listOf()).filter { it.success && !it.body.isNullOrBlank() }
-                .mapNotNull { runCatching { leitor.readValue(it.body, NotaGerada::class.java) }.getOrNull() }
-                .filter { it.DocObjectCode == "oDownPayments" && it.DocEntry != null }
+            gerados.filter { it.DocObjectCode == "oDownPayments" }
                 .forEach {
                     registrar(contrato, TipoEventoContrato.SALDO_EMITIDO, DocumentoEvento("ODPI", it.DocEntry, it.DocNum),
                         valor = it.DocTotal, detalhe = "Emitido pela troca de produtos")
@@ -194,6 +197,22 @@ class HistoricoContratoService(private val eventos: EventoContratoService) {
                 ?: return UUID.randomUUID().toString().replace("-", "").take(50)
             val sufixo = "-C$contrato"
             return fixo.take(50 - sufixo.length) + sufixo
+        }
+
+        /**
+         * Code da linha TROCA: igual na nova tentativa da mesma troca, diferente entre duas trocas de verdade.
+         * Entram o contrato, a assinatura da previa confirmada (linhas depois da troca, frete, adiantamentos
+         * devolvidos e emitidos), os documentos que o SAP criou no batch (DocEntry novo a cada troca) e os nonces
+         * das liberacoes usadas (unicos). Limite: duas trocas com o mesmo plano a partir do mesmo estado do
+         * contrato e sem documento nem liberacao (contrato sem adiantamento: +10, -10, +10) dao o mesmo Code; a
+         * terceira fica so no log como repetida. Fechar isso pede uma chave de operacao vinda da tela.
+         */
+        internal fun chaveTroca(contrato: Int, assinatura: String, devolvidos: List<Int>, gerados: List<String>,
+                                liberacoes: List<String>): String {
+            val partes = listOf("contrato=$contrato", "assinatura=$assinatura", "devolvidos=${devolvidos.sorted()}",
+                "gerados=${gerados.sorted()}", "liberacoes=${liberacoes.sorted()}")
+            val hash = java.security.MessageDigest.getInstance("SHA-256").digest(partes.joinToString("\n").toByteArray())
+            return "TROCA-" + hash.joinToString("") { "%02x".format(it) }.take(32)
         }
 
         /** "Sai: A 10; entra: B 10" (codigo e quantidade de cada item do pedido de troca). */

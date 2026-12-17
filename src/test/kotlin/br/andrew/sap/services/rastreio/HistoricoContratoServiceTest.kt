@@ -199,6 +199,24 @@ class HistoricoTrocaDetalheTest {
     }
 }
 
+class HistoricoTrocaChaveTest {
+    private fun chave(contrato: Int = 658, assinatura: String = "abc", devolvidos: List<Int> = listOf(2),
+                      gerados: List<String> = listOf("oDownPayments:900"), liberacoes: List<String> = listOf()) =
+        HistoricoContratoService.chaveTroca(contrato, assinatura, devolvidos, gerados, liberacoes)
+
+    @Test
+    fun `chave da troca e a mesma na nova tentativa e muda entre trocas de verdade`() {
+        org.junit.jupiter.api.Assertions.assertEquals(chave(), chave(gerados = listOf("oDownPayments:900")))
+        org.junit.jupiter.api.Assertions.assertEquals(chave(gerados = listOf("a:1", "b:2")), chave(gerados = listOf("b:2", "a:1")))
+        listOf(chave(contrato = 659), chave(assinatura = "abd"), chave(devolvidos = listOf(3)),
+            chave(gerados = listOf("oDownPayments:901")), chave(liberacoes = listOf("n1"))).forEach {
+            org.junit.jupiter.api.Assertions.assertNotEquals(chave(), it)
+        }
+        val code = HistoricoContratoService.codigo(TipoEventoContrato.TROCA, null, chave(), Int.MAX_VALUE)
+        org.junit.jupiter.api.Assertions.assertTrue(code.length <= 50 && code.startsWith("TROCA-") && code.endsWith("-C${Int.MAX_VALUE}"), code)
+    }
+}
+
 class HistoricoContratoAcessoTest {
     private val contrato = Contrato(1, "C1", mutableListOf(Item("A", "", 1.0, 1.0, 1.0, 0.0, 0.0, "SC")), 45, "X", 2)
 

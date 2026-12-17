@@ -800,6 +800,16 @@ class TrocaContratoServiceTest {
         assertEquals(1767.30, linhas[1].U_Valor)
         assertEquals("SALDO_EMITIDO-ODPI-900-C658", linhas[2].Code)
         assertEquals(77, linhas[2].U_DocNum)
+        assertTrue(troca.Code.matches(Regex("TROCA-[0-9a-f]{32}-C658")), troca.Code)
+
+        // a mesma troca de novo (nova tentativa) repete o Code; o SAP recusa a repetida e nada duplica
+        service.executar(confirmado(PedidoTroca("658", listOf(ItemTroca("A", 10.0, 52.91)), listOf())), vendedor)
+        assertEquals(troca.Code, historico.linhas().filter { it.U_Tipo == "TROCA" }.map { it.Code }.distinct().single())
+        // outra troca, com outro adiantamento criado pelo SAP, e outra linha
+        whenever(batch.run(any<BatchList>())).doReturn(listOf(br.andrew.sap.services.batch.BatchResponse(201,
+            """{"DocObjectCode":"oDownPayments","DocEntry":901,"DocNum":78,"DocTotal":1178.20}""", true)))
+        service.executar(confirmado(PedidoTroca("658", listOf(ItemTroca("A", 10.0, 52.91)), listOf())), vendedor)
+        assertEquals(2, historico.linhas().filter { it.U_Tipo == "TROCA" }.map { it.Code }.distinct().size)
     }
 
     @Test
