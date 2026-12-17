@@ -179,7 +179,13 @@ class ContratoCabecalho(
 const val VIEW_TITULO_VENCIDO_CONTRATO = "cliente-em-atraso-venda-futura-v2.sql"
 const val VIEW_TITULO_VENCIDO_CONTRATO_V1 = "cliente-em-atraso-venda-futura.sql"
 
-/** A v2 le ODPI.U_vencimento_original: sem o campo confirmado no SAP ela falharia (HANA 260), entao vale a v1. */
+/**
+ * A v2 le ODPI.U_vencimento_original. A v1 so vale quando a sonda viu que a coluna NAO existe no banco: ai nao ha
+ * vencimento original gravado e a v1 da o mesmo resultado. Em qualquer outro caso (campo confirmado, sonda
+ * pendente ou com falha) vale a v2: a SQLQuery roda direto no HANA, entao le o vencimento original ja gravado
+ * mesmo com o metadado do Service Layer velho; e se a coluna faltar ela falha e a retirada fica bloqueada
+ * (fail-closed), em vez de a v1 liberar uma divida renegociada.
+ */
 fun viewTituloVencidoContrato(): String =
-    if (CamposNovosVendaFutura.ativo(CampoNovoVendaFutura.VENCIMENTO_ORIGINAL)) VIEW_TITULO_VENCIDO_CONTRATO
-    else VIEW_TITULO_VENCIDO_CONTRATO_V1
+    if (CamposNovosVendaFutura.ausenteNoBanco(CampoNovoVendaFutura.VENCIMENTO_ORIGINAL)) VIEW_TITULO_VENCIDO_CONTRATO_V1
+    else VIEW_TITULO_VENCIDO_CONTRATO

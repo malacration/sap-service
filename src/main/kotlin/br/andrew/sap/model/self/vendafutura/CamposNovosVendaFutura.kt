@@ -33,7 +33,16 @@ enum class CampoNovoVendaFutura(val tabela: String, val nome: String, val entida
 
 object CamposNovosVendaFutura {
     private val confirmados: MutableSet<CampoNovoVendaFutura> = ConcurrentHashMap.newKeySet()
+    /** A sonda viu que o campo NAO esta no UserFieldsMD (coluna nao existe no banco). Desconhecido != ausente. */
+    private val ausentesNoBanco: MutableSet<CampoNovoVendaFutura> = ConcurrentHashMap.newKeySet()
     @Volatile private var exigeConfirmacao = false
+
+    fun ausenteNoBanco(campo: CampoNovoVendaFutura): Boolean = campo in ausentesNoBanco
+
+    /** Resultado da consulta ao UserFieldsMD pela sonda. */
+    fun registrarNoBanco(campo: CampoNovoVendaFutura, existe: Boolean) {
+        if (existe) ausentesNoBanco -= campo else ausentesNoBanco += campo
+    }
 
     /** Vai ao SAP? Sem [exigirConfirmacao] todos vao (comportamento de antes). */
     fun ativo(campo: CampoNovoVendaFutura): Boolean = !exigeConfirmacao || campo in confirmados
@@ -93,6 +102,7 @@ object CamposNovosVendaFutura {
     /** So para teste: o estado e global (o Jackson instancia o filtro sem contexto do Spring). */
     fun reiniciar() {
         confirmados.clear()
+        ausentesNoBanco.clear()
         exigeConfirmacao = false
     }
 }

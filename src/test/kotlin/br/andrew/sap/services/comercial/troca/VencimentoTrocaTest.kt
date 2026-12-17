@@ -1,5 +1,7 @@
 package br.andrew.sap.services.comercial.troca
 
+import br.andrew.sap.model.self.vendafutura.CampoNovoVendaFutura
+import br.andrew.sap.model.self.vendafutura.CamposNovosVendaFutura
 import br.andrew.sap.services.security.liberacao.Liberacao
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -48,5 +50,27 @@ class VencimentoTrocaTest {
         val v = VencimentoTroca.decidir(LocalDate.of(2026, 12, 6), hoje, lib(null))
         assertNull(v.data)
         assertTrue(v.erro!!.contains("novo vencimento"))
+    }
+
+    @Test
+    fun `sem U_vencimento_original confirmado, renegociar boleto vencido e recusado`() {
+        try {
+            CamposNovosVendaFutura.exigirConfirmacao()
+            val v = VencimentoTroca.decidir(LocalDate.of(2026, 12, 6), hoje, lib("2027-01-15"))
+            assertNull(v.data, "nao emite boleto novo sem guardar o original")
+            assertEquals(LocalDate.of(2026, 12, 6), v.original)
+            assertTrue(v.exigeLiberacao)
+            assertTrue(v.erro!!.contains("U_vencimento_original"), v.erro)
+
+            val futuro = VencimentoTroca.decidir(LocalDate.of(2027, 1, 26), hoje, lib("2027-02-10"))
+            assertEquals(LocalDate.of(2027, 2, 10), futuro.data, "boleto nao vencido nao precisa do campo")
+
+            CamposNovosVendaFutura.ativar(CampoNovoVendaFutura.VENCIMENTO_ORIGINAL)
+            val ok = VencimentoTroca.decidir(LocalDate.of(2026, 12, 6), hoje, lib("2027-01-15"))
+            assertEquals(LocalDate.of(2027, 1, 15), ok.data)
+            assertEquals(LocalDate.of(2026, 12, 6), ok.original)
+        } finally {
+            CamposNovosVendaFutura.reiniciar()
+        }
     }
 }

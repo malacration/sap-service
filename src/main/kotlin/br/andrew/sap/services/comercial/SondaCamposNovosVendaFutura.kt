@@ -77,6 +77,7 @@ class SondaCamposNovosVendaFutura(
             Predicate("Name", campo.nome, Condicao.EQUAL),
             Predicate("TableName", campo.tabela, Condicao.EQUAL),
         ))).tryGetValues<FieldMd>().isNotEmpty()
+        CamposNovosVendaFutura.registrarNoBanco(campo, existe)
         return existe && reconhecidoNoServiceLayer(campo)
     }
 

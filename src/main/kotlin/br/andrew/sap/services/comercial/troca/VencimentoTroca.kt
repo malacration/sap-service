@@ -1,5 +1,7 @@
 package br.andrew.sap.services.comercial.troca
 
+import br.andrew.sap.model.self.vendafutura.CampoNovoVendaFutura
+import br.andrew.sap.model.self.vendafutura.CamposNovosVendaFutura
 import br.andrew.sap.services.security.liberacao.Liberacao
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -12,6 +14,10 @@ import java.time.format.DateTimeFormatter
  *  - liberacao INADIMPLENCIA_CONTRATO com novo vencimento: usa o novo e guarda o original;
  *  - vencimento original de hoje em diante: mantem o original;
  *  - vencimento original no passado: exige a liberacao INADIMPLENCIA_CONTRATO com novo vencimento.
+ *
+ * Renegociar boleto vencido so com U_vencimento_original confirmado no SAP (CamposNovosVendaFutura): sem ele o
+ * boleto novo sairia sem o vencimento original e a divida deixaria de contar como atrasada (a inadimplencia da
+ * retirada le esse campo). Ate la a troca recusa, em vez de perder o historico.
  */
 data class VencimentoTroca(
     val data: LocalDate?,
@@ -27,6 +33,11 @@ data class VencimentoTroca(
         fun decidir(original: LocalDate, hoje: LocalDate, liberacao: Liberacao?): VencimentoTroca {
             val novo = liberacao?.vencimento?.let { LocalDate.parse(it.take(10)) }
             val vencido = original.isBefore(hoje)
+            if (novo != null && vencido && !CamposNovosVendaFutura.ativo(CampoNovoVendaFutura.VENCIMENTO_ORIGINAL))
+                return VencimentoTroca(null, original, true, erro =
+                    "O adiantamento que a troca substitui venceu em ${original.format(BR)} e o SAP ainda nao tem o campo " +
+                        "U_vencimento_original confirmado: o boleto novo perderia o vencimento original. A troca fica " +
+                        "bloqueada ate o campo existir no SAP; acione o suporte.")
             if (novo != null)
                 return VencimentoTroca(novo, if (vencido) original else null, exigeLiberacao = vencido)
             if (!vencido)

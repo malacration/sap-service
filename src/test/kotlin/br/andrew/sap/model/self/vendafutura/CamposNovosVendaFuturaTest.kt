@@ -116,10 +116,13 @@ class CamposNovosVendaFuturaTest {
 
     @Test
     fun `sonda nao liga sem o campo, com metadado velho no Service Layer ou com falha`() {
+        assertFalse(CamposNovosVendaFutura.ausenteNoBanco(CampoNovoVendaFutura.VENCIMENTO_ORIGINAL), "desconhecido nao e ausente")
         sonda(campoExiste(false)) { true }.verificar()
         assertTrue(CamposNovosVendaFutura.pendentes().size == 3)
+        assertTrue(CampoNovoVendaFutura.entries.all { CamposNovosVendaFutura.ausenteNoBanco(it) }, "UserFieldsMD vazio = coluna ausente")
 
         sonda(campoExiste(true)) { false }.verificar()
+        assertFalse(CamposNovosVendaFutura.ausenteNoBanco(CampoNovoVendaFutura.VENCIMENTO_ORIGINAL), "achou no UserFieldsMD")
         assertEquals(CampoNovoVendaFutura.entries.toList(), CamposNovosVendaFutura.pendentes(),
             "campo no UserFieldsMD com metadado velho, inclusive o de linha, continua desligado")
 
