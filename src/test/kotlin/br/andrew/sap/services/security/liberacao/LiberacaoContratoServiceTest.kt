@@ -132,6 +132,14 @@ class LiberacaoContratoServiceTest {
     }
 
     @Test
+    fun `um usuario martelando depois de bloqueado nao tranca o contrato para os outros`() {
+        repeat(40) { runCatching { service.trocarCodigo(658, "FRETE_TROCA", "000000", vendedor) } }
+        assertEquals(5L, store.falhas(658, "FRETE_TROCA", null), "so as tentativas dentro do teto do usuario contam no contrato")
+        val outro = Solicitante("V2", "Outro")
+        service.trocarCodigo(658, "FRETE_TROCA", codigo(RegraLiberacaoContrato.FRETE_TROCA, 658), outro)
+    }
+
+    @Test
     fun `gravacao sem resposta do SAP nao devolve o nonce`() {
         val n = nonce()
         assertThrows<org.springframework.web.client.ResourceAccessException> {

@@ -106,10 +106,13 @@ class LiberacaoContratoService(
         // conta ANTES de validar (INCR atomico): rajada em paralelo nao ganha mais tentativas. Por
         // usuario, para um vendedor nao bloquear o contrato dos outros; e um teto maior por contrato.
         val bloqueio = Duration.ofMinutes(bloqueioMinutos)
+        val muitas = "Muitas tentativas de codigo invalido para este contrato. Aguarde $bloqueioMinutos minutos e peca um novo codigo."
         val doUsuario = store.registrarFalha(contrato, regra.name, solicitante.chave, bloqueio)
+        if (doUsuario > maxFalhas) throw IllegalStateException(muitas)
+        // o teto do contrato so conta tentativa de quem ainda esta dentro do proprio teto: um usuario
+        // martelando depois de bloqueado nao enche o contador do contrato e nao tranca os outros
         val doContrato = store.registrarFalha(contrato, regra.name, null, bloqueio)
-        if (doUsuario > maxFalhas || doContrato > maxFalhas * FATOR_TENTATIVAS_CONTRATO)
-            throw IllegalStateException("Muitas tentativas de codigo invalido para este contrato. Aguarde $bloqueioMinutos minutos e peca um novo codigo.")
+        if (doContrato > maxFalhas * FATOR_TENTATIVAS_CONTRATO) throw IllegalStateException(muitas)
 
         val epoch = Instant.now(clock).epochSecond
         val janela = otpService.janelaDoCodigo(regra.name, codigo, contrato.toString(), epoch)
