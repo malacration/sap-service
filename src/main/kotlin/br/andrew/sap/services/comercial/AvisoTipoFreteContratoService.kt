@@ -3,6 +3,7 @@ package br.andrew.sap.services.comercial
 import br.andrew.sap.model.sap.cadastro.SalePerson
 import br.andrew.sap.model.self.vendafutura.Contrato
 import br.andrew.sap.model.self.vendafutura.TipoFrete
+import br.andrew.sap.model.sistema.SapEnvrioment
 import br.andrew.sap.services.cadastro.SalesPersonsService
 import br.andrew.sap.services.integracao.EmailAdrres
 import br.andrew.sap.services.integracao.From
@@ -13,9 +14,12 @@ import br.andrew.sap.services.odbc.SqlResource
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 
+/** Quem recebe o aviso: [para] e o destinatario principal, [copia] vai em CC. */
+internal data class DestinatarioAviso(val para: EmailAdrres, val copia: List<EmailAdrres> = listOf())
+
 /**
- * Avisa o ultimo usuario do SAP que atualizou o pedido de origem (UserSign2; sem ele, quem criou),
- * com o vendedor (e-mail do OSLP) em copia, quando o contrato nasce com Incoterms e frete que nao batem:
+ * Avisa a ultima pessoa que gravou o pedido de origem no SAP ou, sem ela, o vendedor (ver
+ * [resolverDestinatarioAviso]) quando o contrato nasce com Incoterms e frete que nao batem:
  *  - entrega sem valor de frete;
  *  - retirada com valor de frete;
  *  - pedido sem Incoterms (tipo indefinido).
@@ -29,6 +33,7 @@ class AvisoTipoFreteContratoService(
     private val vendedores: SalesPersonsService,
     private val mail: MailService,
     private val odbc: OdbcClient,
+    private val env: SapEnvrioment,
 ) {
     private val log = LoggerFactory.getLogger(AvisoTipoFreteContratoService::class.java)
 
@@ -54,13 +59,13 @@ class AvisoTipoFreteContratoService(
             val numero = contrato.DocEntry
             if (numero != null && !avisados.add(numero)) return
             log.warn("Contrato de venda futura {} (pedido {}) com frete inconsistente: {}", numero, contrato.U_orderDocEntry, motivo)
-            val email = emailDoUltimoUsuario(contrato.U_orderDocEntry)
-            if (email == null) {
-                log.warn("Ultimo usuario do pedido {} sem e-mail valido no SAP: aviso de frete do contrato {} nao enviado", contrato.U_orderDocEntry, numero)
+            val destinatario = resolverDestinatarioAviso(contrato)
+            if (destinatario == null) {
+                log.warn("Pedido {} sem usuario do SAP nem vendedor com e-mail valido: aviso de frete do contrato {} nao enviado", contrato.U_orderDocEntry, numero)
                 return
             }
-            val copia = listOfNotNull(emailDoVendedor(contrato.U_vendedor)).filterNot { it.email.equals(email.email, ignoreCase = true) }
-            mail.sendEmail(MyMailMessage(listOf(email), "Contrato de venda futura $numero: conferir frete", corpo(contrato, tipo, motivo), From.COMERCIAL, copia))
+            mail.sendEmail(MyMailMessage(listOf(destinatario.para), "Contrato de venda futura $numero: conferir frete",
+                corpo(contrato, tipo, motivo), From.COMERCIAL, destinatario.copia))
         } catch (e: Exception) {
             log.warn("Falha ao avisar frete inconsistente do contrato {} (pedido {}): {}", contrato.DocEntry, contrato.U_orderDocEntry, e.message)
         }
@@ -75,10 +80,27 @@ class AvisoTipoFreteContratoService(
         |Enquanto isso nao for corrigido, a troca de produtos desse contrato fica bloqueada. Confira o pedido e acione o comercial para ajustar o contrato.
         """.trimMargin()
 
-    /** Falha na consulta propaga para o catch de avisar(), que registra a causa. */
-    private fun emailDoUltimoUsuario(pedido: Int): EmailAdrres? =
-        odbc.consultar(SqlResource.carregar("odbc/pedido-ultimo-usuario-email.sql"), mapOf("pedido" to pedido), 1)
-            .rows.firstOrNull()?.get("Email")?.toString().paraEmail()
+    /**
+     * Em ordem: a ultima pessoa que gravou o pedido no SAP (vendedor em copia); sem ela ou sem e-mail
+     * valido no cadastro dela, o vendedor do contrato; sem nenhum dos dois, null (so log).
+     */
+    internal fun resolverDestinatarioAviso(contrato: Contrato): DestinatarioAviso? {
+        val vendedor = emailDoVendedor(contrato.U_vendedor)
+        val usuario = emailDoUltimoUsuarioHumano(contrato.U_orderDocEntry)
+            ?: return vendedor?.let { DestinatarioAviso(it) }
+        return DestinatarioAviso(usuario, listOfNotNull(vendedor).filterNot { it.email.equals(usuario.email, ignoreCase = true) })
+    }
+
+    /** Falha na consulta conta como "ninguem encontrado": o aviso ainda sai para o vendedor. */
+    private fun emailDoUltimoUsuarioHumano(pedido: Int): EmailAdrres? = try {
+        odbc.consultar(
+            SqlResource.carregar("odbc/pedido-ultimo-usuario-humano.sql"),
+            mapOf("pedido" to pedido, "usuarioIntegracao" to env.user), 1
+        ).rows.firstOrNull()?.get("Email")?.toString().paraEmail()
+    } catch (e: Exception) {
+        log.warn("Falha ao buscar o ultimo usuario do pedido {}: {}", pedido, e.message)
+        null
+    }
 
     private fun emailDoVendedor(codigo: Int): EmailAdrres? = try {
         vendedores.getById(codigo).tryGetValue<SalePerson>().getEmailAdress().paraEmail()

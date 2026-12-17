@@ -4,6 +4,7 @@ import br.andrew.sap.infrastructure.odata.OData
 import br.andrew.sap.model.self.vendafutura.Contrato
 import br.andrew.sap.model.self.vendafutura.Item
 import br.andrew.sap.model.self.vendafutura.TipoFrete
+import br.andrew.sap.model.sistema.SapEnvrioment
 import br.andrew.sap.services.cadastro.SalesPersonsService
 import br.andrew.sap.services.integracao.From
 import br.andrew.sap.services.integracao.MailService
@@ -34,7 +35,8 @@ class AvisoTipoFreteContratoServiceTest {
     private val vendedores = mock<SalesPersonsService>()
     private val mail = mock<MailService>()
     private val odbc = mock<OdbcClient>()
-    private val service = AvisoTipoFreteContratoService(vendedores, mail, odbc)
+    private val service = AvisoTipoFreteContratoService(vendedores, mail, odbc,
+        SapEnvrioment("http://sl", "integracao", "x", "BASE"))
 
     private fun contrato(tipo: TipoFrete, frete: Double) =
         Contrato(79769, "C0001", mutableListOf(Item("A", "", 1.0, 1.0, 1.0, 0.0, 0.0, "SC")), 7, "Cliente Fulano", 2, frete).also {
@@ -47,10 +49,10 @@ class AvisoTipoFreteContratoServiceTest {
     }
 
     private fun usuarioDoPedido(vararg linhas: Map<String, Any?>) {
-        whenever(odbc.consultar(any(), eq(mapOf("pedido" to 79769)), any())).doReturn(QueryResponse(rows = linhas.toList()))
+        whenever(odbc.consultar(any(), eq(mapOf("pedido" to 79769, "usuarioIntegracao" to "integracao")), any())).doReturn(QueryResponse(rows = linhas.toList()))
     }
 
-    private fun usuarioComEmail(email: String?) = usuarioDoPedido(mapOf("Usuario" to 12, "Email" to email))
+    private fun usuarioComEmail(email: String?) = usuarioDoPedido(mapOf("Usuario" to "fulano", "Email" to email))
 
     private fun enviado(): MyMailMessage {
         val msg = argumentCaptor<MyMailMessage>()
@@ -68,7 +70,7 @@ class AvisoTipoFreteContratoServiceTest {
     }
 
     @Test
-    fun `entrega sem frete avisa uma vez o ultimo usuario do pedido com o vendedor em copia, sem dado do cliente`() {
+    fun `entrega sem frete avisa uma vez a ultima pessoa do pedido com o vendedor em copia, sem dado do cliente`() {
         usuarioComEmail(" usuario@empresa.com.br ")
         vendedorComEmail("vendedor@empresa.com.br")
         service.avisar(contrato(TipoFrete.ENTREGA, 0.0))
@@ -83,10 +85,13 @@ class AvisoTipoFreteContratoServiceTest {
     }
 
     @Test
-    fun `consulta usa quem atualizou o pedido e, sem atualizacao, quem criou`() {
-        val sql = SqlResource.carregar("odbc/pedido-ultimo-usuario-email.sql")
-        assertTrue(sql.contains("""usuario."USERID" = IFNULL(pedido."UserSign2", pedido."UserSign")"""))
-        assertTrue(sql.contains("""pedido."DocEntry" = :pedido"""))
+    fun `consulta olha pedido e historico, ignora o usuario de integracao e pega a versao mais nova`() {
+        val sql = SqlResource.carregar("odbc/pedido-ultimo-usuario-humano.sql")
+        assertTrue(sql.contains("""IFNULL(pedido."UserSign2", pedido."UserSign")"""))
+        assertTrue(sql.contains("""IFNULL(historico."UserSign2", historico."UserSign")"""))
+        assertTrue(sql.contains("""historico."ObjType" = 17"""))
+        assertTrue(sql.contains("""UPPER(usuario."USER_CODE") <> UPPER(:usuarioIntegracao)"""))
+        assertTrue(sql.contains("""ORDER BY versao."Atual" DESC, versao."Versao" DESC"""))
     }
 
     @Test
@@ -112,21 +117,38 @@ class AvisoTipoFreteContratoServiceTest {
     }
 
     @Test
-    fun `usuario sem e-mail valido so registra em log, mesmo com vendedor cadastrado`() {
-        vendedorComEmail("vendedor@empresa.com.br")
-        listOf(null, "  ", "sem-arroba", "com espaco@empresa.com.br").forEachIndexed { i, email ->
-            usuarioComEmail(email)
-            service.avisar(contrato(TipoFrete.RETIRADA, 10.0).also { it.DocEntry = 800 + i })
-        }
+    fun `pedido so do portal avisa o vendedor como destinatario principal`() {
         usuarioDoPedido()
-        service.avisar(contrato(TipoFrete.RETIRADA, 10.0).also { it.DocEntry = 900 })
-        verify(odbc, times(5)).consultar(any(), any(), any())
-        verify(mail, never()).sendEmail(any(), any())
+        vendedorComEmail("vendedor@empresa.com.br")
+        service.avisar(contrato(TipoFrete.RETIRADA, 10.0))
+        val msg = enviado()
+        assertEquals("vendedor@empresa.com.br", msg.to.single().email)
+        assertTrue(msg.cc.isEmpty())
     }
 
     @Test
-    fun `falha na consulta do usuario nao propaga`() {
+    fun `usuario sem e-mail valido cai no vendedor`() {
+        vendedorComEmail("vendedor@empresa.com.br")
+        listOf(null, "  ", "sem-arroba", "com espaco@empresa.com.br").forEach { email ->
+            usuarioComEmail(email)
+            val destinatario = service.resolverDestinatarioAviso(contrato(TipoFrete.RETIRADA, 10.0))
+            assertEquals("vendedor@empresa.com.br", destinatario?.para?.email)
+            assertEquals(0, destinatario?.copia?.size)
+        }
+    }
+
+    @Test
+    fun `falha na consulta do usuario cai no vendedor`() {
         whenever(odbc.consultar(any(), any(), any())).thenThrow(OdbcException("erro_odbc", "fora do ar"))
+        vendedorComEmail("vendedor@empresa.com.br")
+        service.avisar(contrato(TipoFrete.RETIRADA, 10.0))
+        assertEquals("vendedor@empresa.com.br", enviado().to.single().email)
+    }
+
+    @Test
+    fun `sem e-mail do usuario nem do vendedor so registra em log`() {
+        usuarioComEmail(null)
+        vendedorComEmail(null)
         service.avisar(contrato(TipoFrete.RETIRADA, 10.0))
         verify(mail, never()).sendEmail(any(), any())
     }
