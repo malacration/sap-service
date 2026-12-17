@@ -274,9 +274,9 @@ class DevolucaoEntregaVendaFuturaService(
         if (reconciliacoes.reconciliacaoEntre(devolucao.docEntry!!, DocumentTypes.oCreditNotes.value,
                 nota.docEntry!!, DocumentTypes.oInvoices.value).isNotEmpty())
             return
-        // o SAP costuma conciliar a devolucao copiada com a nota sozinho; se nao fez, concilia aqui
-        reconciliacoes.save(br.andrew.sap.model.sap.comercial.InternalReconciliationsBuilder(
-            invoiceService.getById(nota.docEntry!!).tryGetValue<Invoice>(), devolucao).build())
+        // o SAP costuma conciliar a devolucao copiada com a nota sozinho; se nao fez, concilia aqui pelos
+        // saldos em aberto (parcial e segunda devolucao nao fecham pelo total da nota)
+        conciliacao.conciliarNotaDevolucao(nota.docEntry!!, devolucao.docEntry!!)
     }
 
     private fun devolucaoDaOperacao(operacao: String): Invoice? {

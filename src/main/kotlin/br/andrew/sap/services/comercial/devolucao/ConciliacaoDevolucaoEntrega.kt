@@ -22,10 +22,12 @@ data class PartidaAberta(
     val debito: BigDecimal,
     val credito: BigDecimal,
 ) {
-    fun valor(debitoOuCredito: Boolean): ReconciliationRow = object : ReconciliationRow {
+    fun valor(debitoOuCredito: Boolean): ReconciliationRow = valor(if (debitoOuCredito) debito else credito)
+
+    fun valor(quantia: BigDecimal): ReconciliationRow = object : ReconciliationRow {
         override fun transNumReconciliation() = transId
         override fun transRowId() = linha
-        override fun reconcileAmount() = (if (debitoOuCredito) debito else credito).toDouble()
+        override fun reconcileAmount() = quantia.toDouble()
         override fun shortNameReconciliation() = shortName
     }
 }
@@ -70,6 +72,37 @@ object ConciliacaoDevolucaoEntrega {
 }
 
 /**
+ * Nota x devolucao (ORIN) quando o SAP nao conciliou a devolucao copiada sozinho: o credito em aberto
+ * da devolucao contra o debito em aberto da nota, pelos saldos atuais. Na devolucao parcial e na
+ * segunda devolucao o total da nota (ou da parcela) e maior que o saldo, e conciliar pelo total era
+ * recusado pelo SAP.
+ */
+object ConciliacaoNotaDevolucao {
+    /** null = a devolucao nao tem credito em aberto (ja conciliada). Debito menor que o credito para. */
+    fun montar(partidas: List<PartidaAberta>): InternalReconciliations? {
+        val inesperadas = partidas.filter {
+            (it.origem == "NF" && it.credito.signum() != 0) || (it.origem == "ORIN" && it.debito.signum() != 0)
+        }
+        if (inesperadas.isNotEmpty())
+            throw IllegalStateException("Partida em aberto no lado inesperado (${inesperadas.joinToString { "${it.origem} ${it.transId}/${it.linha}" }}); confira no SAP")
+        val creditos = partidas.filter { it.origem == "ORIN" && it.credito.signum() > 0 }
+        val totalCredito = creditos.fold(BigDecimal.ZERO) { acc, it -> acc + it.credito }.setScale(2, RoundingMode.HALF_UP)
+        if (totalCredito.signum() == 0) return null
+        val debitos = partidas.filter { it.origem == "NF" && it.debito.signum() > 0 }.sortedBy { it.linha }
+        val totalDebito = debitos.fold(BigDecimal.ZERO) { acc, it -> acc + it.debito }.setScale(2, RoundingMode.HALF_UP)
+        if (totalDebito < totalCredito)
+            throw IllegalStateException("A nota tem R$ $totalDebito em aberto e a devolucao R$ $totalCredito; " +
+                "a conciliacao nota x devolucao precisa de analise manual")
+        var restante = totalCredito
+        val linhasDebito = debitos.mapNotNull { d ->
+            if (restante.signum() == 0) null
+            else d.debito.min(restante).also { restante -= it }.let { d.valor(it) }
+        }
+        return InternalReconciliationsBuilder(linhasDebito, creditos.map { it.valor(false) }).build()
+    }
+}
+
+/**
  * Le as partidas, monta e grava a conciliacao, e confere que ficou tudo fechado. Tambem localiza a
  * reclassificacao ativa da entrega pela mesma chave do schedule (Ref1 + Memo; DocNum sozinho se
  * repete entre filiais).
@@ -82,17 +115,28 @@ class ConciliacaoDevolucaoEntregaService(
 
     fun partidas(nota: Int, vfet: Int): List<PartidaAberta> =
         odbc.consultar(SqlResource.carregar("odbc/devolucao-entrega-partidas-abertas.sql"),
-            mapOf("nota" to nota, "vfet" to vfet), 200).rows.map {
-            PartidaAberta(
-                it["Origem"].toString(),
-                it["Documento"].toString().toBigDecimal().intValueExact(),
-                it["TransId"].toString().toBigDecimal().intValueExact(),
-                it["Linha"].toString().toBigDecimal().intValueExact(),
-                it["ShortName"]?.toString(),
-                it["Debito"]?.toString()?.toBigDecimal() ?: BigDecimal.ZERO,
-                it["Credito"]?.toString()?.toBigDecimal() ?: BigDecimal.ZERO,
-            )
-        }
+            mapOf("nota" to nota, "vfet" to vfet), 200).rows.map { partida(it) }
+
+    private fun partida(it: Map<String, Any?>) = PartidaAberta(
+        it["Origem"].toString(),
+        it["Documento"].toString().toBigDecimal().intValueExact(),
+        it["TransId"].toString().toBigDecimal().intValueExact(),
+        it["Linha"].toString().toBigDecimal().intValueExact(),
+        it["ShortName"]?.toString(),
+        it["Debito"]?.toString()?.toBigDecimal() ?: BigDecimal.ZERO,
+        it["Credito"]?.toString()?.toBigDecimal() ?: BigDecimal.ZERO,
+    )
+
+    fun partidasNotaDevolucao(nota: Int, devolucao: Int): List<PartidaAberta> =
+        odbc.consultar(SqlResource.carregar("odbc/devolucao-entrega-nota-x-devolucao-abertas.sql"),
+            mapOf("nota" to nota, "devolucao" to devolucao), 200).rows.map { partida(it) }
+
+    /** Concilia o credito em aberto da devolucao com o debito em aberto da nota; null se ja estava fechada. */
+    fun conciliarNotaDevolucao(nota: Int, devolucao: Int): InternalReconciliations? {
+        val conciliacao = ConciliacaoNotaDevolucao.montar(partidasNotaDevolucao(nota, devolucao)) ?: return null
+        reconciliacoes.save(conciliacao)
+        return conciliacao
+    }
 
     /** Concilia o que estiver em aberto; null quando nao havia nada. */
     fun conciliar(nota: Int, vfet: Int): InternalReconciliations? {

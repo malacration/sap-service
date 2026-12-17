@@ -166,6 +166,17 @@ class DevolucaoEntregaVendaFuturaServiceTest {
     }
 
     @Test
+    fun `devolucao que o SAP nao conciliou com a nota e conciliada pelos saldos em aberto`() {
+        salvaDevolucao()
+        whenever(recons.reconciliacaoEntre(351225, 14, 270040, 13)).doReturn(listOf())
+
+        service.executar(658, 270040, pedido, "devolucao-entrega:270040:chave-0001", papelFilial2)
+
+        verify(conciliacao).conciliarNotaDevolucao(270040, 351225)
+        verify(recons, never()).save(any())
+    }
+
+    @Test
     fun `nova tentativa acha a devolucao da operacao e nao emite outra`() {
         salvaDevolucao()
         val gravada = Invoice("C1", null, listOf(), "2").also { it.docEntry = 351225; it.docNum = "4410"; it.U_venda_futura = 658 }

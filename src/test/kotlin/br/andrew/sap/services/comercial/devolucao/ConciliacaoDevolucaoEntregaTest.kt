@@ -71,4 +71,31 @@ class ConciliacaoDevolucaoEntregaTest {
         assertTrue(sql.contains("estorno.\"TransCode\" = 'VFDV'"))
         assertTrue(!sql.contains("/*"))
     }
+
+    private fun nf(linha: Int, valor: String) = PartidaAberta("NF", 270040, 777, linha, "C1", BigDecimal(valor), BigDecimal.ZERO)
+    private fun orin(valor: String) = PartidaAberta("ORIN", 351225, 888, 0, "C1", BigDecimal.ZERO, BigDecimal(valor))
+
+    @Test
+    fun `nota x devolucao nao conciliada pelo SAP - devolucao parcial usa o credito em aberto, nao o total da nota`() {
+        val r = ConciliacaoNotaDevolucao.montar(listOf(nf(0, "22240.70"), orin("12623.10")))!!
+        val linhas = r.internalReconciliationOpenTransRows!!
+        assertEquals(12623.10, linhas.single { it.transId == 777 }.reconcileAmount)
+        assertEquals(12623.10, linhas.single { it.transId == 888 }.reconcileAmount)
+    }
+
+    @Test
+    fun `nota x segunda devolucao usa o saldo que sobrou na nota, repartido nas parcelas`() {
+        val r = ConciliacaoNotaDevolucao.montar(listOf(nf(0, "100.00"), nf(1, "500.00"), orin("300.00")))!!
+        val debitos = r.internalReconciliationOpenTransRows!!.filter { it.transId == 777 }
+        assertEquals(listOf(100.0, 200.0), debitos.sortedBy { it.transRowId }.map { it.reconcileAmount })
+    }
+
+    @Test
+    fun `nota x devolucao ja fechada nao concilia, e nota com saldo menor que a devolucao para`() {
+        assertNull(ConciliacaoNotaDevolucao.montar(listOf(nf(0, "100.00"))))
+        assertThrows<IllegalStateException> { ConciliacaoNotaDevolucao.montar(listOf(nf(0, "100.00"), orin("300.00"))) }
+        assertThrows<IllegalStateException> {
+            ConciliacaoNotaDevolucao.montar(listOf(nf(0, "100.00"), PartidaAberta("ORIN", 1, 888, 0, "C1", BigDecimal.ONE, BigDecimal.ONE)))
+        }
+    }
 }
