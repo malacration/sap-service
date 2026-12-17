@@ -22,8 +22,9 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 
 /**
- * Liga cada [CampoNovoVendaFutura] quando ele existe no SAP (UserFieldsMD) e, se tem [CampoNovoVendaFutura.entidadeSonda],
- * quando um $select dele no Service Layer responde 200 (metadado ja atualizado; 400 = ainda nao conhece).
+ * Liga cada [CampoNovoVendaFutura] quando ele existe no SAP (UserFieldsMD) E o metadado do Service Layer ja o
+ * conhece: campo de cabecalho por um $select dele (200; 400 = ainda nao conhece); campo de linha por um contrato
+ * lido com as linhas em que a linha traz a propriedade (sem contrato/linha para conferir, nao liga).
  *
  * Confere no boot e a cada 5 minutos enquanto faltar algum, entao basta criar o campo (fields.vf=true) e, se
  * preciso, reiniciar o Service Layer: o portal liga sozinho, sem reboot. Agendador proprio, como o do rastreio,
@@ -45,8 +46,8 @@ class SondaCamposNovosVendaFutura(
         CamposNovosVendaFutura.exigirConfirmacao()
     }
 
-    /** Substituivel no teste: o Service Layer reconhece [propriedade] em [entidade]? */
-    internal var reconhecidoNoServiceLayer: (entidade: String, propriedade: String) -> Boolean = ::selectNoServiceLayer
+    /** Substituivel no teste: o metadado do Service Layer ja conhece o campo? */
+    internal var reconhecidoNoServiceLayer: (CampoNovoVendaFutura) -> Boolean = ::conhecidoNoServiceLayer
 
     @EventListener(ApplicationReadyEvent::class)
     fun iniciar() {
@@ -76,18 +77,21 @@ class SondaCamposNovosVendaFutura(
             Predicate("Name", campo.nome, Condicao.EQUAL),
             Predicate("TableName", campo.tabela, Condicao.EQUAL),
         ))).tryGetValues<FieldMd>().isNotEmpty()
-        return existe && (campo.entidadeSonda == null || reconhecidoNoServiceLayer(campo.entidadeSonda, campo.propriedade))
+        return existe && reconhecidoNoServiceLayer(campo)
     }
 
-    private fun selectNoServiceLayer(entidade: String, propriedade: String): Boolean = try {
-        authService.executeWithValidSession(env.getLogin()) { session ->
-            restTemplate.exchange(RequestEntity
-                .get(env.host + "/b1s/v1/$entidade?\$select=DocEntry,$propriedade&\$top=1")
-                .header("cookie", session.cookieHeader())
-                .build(), String::class.java)
+    private fun conhecidoNoServiceLayer(campo: CampoNovoVendaFutura): Boolean {
+        val consulta = if (campo.colecaoSonda == null) "\$select=DocEntry,${campo.propriedade}&\$top=1" else "\$top=1"
+        val corpo = try {
+            authService.executeWithValidSession(env.getLogin()) { session ->
+                restTemplate.exchange(RequestEntity
+                    .get(env.host + "/b1s/v1/${campo.entidadeSonda}?$consulta")
+                    .header("cookie", session.cookieHeader())
+                    .build(), String::class.java).body
+            }
+        } catch (e: HttpClientErrorException.BadRequest) {
+            return false
         }
-        true
-    } catch (e: HttpClientErrorException.BadRequest) {
-        false
+        return campo.colecaoSonda == null || campo in CamposNovosVendaFutura.evidenciasDoContrato(corpo)
     }
 }

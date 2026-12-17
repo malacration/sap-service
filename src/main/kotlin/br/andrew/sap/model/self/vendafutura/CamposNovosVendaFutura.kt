@@ -16,12 +16,16 @@ import java.util.concurrent.ConcurrentHashMap
  *  - U_idTabela da linha do contrato: a comissao/teto cai no PriceList do pedido, como em contrato antigo;
  *  - U_vencimento_original: o boleto da troca sai sem o vencimento original e a inadimplencia usa a view v1.
  *
- * [tabela]/[nome] = UserFieldsMD; [entidadeSonda] = entidade do Service Layer em que um $select do campo
- * prova que o metadado dele ja conhece o campo (linha de UDO nao tem como, fica so no UserFieldsMD).
+ * [tabela]/[nome] = UserFieldsMD. [entidadeSonda] = entidade do Service Layer que prova que o metadado DELE
+ * ja conhece o campo: no cabecalho, um $select do campo responde 200; em linha de UDO ([colecaoSonda]) nao
+ * ha $select de propriedade da linha, entao vale um contrato lido com as linhas em que a linha traz a
+ * propriedade (o Service Layer devolve todo UDF que conhece, mesmo nulo). Sem contrato ou sem linha para
+ * conferir, nao confirma (fail-closed).
  */
-enum class CampoNovoVendaFutura(val tabela: String, val nome: String, val entidadeSonda: String?) {
+enum class CampoNovoVendaFutura(val tabela: String, val nome: String, val entidadeSonda: String,
+                                val colecaoSonda: String? = null) {
     TIPO_FRETE("@AR_CONTRATO_FUTURO", "tipoFrete", "AR_CONTRATO_FUTURO"),
-    ID_TABELA_LINHA("@AR_CF_LINHA", "idTabela", null),
+    ID_TABELA_LINHA("@AR_CF_LINHA", "idTabela", "AR_CONTRATO_FUTURO", "AR_CF_LINHACollection"),
     VENCIMENTO_ORIGINAL("OINV", "vencimento_original", "DownPayments");
 
     val propriedade: String get() = "U_$nome"
@@ -44,6 +48,34 @@ object CamposNovosVendaFutura {
     }
 
     fun pendentes(): List<CampoNovoVendaFutura> = CampoNovoVendaFutura.entries.filter { it !in confirmados }
+
+    /**
+     * Campos do contrato que o Service Layer devolveu em [corpo] (resposta de AR_CONTRATO_FUTURO: um contrato, ou
+     * {"value": [...]}, como mapa, lista ou texto JSON). A chave presente, mesmo com valor nulo, prova que o
+     * metadado do Service Layer conhece o campo. Campo de linha so conta se alguma linha o trouxer.
+     */
+    fun evidenciasDoContrato(corpo: Any?): Set<CampoNovoVendaFutura> {
+        val contratos = try {
+            when (val raiz = if (corpo is String) leitor.readValue(corpo, Any::class.java) else corpo) {
+                is Map<*, *> -> (raiz["value"] as? List<*>)
+                    ?: (raiz["value"] as? String)?.let { leitor.readValue(it, List::class.java) }
+                    ?: listOf(raiz)
+                is List<*> -> raiz
+                else -> emptyList()
+            }
+        } catch (e: Exception) {
+            emptyList()
+        }.filterIsInstance<Map<*, *>>()
+        return CampoNovoVendaFutura.entries.filter { it.entidadeSonda == "AR_CONTRATO_FUTURO" }.filter { campo ->
+            contratos.any { c ->
+                val colecao = campo.colecaoSonda
+                if (colecao == null) c.containsKey(campo.propriedade)
+                else (c[colecao] as? List<*>).orEmpty().filterIsInstance<Map<*, *>>().any { it.containsKey(campo.propriedade) }
+            }
+        }.toSet()
+    }
+
+    private val leitor = br.andrew.sap.infrastructure.json.JacksonMappers.plain()
 
     /** So para teste: o estado e global (o Jackson instancia o filtro sem contexto do Spring). */
     fun reiniciar() {
