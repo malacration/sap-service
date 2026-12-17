@@ -323,10 +323,14 @@ class TrocaContratoService(
             }
             val referencia = emAberto.maxOfOrNull { data(it.DocDueDate) }
             if (referencia == null || referencia.isBefore(hoje)) {
-                adiantamentoService.vencimentosPelaCondicao(contrato, diferenca, hoje).forEach { parcela ->
-                    val venc = VencimentoTroca(parcela.dueDate, null, exigeLiberacao = false)
-                    emitir += novoBoleto(contrato, parcela.value, venc)
-                    previaEmitir += BoletoTroca(null, null, parcela.value, parcela.dueDate.toString(), null)
+                // contrato sem condicao e sem pedido de origem (ou falha ao ler a condicao) vira erro da
+                // previa, nao 500
+                capturar(erros) {
+                    adiantamentoService.vencimentosPelaCondicao(contrato, diferenca, hoje).forEach { parcela ->
+                        val venc = VencimentoTroca(parcela.dueDate, null, exigeLiberacao = false)
+                        emitir += novoBoleto(contrato, parcela.value, venc)
+                        previaEmitir += BoletoTroca(null, null, parcela.value, parcela.dueDate.toString(), null)
+                    }
                 }
                 avisos += if (referencia == null)
                     "O contrato nao tem adiantamento em aberto: o complemento vence pela condicao de pagamento a partir de hoje."

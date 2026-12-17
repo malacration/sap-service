@@ -202,6 +202,21 @@ class TrocaContratoServiceTest {
     }
 
     @Test
+    fun `contrato sem condicao de pagamento para o complemento vira erro da previa, nao 500`() {
+        carrega(contrato())
+        whenever(classificacao.classificar(658)).doReturn(listOf(
+            AdiantamentoContrato(6808, 6808, "20260610", BigDecimal("23082.24"), "N", "C", BigDecimal("23082.24"), BigDecimal.ZERO, 0)))
+        whenever(adiantamentos.vencimentosPelaCondicao(any(), any(), any()))
+            .thenThrow(IllegalStateException("Contrato sem condicao de pagamento para calcular o vencimento"))
+
+        val previa = service.previa(PedidoTroca("658", listOf(), listOf(produto(10.0))), vendedor)
+
+        assertTrue(previa.erros.any { it.contains("condicao de pagamento") }, previa.erros.toString())
+        assertFalse(previa.podeConfirmar)
+        assertTrue(previa.boletosEmitir.isEmpty())
+    }
+
+    @Test
     fun `complemento com adiantamento em aberto a vencer usa o vencimento dele`() {
         carrega(contrato())
         whenever(classificacao.classificar(658)).doReturn(listOf(boleto(6900, "500", "20261201"), boleto(6901, "500", "20270110")))
