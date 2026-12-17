@@ -19,13 +19,13 @@ class DiagnosticoObjetosVendaFuturaTest {
         val fields = mock<UserFieldsMDService>()
         val tables = mock<UserTablesMDService>()
         val objects = mock<UserObjectsMDService>()
-        whenever(fields.get(any(), any(), any())).thenThrow(IllegalStateException("offline"))
-        whenever(tables.get(any(), any(), any())).thenThrow(IllegalStateException("offline"))
-        whenever(objects.get(any(), any(), any())).thenThrow(IllegalStateException("offline"))
+        whenever(fields.get(any<br.andrew.sap.infrastructure.odata.Filter>())).thenThrow(IllegalStateException("offline"))
+        whenever(tables.get(any<br.andrew.sap.infrastructure.odata.Filter>())).thenThrow(IllegalStateException("offline"))
+        whenever(objects.get(any<br.andrew.sap.infrastructure.odata.Filter>())).thenThrow(IllegalStateException("offline"))
         assertDoesNotThrow { DiagnosticoObjetosVendaFutura(fields, tables, objects).verificar() }
-        verify(fields, times(DiagnosticoObjetosVendaFutura.CAMPOS.size)).get(any(), any(), any())
-        verify(tables, times(3)).get(any(), any(), any())
-        verify(objects, times(3)).get(any(), any(), any())
+        verify(fields, times(DiagnosticoObjetosVendaFutura.CAMPOS.size)).get(any<br.andrew.sap.infrastructure.odata.Filter>())
+        verify(tables, times(3)).get(any<br.andrew.sap.infrastructure.odata.Filter>())
+        verify(objects, times(3)).get(any<br.andrew.sap.infrastructure.odata.Filter>())
     }
 
     @Test
