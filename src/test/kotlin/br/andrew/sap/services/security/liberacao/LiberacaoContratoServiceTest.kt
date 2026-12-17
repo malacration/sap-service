@@ -315,13 +315,29 @@ class LiberacaoContratoServiceTest {
 
     @Test
     fun `vencimento de hoje no fuso do negocio vale mesmo depois das 21h (UTC ja e amanha)`() {
-        // 2026-12-17T01:00Z = 2026-12-16 22:00 em Sao Paulo
+        // 2026-12-17T01:00Z = 2026-12-16 21:00 em Porto Velho
         service.clock = Clock.fixed(Instant.parse("2026-12-17T01:00:00Z"), ZoneOffset.UTC)
         service.registrarEmissao(RegraLiberacaoContrato.INADIMPLENCIA_CONTRATO, 658, janela, liberador,
             vencimento = LocalDate.of(2026, 12, 16))
         assertThrows<IllegalArgumentException> {
             service.registrarEmissao(RegraLiberacaoContrato.INADIMPLENCIA_CONTRATO, 658, janela, liberador,
                 vencimento = LocalDate.of(2026, 12, 15))
+        }
+    }
+
+    @Test
+    fun `fuso do negocio e Porto Velho por padrao e configuravel`() {
+        // 2026-12-17T03:30Z = 2026-12-16 23:30 em Porto Velho, ja 00:30 do dia 17 em Sao Paulo
+        service.clock = Clock.fixed(Instant.parse("2026-12-17T03:30:00Z"), ZoneOffset.UTC)
+        assertEquals(java.time.ZoneId.of("America/Porto_Velho"), service.zonaNegocio)
+        service.registrarEmissao(RegraLiberacaoContrato.INADIMPLENCIA_CONTRATO, 658, janela, liberador,
+            vencimento = LocalDate.of(2026, 12, 16))
+
+        val saoPaulo = LiberacaoContratoService(store, otp, mock(), 30, 5, 5, 10, 60, "America/Sao_Paulo")
+            .also { it.clock = Clock.fixed(Instant.parse("2026-12-17T03:30:00Z"), ZoneOffset.UTC) }
+        assertThrows<IllegalArgumentException> {
+            saoPaulo.registrarEmissao(RegraLiberacaoContrato.INADIMPLENCIA_CONTRATO, 658, janela, liberador,
+                vencimento = LocalDate.of(2026, 12, 16))
         }
     }
 

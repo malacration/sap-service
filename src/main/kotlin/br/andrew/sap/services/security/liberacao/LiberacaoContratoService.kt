@@ -69,7 +69,10 @@ class LiberacaoContratoService(
     @Value("\${venda-futura.liberacao.max-falhas:5}") private val maxFalhas: Long,
     @Value("\${venda-futura.liberacao.bloqueio-minutos:10}") private val bloqueioMinutos: Long,
     @Value("\${venda-futura.liberacao.intervalo-solicitacao-segundos:60}") private val intervaloSolicitacao: Long,
+    /** "Hoje" do negocio (Rovema, RO): depois das 20h em Porto Velho o UTC ja e amanha. */
+    @Value("\${venda-futura.zona-negocio:$ZONA_PADRAO}") zonaNegocio: String = ZONA_PADRAO,
 ) {
+    val zonaNegocio: java.time.ZoneId = java.time.ZoneId.of(zonaNegocio)
     private val log = LoggerFactory.getLogger(LiberacaoContratoService::class.java)
     private val random = SecureRandom()
     internal var clock: Clock = Clock.systemUTC()
@@ -93,7 +96,7 @@ class LiberacaoContratoService(
             throw IllegalArgumentException("Teto de desconto so se aplica a regra ${RegraLiberacaoContrato.DESCONTO_CONTRATO}")
         if (vencimento != null && regra != RegraLiberacaoContrato.INADIMPLENCIA_CONTRATO)
             throw IllegalArgumentException("Novo vencimento so se aplica a regra ${RegraLiberacaoContrato.INADIMPLENCIA_CONTRATO}")
-        if (vencimento != null && vencimento.isBefore(LocalDate.now(clock.withZone(ZONA_NEGOCIO))))
+        if (vencimento != null && vencimento.isBefore(LocalDate.now(clock.withZone(zonaNegocio))))
             throw IllegalArgumentException("O novo vencimento nao pode estar no passado")
         val emissao = EmissaoOtp(liberador.id, liberador.nome, Instant.now(clock).toString(), limite, vencimento?.toString(),
             frete?.setScale(4, java.math.RoundingMode.HALF_UP), liberador.chave)
@@ -309,8 +312,7 @@ class LiberacaoContratoService(
         const val OPERACAO_TROCA = "TROCA"
         /** Teto de tentativas por contrato + regra = maxFalhas x este fator (somando os usuarios). */
         const val FATOR_TENTATIVAS_CONTRATO = 4
-        /** "Hoje" do negocio: depois das 20h em Porto Velho o UTC ja e amanha. */
-        val ZONA_NEGOCIO: java.time.ZoneId = java.time.ZoneId.of("America/Sao_Paulo")
+        const val ZONA_PADRAO = "America/Porto_Velho"
 
         internal fun resultadoIncerto(e: Throwable): Boolean =
             generateSequence(e) { it.cause }.take(10).any {

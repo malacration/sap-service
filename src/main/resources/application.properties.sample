@@ -34,6 +34,9 @@ venda-futura.vinculo-adiantamento.tipo-fallback-lancamento=true
 # a SBO_SP_VALIDACAO_VENDA_FUTURA aceita apropriado ate o total da nota + 0,10.
 venda-futura.sobra-tolerancia=0.10
 venda-futura.conta-ganho-spread=
+# "Hoje" do negocio (Rovema, RO) para datas da liberacao por codigo (ex.: novo vencimento nao pode
+# ser passado). O servidor roda em UTC; depois das 20h em Porto Velho o UTC ja e amanha.
+venda-futura.zona-negocio=America/Porto_Velho
 
 # ----- Autenticacao via Keycloak (toggle) -----
 # Quando habilitado, o backend passa a aceitar tokens do Keycloak (RS256, via
