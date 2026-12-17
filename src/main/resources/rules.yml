@@ -540,6 +540,10 @@ roles:
       actions: ["get"]
     - url: "/contrato-venda-futura/*/entregas/*/devolucoes"
       actions: ["post"]
+    # fluxo antigo: cancela a conciliacao nota x VFET para a devolucao feita no SAP (POST; o controller
+    # confere o papel e a filial da nota)
+    - url: "/contrato-venda-futura/devolver/*"
+      actions: ["post"]
 
   # Download em lote do DANFE e do XML das NF-e de saida (Financeiro > Notas e XML em lote).
   # Perfil proprio: quem baixa nota de todos os clientes nao precisa ser vendedor nem cobranca.

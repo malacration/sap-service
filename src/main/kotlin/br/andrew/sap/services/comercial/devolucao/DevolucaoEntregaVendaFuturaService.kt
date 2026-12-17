@@ -115,8 +115,9 @@ class DevolucaoEntregaVendaFuturaService(
      * conciliacao que tem a nota E o VFET exato. Antes exigia uma unica conciliacao na nota, e na
      * segunda devolucao a conciliacao nota x primeira devolucao travava (ou seria cancelada).
      */
-    fun liberarParaDevolucao(docEntry: Int): List<RecomNum> {
+    fun liberarParaDevolucao(docEntry: Int, usuario: User): List<RecomNum> {
         val nota = invoiceService.getById(docEntry).tryGetValue<Invoice>()
+        exigirFilial(nota, usuario)
         if (estornoService.apropriacoes(listOf(docEntry)).isNotEmpty())
             throw EntregaApropriadaException("A entrega NF ${nota.docNum} ja teve o adiantamento apropriado; a devolucao e feita manualmente no SAP")
         val vfet = conciliacao.vfetAtivo(nota)
@@ -130,15 +131,20 @@ class DevolucaoEntregaVendaFuturaService(
         return alvo
     }
 
+    private fun exigirFilial(nota: Invoice, usuario: User): String {
+        val filial = nota.getBPL_IDAssignedToInvoice()
+        if ("admin" !in usuario.roles && filial.toIntOrNull() !in usuario.bussinesPlace)
+            throw IllegalArgumentException("Voce nao tem acesso a filial $filial da nota ${nota.docNum}")
+        return filial
+    }
+
     fun previa(contrato: Int, docEntry: Int, usuario: User): PreviaDevolucaoEntrega =
         avaliar(contrato, invoiceService.getById(docEntry).tryGetValue<Invoice>(), usuario)
 
     private fun avaliar(contrato: Int, nota: Invoice, usuario: User): PreviaDevolucaoEntrega {
         if (nota.U_venda_futura != contrato)
             throw IllegalArgumentException("A nota ${nota.docNum} nao pertence ao contrato $contrato")
-        val filial = nota.getBPL_IDAssignedToInvoice()
-        if ("admin" !in usuario.roles && filial.toIntOrNull() !in usuario.bussinesPlace)
-            throw IllegalArgumentException("Voce nao tem acesso a filial $filial da nota ${nota.docNum}")
+        val filial = exigirFilial(nota, usuario)
 
         val bloqueios = mutableListOf<String>()
         if (nota.U_entrega_vf != 1) bloqueios += "A nota nao e uma entrega de venda futura"

@@ -48,7 +48,10 @@ import br.andrew.sap.model.impostos.ImpostosDesonerados
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
+import org.springframework.web.server.ResponseStatusException
+import br.andrew.sap.services.comercial.devolucao.DevolucaoEntregaVendaFuturaService
 import org.springframework.security.core.Authentication
 import org.springframework.web.bind.annotation.*
 import java.math.BigDecimal
@@ -210,9 +213,13 @@ class ContratoVendaFuturaController(
      * (VFET). Antes exigia uma unica conciliacao na nota e, na segunda devolucao, a conciliacao com a
      * primeira devolucao travava o fluxo. Ver DevolucaoEntregaVendaFuturaService.liberarParaDevolucao.
      */
-    @GetMapping("/devolver/{docEntry}")
-    fun devolver(@PathVariable docEntry : Int): List<RecomNum> {
-        return devolucaoEntregaService.liberarParaDevolucao(docEntry)
+    @PostMapping("/devolver/{docEntry}")
+    fun devolver(@PathVariable docEntry : Int, auth: Authentication): List<RecomNum> {
+        // muda estado (cancela a conciliacao, marca a nota e desliga a apropriacao automatica): POST e
+        // o mesmo papel e filial do fluxo de devolucao do portal, nao o GET amplo de /contrato-venda-futura/**
+        if (!DevolucaoEntregaVendaFuturaService.podeEmitir(auth))
+            throw ResponseStatusException(HttpStatus.FORBIDDEN, "Cancelar a conciliacao para devolucao exige o papel ${DevolucaoEntregaVendaFuturaService.PAPEL}")
+        return devolucaoEntregaService.liberarParaDevolucao(docEntry, auth as User)
     }
 
     data class BaixaComSpreadRequest(val spread: Double)

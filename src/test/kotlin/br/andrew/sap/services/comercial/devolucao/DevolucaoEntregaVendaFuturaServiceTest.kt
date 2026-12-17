@@ -76,7 +76,7 @@ class DevolucaoEntregaVendaFuturaServiceTest {
 
     @Test
     fun `liberar cancela so a conciliacao nota x VFET`() {
-        val r = service.liberarParaDevolucao(270040)
+        val r = service.liberarParaDevolucao(270040, admin)
         assertEquals(900, r.single().ReconNum)
         verify(recons).serviceCancel(eq("{ \"InternalReconciliationParams\": { \"ReconNum\": \"900\"} }"))
         verify(recons, never()).reconciliacaoByDocument(any<Int>(), any())
@@ -86,17 +86,24 @@ class DevolucaoEntregaVendaFuturaServiceTest {
     @Test
     fun `liberar sem conciliacao com o VFET ou com duas para sem mexer`() {
         whenever(recons.reconciliacaoEntre(270040, 13, 1525641, 30)).doReturn(listOf())
-        assertThrows<IllegalStateException> { service.liberarParaDevolucao(270040) }
+        assertThrows<IllegalStateException> { service.liberarParaDevolucao(270040, admin) }
         whenever(recons.reconciliacaoEntre(270040, 13, 1525641, 30)).doReturn(listOf(RecomNum(1), RecomNum(2)))
-        assertThrows<IllegalStateException> { service.liberarParaDevolucao(270040) }
+        assertThrows<IllegalStateException> { service.liberarParaDevolucao(270040, admin) }
         verify(recons, never()).serviceCancel(any())
         verify(invoices, never()).update(any<String>(), any())
     }
 
     @Test
+    fun `liberar exige a filial da nota`() {
+        assertThrows<IllegalArgumentException> { service.liberarParaDevolucao(270040, outraFilial) }
+        verify(recons, never()).serviceCancel(any())
+        assertEquals(900, service.liberarParaDevolucao(270040, papelFilial2).single().ReconNum)
+    }
+
+    @Test
     fun `liberar entrega apropriada para`() {
         whenever(estorno.apropriacoes(listOf(270040))).doReturn(listOf(nota()))
-        assertThrows<EntregaApropriadaException> { service.liberarParaDevolucao(270040) }
+        assertThrows<EntregaApropriadaException> { service.liberarParaDevolucao(270040, admin) }
     }
 
     // ---------- previa ----------
