@@ -49,7 +49,7 @@ class AvisoTipoFreteContratoServiceTest {
     }
 
     private fun usuarioDoPedido(vararg linhas: Map<String, Any?>) {
-        whenever(odbc.consultar(any(), eq(mapOf("pedido" to 79769, "usuarioIntegracao" to "integracao")), any())).doReturn(QueryResponse(rows = linhas.toList()))
+        whenever(odbc.consultar(any(), eq(mapOf("pedido" to 79769, "usuarioTecnico0" to "INTEGRACAO", "usuarioTecnico1" to "MANAGER")), any())).doReturn(QueryResponse(rows = linhas.toList()))
     }
 
     private fun usuarioComEmail(email: String?) = usuarioDoPedido(mapOf("Usuario" to "fulano", "Email" to email))
@@ -85,12 +85,12 @@ class AvisoTipoFreteContratoServiceTest {
     }
 
     @Test
-    fun `consulta olha pedido e historico, ignora o usuario de integracao e pega a versao mais nova`() {
+    fun `consulta olha pedido e historico, ignora os usuarios tecnicos e pega a versao mais nova`() {
         val sql = SqlResource.carregar("odbc/pedido-ultimo-usuario-humano.sql")
         assertTrue(sql.contains("""IFNULL(pedido."UserSign2", pedido."UserSign")"""))
         assertTrue(sql.contains("""IFNULL(historico."UserSign2", historico."UserSign")"""))
-        assertTrue(sql.contains("""historico."ObjType" = 17"""))
-        assertTrue(sql.contains("""UPPER(usuario."USER_CODE") <> UPPER(:usuarioIntegracao)"""))
+        assertTrue(sql.contains("""historico."ObjType" = '17'"""))
+        assertTrue(sql.contains("""UPPER(usuario."USER_CODE") NOT IN (:usuariosTecnicos)"""))
         assertTrue(sql.contains("""ORDER BY versao."Atual" DESC, versao."Versao" DESC"""))
     }
 
@@ -158,5 +158,34 @@ class AvisoTipoFreteContratoServiceTest {
         usuarioComEmail("vendedor@empresa.com.br")
         whenever(mail.sendEmail(any(), any())).thenThrow(RuntimeException("smtp fora"))
         service.avisar(contrato(TipoFrete.INDEFINIDO, 0.0))
+    }
+
+    @Test
+    fun `usuarios tecnicos padrao sao o de integracao e o manager, sempre com o de integracao`() {
+        assertEquals(listOf("INTEGRACAO", "MANAGER"), service.usuariosTecnicos)
+        val configurado = AvisoTipoFreteContratoService(vendedores, mail, odbc,
+            SapEnvrioment("http://sl", "integracao", "x", "BASE"), " manager, Secador.SN ,,integracao ")
+        assertEquals(listOf("INTEGRACAO", "MANAGER", "SECADOR.SN"), configurado.usuariosTecnicos)
+        val vazio = AvisoTipoFreteContratoService(vendedores, mail, odbc,
+            SapEnvrioment("http://sl", "integracao", "x", "BASE"), "")
+        assertEquals(listOf("INTEGRACAO"), vazio.usuariosTecnicos)
+    }
+
+    @Test
+    fun `usuarios tecnicos viram um bind por usuario, nunca texto na query`() {
+        val malicioso = AvisoTipoFreteContratoService(vendedores, mail, odbc,
+            SapEnvrioment("http://sl", "integracao", "x", "BASE"), "x') OR 1=1 OR ('")
+        val (sql, params) = malicioso.consultaUltimoUsuarioHumano(79769)
+        assertTrue(sql.contains("NOT IN (:usuarioTecnico0, :usuarioTecnico1)"), sql)
+        assertFalse(sql.contains("OR 1=1"))
+        assertFalse(sql.contains(":usuariosTecnicos"))
+        assertEquals(mapOf("pedido" to 79769, "usuarioTecnico0" to "INTEGRACAO", "usuarioTecnico1" to "X') OR 1=1 OR ('"), params)
+    }
+
+    @Test
+    fun `historico do pedido compara ObjType como texto`() {
+        val (sql, _) = service.consultaUltimoUsuarioHumano(79769)
+        assertTrue(sql.contains("historico.\"ObjType\" = '17'"), sql)
+        assertFalse(sql.contains("--"))
     }
 }

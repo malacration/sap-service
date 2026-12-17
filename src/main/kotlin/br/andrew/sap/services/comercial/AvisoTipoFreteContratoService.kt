@@ -12,6 +12,7 @@ import br.andrew.sap.services.integracao.MyMailMessage
 import br.andrew.sap.services.odbc.OdbcClient
 import br.andrew.sap.services.odbc.SqlResource
 import org.slf4j.LoggerFactory
+import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Service
 
 /** Quem recebe o aviso: [para] e o destinatario principal, [copia] vai em CC. */
@@ -34,8 +35,20 @@ class AvisoTipoFreteContratoService(
     private val mail: MailService,
     private val odbc: OdbcClient,
     private val env: SapEnvrioment,
+    /**
+     * USER_CODEs (separados por virgula) que nao sao pessoa e nunca recebem o aviso. O usuario do
+     * Service Layer (sap.service.layer.user) entra sempre, configurado ou nao. Candidato a incluir,
+     * a confirmar com o negocio: SECADOR.SN (USERID 161 em producao).
+     */
+    @Value("\${venda-futura.aviso.usuarios-tecnicos:manager}") usuariosTecnicosConfigurados: String = "manager",
 ) {
     private val log = LoggerFactory.getLogger(AvisoTipoFreteContratoService::class.java)
+
+    /** Em maiusculas, sem repeticao, com o usuario de integracao primeiro. */
+    internal val usuariosTecnicos: List<String> = (listOf(env.user) + usuariosTecnicosConfigurados.split(","))
+        .map { it.trim().uppercase() }
+        .filter { it.isNotEmpty() }
+        .distinct()
 
     /**
      * saveOnly devolve o contrato ja existente quando o fechamento do pedido falhou, e o schedule
@@ -93,13 +106,22 @@ class AvisoTipoFreteContratoService(
 
     /** Falha na consulta conta como "ninguem encontrado": o aviso ainda sai para o vendedor. */
     private fun emailDoUltimoUsuarioHumano(pedido: Int): EmailAdrres? = try {
-        odbc.consultar(
-            SqlResource.carregar("odbc/pedido-ultimo-usuario-humano.sql"),
-            mapOf("pedido" to pedido, "usuarioIntegracao" to env.user), 1
-        ).rows.firstOrNull()?.get("Email")?.toString().paraEmail()
+        val (sql, params) = consultaUltimoUsuarioHumano(pedido)
+        odbc.consultar(sql, params, 1).rows.firstOrNull()?.get("Email")?.toString().paraEmail()
     } catch (e: Exception) {
         log.warn("Falha ao buscar o ultimo usuario do pedido {}: {}", pedido, e.message)
         null
+    }
+
+    /**
+     * O sap-odbc so liga valor escalar, entao a lista vira um bind por usuario. Os nomes dos binds sao
+     * gerados aqui (usuarioTecnico0, 1...); o USER_CODE vai so como valor, nunca no texto da query.
+     */
+    internal fun consultaUltimoUsuarioHumano(pedido: Int): Pair<String, Map<String, Any?>> {
+        val binds = usuariosTecnicos.indices.map { "usuarioTecnico$it" }
+        val sql = SqlResource.carregar("odbc/pedido-ultimo-usuario-humano.sql")
+            .replace(":usuariosTecnicos", binds.joinToString(", ") { ":$it" })
+        return sql to (mapOf<String, Any?>("pedido" to pedido) + binds.zip(usuariosTecnicos))
     }
 
     private fun emailDoVendedor(codigo: Int): EmailAdrres? = try {

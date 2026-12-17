@@ -37,6 +37,9 @@ venda-futura.conta-ganho-spread=
 # "Hoje" do negocio (Rovema, RO) para datas da liberacao por codigo (ex.: novo vencimento nao pode
 # ser passado). O servidor roda em UTC; depois das 20h em Porto Velho o UTC ja e amanha.
 venda-futura.zona-negocio=America/Porto_Velho
+# Aviso de Incoterms x frete: USER_CODEs que nao sao pessoa e nunca recebem o aviso, separados por
+# virgula. O sap.service.layer.user entra sempre. Candidato a confirmar com o negocio: SECADOR.SN.
+venda-futura.aviso.usuarios-tecnicos=manager
 
 # ----- Autenticacao via Keycloak (toggle) -----
 # Quando habilitado, o backend passa a aceitar tokens do Keycloak (RS256, via
