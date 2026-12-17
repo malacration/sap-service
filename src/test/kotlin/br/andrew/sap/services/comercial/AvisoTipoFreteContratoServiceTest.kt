@@ -183,6 +183,17 @@ class AvisoTipoFreteContratoServiceTest {
     }
 
     @Test
+    fun `lista vazia de usuarios tecnicos nunca gera NOT IN vazio`() {
+        val semNenhum = AvisoTipoFreteContratoService(vendedores, mail, odbc,
+            SapEnvrioment("http://sl", "  ", "x", "BASE"), " , ")
+        assertTrue(semNenhum.usuariosTecnicos.isEmpty())
+        val (sql, params) = semNenhum.consultaUltimoUsuarioHumano(79769)
+        assertTrue(sql.contains("NOT IN (:usuarioTecnico0)"), sql)
+        assertFalse(Regex("NOT IN \\(\\s*\\)").containsMatchIn(sql), sql)
+        assertEquals(mapOf("pedido" to 79769, "usuarioTecnico0" to ""), params)
+    }
+
+    @Test
     fun `historico do pedido compara ObjType como texto`() {
         val (sql, _) = service.consultaUltimoUsuarioHumano(79769)
         assertTrue(sql.contains("historico.\"ObjType\" = '17'"), sql)

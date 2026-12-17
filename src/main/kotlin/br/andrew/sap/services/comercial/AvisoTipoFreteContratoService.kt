@@ -143,12 +143,17 @@ class AvisoTipoFreteContratoService(
     /**
      * O sap-odbc so liga valor escalar, entao a lista vira um bind por usuario. Os nomes dos binds sao
      * gerados aqui (usuarioTecnico0, 1...); o USER_CODE vai so como valor, nunca no texto da query.
+     *
+     * Lista vazia (sap.service.layer.user e a propriedade em branco) viraria NOT IN (), SQL invalido, e a
+     * falha cairia em "ninguem encontrado". Vai entao um bind so, com texto vazio: nenhum USER_CODE e vazio,
+     * entao ninguem e excluido, e a query continua a mesma.
      */
     internal fun consultaUltimoUsuarioHumano(pedido: Int): Pair<String, Map<String, Any?>> {
-        val binds = usuariosTecnicos.indices.map { "usuarioTecnico$it" }
+        val valores = usuariosTecnicos.ifEmpty { listOf("") }
+        val binds = valores.indices.map { "usuarioTecnico$it" }
         val sql = SqlResource.carregar("odbc/pedido-ultimo-usuario-humano.sql")
             .replace(":usuariosTecnicos", binds.joinToString(", ") { ":$it" })
-        return sql to (mapOf<String, Any?>("pedido" to pedido) + binds.zip(usuariosTecnicos))
+        return sql to (mapOf<String, Any?>("pedido" to pedido) + binds.zip(valores))
     }
 
     private fun emailDoVendedor(codigo: Int): EmailAdrres? = try {
