@@ -130,6 +130,10 @@ class TrocaContratoService(
     private val log = LoggerFactory.getLogger(TrocaContratoService::class.java)
     internal var clock: Clock = Clock.systemDefaultZone()
 
+    /** Historico do contrato (@AR_CF_EVENTO): uma chamada, so depois do batch confirmado pelo SAP. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    var historico: br.andrew.sap.services.rastreio.HistoricoContratoService? = null
+
     fun previa(pedido: PedidoTroca, solicitante: Solicitante): PreviaTroca = planejar(pedido, solicitante).previa
 
     fun executar(pedido: PedidoTroca, solicitante: Solicitante): List<BatchResponse> {
@@ -147,7 +151,7 @@ class TrocaContratoService(
                 verificar()
                 log.info("Enviando ao sap a troca do contrato {} (frete {} -> {}, diferenca {})",
                     id, plano.previa.freteAtual, plano.previa.freteNovo, plano.previa.diferencaTotal)
-                batchService.run(batch)
+                batchService.run(batch).also { historico?.registrarTroca(plano.previa, pedido, it) }
             }
         }
     }

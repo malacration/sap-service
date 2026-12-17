@@ -178,6 +178,20 @@ class HistoricoContratoServiceTest {
     }
 }
 
+class HistoricoTrocaDetalheTest {
+    @Test
+    fun `detalhe da troca lista o que sai e o que entra`() {
+        val pedido = br.andrew.sap.model.self.vendafutura.PedidoTroca("658",
+            listOf(br.andrew.sap.model.self.vendafutura.ItemTroca("A", 10.0, 52.91)),
+            listOf(br.andrew.sap.model.sap.documents.base.Product("B", "1e1", "53.0"),
+                br.andrew.sap.model.sap.documents.base.Product("C", "2,5", "53.0")))
+        org.junit.jupiter.api.Assertions.assertEquals("Sai: A 10; entra: B 10, C 2.5", HistoricoContratoService.detalheTroca(pedido))
+        org.junit.jupiter.api.Assertions.assertEquals("entra: B 10",
+            HistoricoContratoService.detalheTroca(br.andrew.sap.model.self.vendafutura.PedidoTroca("658", listOf(),
+                listOf(br.andrew.sap.model.sap.documents.base.Product("B", "10.0", "53.0")))))
+    }
+}
+
 class HistoricoContratoAcessoTest {
     private val contrato = Contrato(1, "C1", mutableListOf(Item("A", "", 1.0, 1.0, 1.0, 0.0, 0.0, "SC")), 45, "X", 2)
 

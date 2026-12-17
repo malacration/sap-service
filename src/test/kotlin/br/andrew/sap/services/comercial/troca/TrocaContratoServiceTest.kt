@@ -773,6 +773,47 @@ class TrocaContratoServiceTest {
     }
 
     @Test
+    fun `troca confirmada vai para o historico com o frete, o adiantamento devolvido e o emitido`() {
+        val historico = br.andrew.sap.services.rastreio.HistoricoDeTeste()
+        service.historico = historico.service
+        carrega(contrato(qtd = 30.0, frete = 180.0))
+        whenever(classificacao.classificar(658)).doReturn(listOf(boleto(2, "1767.30", "20270105")))
+        documentos(2)
+        whenever(batch.run(any<BatchList>())).doReturn(listOf(
+            br.andrew.sap.services.batch.BatchResponse(204, null, true),
+            br.andrew.sap.services.batch.BatchResponse(204, null, true),
+            br.andrew.sap.services.batch.BatchResponse(201, """{"DocObjectCode":"oCreditNotes","DocEntry":40,"DocNum":4}""", true),
+            br.andrew.sap.services.batch.BatchResponse(201,
+                """{"DocObjectCode":"oDownPayments","DocEntry":900,"DocNum":77,"DocTotal":1178.20}""", true)))
+
+        service.executar(confirmado(PedidoTroca("658", listOf(ItemTroca("A", 10.0, 52.91)), listOf())), vendedor)
+
+        val linhas = historico.linhas()
+        assertEquals(listOf("TROCA", "ADIANTAMENTO_DEVOLVIDO", "SALDO_EMITIDO"), linhas.map { it.U_Tipo })
+        val troca = linhas[0]
+        assertEquals(658, troca.U_Contrato)
+        assertEquals(-589.10, troca.U_Valor)
+        assertEquals(180.0, troca.U_FreteAntes)
+        assertEquals(120.0, troca.U_FreteDepois)
+        assertTrue(troca.U_Detalhe!!.contains("Sai: A 10"), troca.U_Detalhe)
+        assertEquals("ADIANTAMENTO_DEVOLVIDO-ODPI-2", linhas[1].Code)
+        assertEquals(1767.30, linhas[1].U_Valor)
+        assertEquals("SALDO_EMITIDO-ODPI-900", linhas[2].Code)
+        assertEquals(77, linhas[2].U_DocNum)
+    }
+
+    @Test
+    fun `troca recusada pela previa divergente ou pelo SAP nao vai para o historico`() {
+        val historico = br.andrew.sap.services.rastreio.HistoricoDeTeste()
+        service.historico = historico.service
+        carrega(contrato())
+        assertThrows<PreviaDivergenteException> { service.executar(PedidoTroca("658", listOf(), listOf(produto(10.0))), vendedor) }
+        whenever(batch.run(any<BatchList>())).thenThrow(RuntimeException("SAP recusou"))
+        assertThrows<RuntimeException> { service.executar(confirmado(PedidoTroca("658", listOf(), listOf(produto(10.0)))), vendedor) }
+        assertTrue(historico.linhas().isEmpty())
+    }
+
+    @Test
     fun `frete da tabela mudou entre a previa e a confirmacao - 409 com a previa nova, nada gravado nem reservado`() {
         carrega(contrato())
         val n = nonce(RegraLiberacaoContrato.DESCONTO_CONTRATO)

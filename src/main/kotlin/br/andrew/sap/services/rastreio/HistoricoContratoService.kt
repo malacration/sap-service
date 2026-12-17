@@ -6,10 +6,12 @@ import br.andrew.sap.infrastructure.odata.Predicate
 import br.andrew.sap.model.authentication.IdentidadePortal
 import br.andrew.sap.model.self.vendafutura.DocumentoEvento
 import br.andrew.sap.model.self.vendafutura.EventoContrato
+import br.andrew.sap.model.self.vendafutura.PedidoTroca
 import br.andrew.sap.model.self.vendafutura.TipoEventoContrato
 import br.andrew.sap.model.sistema.SapEnvrioment
 import br.andrew.sap.services.abstracts.EntitiesService
 import br.andrew.sap.services.batch.BatchResponse
+import br.andrew.sap.services.comercial.troca.PreviaTroca
 import br.andrew.sap.infrastructure.json.JacksonMappers
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
@@ -93,6 +95,32 @@ class HistoricoContratoService(private val eventos: EventoContratoService) {
         }
     }
 
+    /**
+     * Troca de produtos ja gravada (o $batch voltou sem erro): TROCA com a diferenca e o frete antes/depois,
+     * ADIANTAMENTO_DEVOLVIDO para cada adiantamento que a previa confirmada devolvia e SALDO_EMITIDO para
+     * cada adiantamento que o SAP criou no batch.
+     */
+    fun registrarTroca(previa: PreviaTroca, pedido: PedidoTroca, respostas: List<BatchResponse>?) {
+        try {
+            val contrato = previa.contrato
+            registrar(contrato, TipoEventoContrato.TROCA, valor = previa.diferencaTotal, detalhe = detalheTroca(pedido),
+                freteAntes = previa.freteAtual, freteDepois = previa.freteNovo)
+            previa.boletosCancelar.filter { it.docEntry != null }.forEach {
+                registrar(contrato, TipoEventoContrato.ADIANTAMENTO_DEVOLVIDO, DocumentoEvento("ODPI", it.docEntry, it.docNum),
+                    valor = it.valor, detalhe = "Devolvido pela troca de produtos")
+            }
+            (respostas ?: listOf()).filter { it.success && !it.body.isNullOrBlank() }
+                .mapNotNull { runCatching { leitor.readValue(it.body, NotaGerada::class.java) }.getOrNull() }
+                .filter { it.DocObjectCode == "oDownPayments" && it.DocEntry != null }
+                .forEach {
+                    registrar(contrato, TipoEventoContrato.SALDO_EMITIDO, DocumentoEvento("ODPI", it.DocEntry, it.DocNum),
+                        valor = it.DocTotal, detalhe = "Emitido pela troca de produtos")
+                }
+        } catch (e: Exception) {
+            logger.error("Historico do contrato {}: troca nao registrada", previa.contrato, e)
+        }
+    }
+
     fun listar(contrato: Int): List<EventoContrato> =
         eventos.getAll(EventoContrato::class.java, Filter(Predicate("U_Contrato", contrato, Condicao.EQUAL)))
             .sortedWith(compareBy({ it.U_Data }, { it.U_Hora }, { it.Code }))
@@ -159,6 +187,16 @@ class HistoricoContratoService(private val eventos: EventoContratoService) {
         internal fun codigo(tipo: TipoEventoContrato, documento: DocumentoEvento?, chave: String?): String {
             val fixo = chave ?: documento?.docEntry?.let { "${tipo.name}-${documento.tipo}-$it" }
             return (fixo ?: UUID.randomUUID().toString().replace("-", "")).take(50)
+        }
+
+        /** "Sai: A 10; entra: B 10" (codigo e quantidade de cada item do pedido de troca). */
+        internal fun detalheTroca(pedido: PedidoTroca): String {
+            fun qtd(v: Any?): String = runCatching { BigDecimal(v.toString().trim().replace(',', '.')).stripTrailingZeros().toPlainString() }
+                .getOrDefault(v.toString())
+            val sai = pedido.itemSaida.joinToString(", ") { "${it.itemCode} ${qtd(it.quantidade)}" }
+            val entra = pedido.itemRecebido.joinToString(", ") { "${it.ItemCode} ${qtd(it.Quantity)}" }
+            return listOfNotNull(sai.ifEmpty { null }?.let { "Sai: $it" }, entra.ifEmpty { null }?.let { "entra: $it" })
+                .joinToString("; ")
         }
 
         /** O SAP recusa Code repetido com -2035 ("This entry already exists..."). */
