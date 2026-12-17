@@ -68,7 +68,9 @@ object SigiloUsuarioPortal {
         return Autorizacao(original.U_tipoDocumento, original.U_motivo, original.U_cardCode, limparTexto(original.U_payload)).also {
             it.Code = original.Code; it.Name = original.Name; it.U_cardName = original.U_cardName
             it.U_valor = original.U_valor; it.U_status = original.U_status
-            it.U_solicitante = original.U_solicitante?.let { seguro }; it.U_autorizador = original.U_autorizador
+            it.U_solicitante = original.U_solicitante?.let { seguro }
+            // Approval stores only the login, with no reliable display-name identity to resolve.
+            it.U_autorizador = original.U_autorizador?.let { IdentidadePortal.nomeNeutro(null, null) }
             it.U_observacao = original.U_observacao; it.U_docEntryCriado = original.U_docEntryCriado
             it.U_offline_id = original.U_offline_id
         }
