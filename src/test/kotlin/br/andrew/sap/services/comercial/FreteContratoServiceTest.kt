@@ -254,4 +254,24 @@ class FreteContratoServiceTest {
         comRegioes()
         assertTrue(assertThrows<Exception> { service.freteUnitario(2, 36, 416.0) }.message!!.contains("filial 2"))
     }
+
+    @Test
+    fun `local para exibicao usa a regiao vigente e o nome da localidade, e cadastro faltando vira nulo`() {
+        comRegioes(regiao("VIGENTE").also { it.U_NomeRegiao = "Regiao Norte" })
+        whenever(localidadeService.getById("'20'")).doReturn(OData(linkedMapOf("value" to
+            OData().mapper.writeValueAsString(br.andrew.sap.model.sap.cadastro.Localidade("20", "Porto Velho")))))
+
+        assertEquals(br.andrew.sap.services.comercial.troca.LocalFrete("VIGENTE", "Regiao Norte", 20, "Porto Velho"),
+            service.localParaExibicao(2, 20))
+
+        whenever(localidadeService.getById(any<String>())).doThrow(RuntimeException("sem nome"))
+        assertEquals(br.andrew.sap.services.comercial.troca.LocalFrete(null, null, 20, null), service.localParaExibicao(9, 20))
+        assertEquals(br.andrew.sap.services.comercial.troca.LocalFrete("VIGENTE", "Regiao Norte", null, null), service.localParaExibicao(2, null))
+    }
+
+    @Test
+    fun `frete unitario leva o nome da regiao para a tela`() {
+        comRegioes(regiao("VIGENTE").also { it.U_NomeRegiao = " " ; it.Name = "Regiao Sul" })
+        assertEquals("Regiao Sul", service.freteUnitario(2, 20, 5.0).regiaoNome)
+    }
 }

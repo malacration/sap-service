@@ -16,9 +16,26 @@ data class FreteTabela(
     val minimoEntrega: Int?,
     /** Nulo = quantidade de referencia abaixo do minimo de entrega da regiao. */
     val porUnidade: BigDecimal?,
+    /** So exibicao (U_NomeRegiao, senao Name). */
+    val regiaoNome: String? = null,
 ) {
     val abaixoDoMinimo: Boolean get() = porUnidade == null
 }
+
+/**
+ * Onde o frete foi calculado, para a tela da troca. Com quantidade adicionada pela tabela: a regiao e
+ * a localidade da propria consulta. Sem consulta (remocao, quantidade liquida zero, frete digitado):
+ * a regiao vigente da filial e a localidade gravada no contrato, so como referencia. Nomes podem
+ * vir nulos (cadastro faltando).
+ */
+data class LocalFrete(
+    val regiao: String?,
+    val regiaoNome: String?,
+    val localidade: Int?,
+    val localidadeNome: String?,
+    /** A tabela de frete foi consultada com esta regiao e localidade. */
+    val usadoNaTabela: Boolean = false,
+)
 
 enum class BaseFrete {
     /** Frete residual por unidade do contrato: (frete - faturado) / (quantidade - faturada). */

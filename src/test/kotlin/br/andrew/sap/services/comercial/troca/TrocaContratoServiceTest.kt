@@ -709,4 +709,43 @@ class TrocaContratoServiceTest {
         assertTrue(soRemove.itemRecebido.isEmpty())
         assertTrue(mapper.readValue("""{"docEntry":"658","itemRecebido":[]}""", PedidoTroca::class.java).itemSaida.isEmpty())
     }
+
+    @Test
+    fun `previa mostra a regiao e a localidade da tabela quando a quantidade adicionada consulta o frete`() {
+        carrega(contrato())
+        whenever(freteService.nomeLocalidade(36)).doReturn("Porto Velho")
+
+        val previa = service.previa(PedidoTroca("658", listOf(), listOf(produto(10.0))), vendedor)
+
+        assertEquals(LocalFrete("FABRICA", null, 36, "Porto Velho", usadoNaTabela = true), previa.localFrete)
+        verify(freteService, never()).localParaExibicao(anyOrNull(), anyOrNull())
+    }
+
+    @Test
+    fun `so remover mostra a regiao vigente e a localidade do contrato sem consultar a tabela`() {
+        carrega(contrato(qtd = 30.0, frete = 180.0))
+        whenever(freteService.localParaExibicao(2, 36)).doReturn(LocalFrete("R1", "Regiao Norte", 36, "Porto Velho"))
+
+        val previa = service.previa(PedidoTroca("658", listOf(ItemTroca("A", 10.0, 52.91)), listOf()), vendedor)
+
+        assertEquals(LocalFrete("R1", "Regiao Norte", 36, "Porto Velho"), previa.localFrete)
+        verify(freteService, never()).freteUnitario(any(), any(), any())
+    }
+
+    @Test
+    fun `falha ao descrever o local do frete nao derruba a previa`() {
+        carrega(contrato(qtd = 30.0, frete = 180.0))
+        whenever(freteService.localParaExibicao(anyOrNull(), anyOrNull())).thenThrow(RuntimeException("SL fora"))
+
+        val previa = service.previa(PedidoTroca("658", listOf(ItemTroca("A", 10.0, 52.91)), listOf()), vendedor)
+
+        assertNull(previa.localFrete)
+        assertTrue(previa.erros.isEmpty(), previa.erros.toString())
+    }
+
+    @Test
+    fun `retirada nao mostra local de frete`() {
+        carrega(contrato(frete = 0.0, tipo = "RETIRADA"))
+        assertNull(service.previa(PedidoTroca("658", listOf(), listOf(produto(10.0))), vendedor).localFrete)
+    }
 }

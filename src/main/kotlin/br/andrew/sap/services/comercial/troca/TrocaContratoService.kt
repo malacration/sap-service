@@ -81,6 +81,8 @@ data class PreviaTroca(
     val liberacoesFaltantes: List<String>,
     val erros: List<String>,
     val avisos: List<String>,
+    /** Regiao e localidade do frete (so contrato de entrega). */
+    val localFrete: LocalFrete? = null,
 ) {
     val podeConfirmar: Boolean get() = erros.isEmpty() && liberacoesFaltantes.isEmpty()
 }
@@ -262,6 +264,7 @@ class TrocaContratoService(
             liberacoesFaltantes = faltantes.map { it.name }.sorted(),
             erros = erros.distinct(),
             avisos = avisos.distinct(),
+            localFrete = if (tipo == TipoFrete.ENTREGA) localFrete(contrato, frete.adicionado?.tabela) else null,
         )
         val batch = if (previa.podeConfirmar) BatchList().also { b ->
             b.add(BatchMethod.PUT, contrato, contratoService)
@@ -419,6 +422,17 @@ class TrocaContratoService(
         }
         contrato.U_tipoFrete = tipo.name
         return tipo
+    }
+
+    /** So exibicao: falha de cadastro nao derruba a previa (o calculo ja validou o que precisava). */
+    private fun localFrete(contrato: Contrato, tabela: FreteTabela?): LocalFrete? = try {
+        if (tabela != null)
+            LocalFrete(tabela.regiao, tabela.regiaoNome, tabela.localidade,
+                freteContratoService.nomeLocalidade(tabela.localidade), usadoNaTabela = true)
+        else freteContratoService.localParaExibicao(contrato.U_filial, contrato.U_Localidade)
+    } catch (e: Exception) {
+        log.warn("Contrato {}: nao foi possivel descrever regiao/localidade do frete: {}", contrato.DocEntry, e.message)
+        null
     }
 
     /**

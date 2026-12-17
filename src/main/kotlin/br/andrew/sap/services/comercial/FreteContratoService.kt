@@ -8,6 +8,7 @@ import br.andrew.sap.services.cadastro.BusinessPartnersService
 import br.andrew.sap.services.logistica.LocalidadeService
 import br.andrew.sap.services.logistica.RegiaoService
 import br.andrew.sap.services.comercial.troca.FreteTabela
+import br.andrew.sap.services.comercial.troca.LocalFrete
 import org.springframework.stereotype.Service
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -82,13 +83,30 @@ class FreteContratoService(
         val minimo = regiao.quantidadeMinimaEntrega()
         val custo = regiao.U_CustoTransporte ?: 0.0
         if(minimo != null && quantidadeReferencia < minimo)
-            return FreteTabela(regiao.Code, codLocalidade, distancia, null, null, custo, quantidadeReferencia, minimo, null)
+            return FreteTabela(regiao.Code, codLocalidade, distancia, null, null, custo, quantidadeReferencia, minimo, null, regiao.nomeExibicao())
         val faixa = regiao.encontraFaixa(quantidadeReferencia)
             ?: throw Exception("A regiao ${regiao.Code} nao tem faixa de preco que cubra $quantidadeReferencia unidades")
         val valorKm = faixa.U_ValorKm
             ?: throw Exception("A faixa de ${faixa.U_QtdeAte} unidades da regiao ${regiao.Code} esta sem valor por km")
         val porUnidade = BigDecimal(((distancia / 100.0) * valorKm + custo).toString()).setScale(4, RoundingMode.HALF_UP)
-        return FreteTabela(regiao.Code, codLocalidade, distancia, faixa.U_QtdeAte, valorKm, custo, quantidadeReferencia, minimo, porUnidade)
+        return FreteTabela(regiao.Code, codLocalidade, distancia, faixa.U_QtdeAte, valorKm, custo, quantidadeReferencia, minimo, porUnidade, regiao.nomeExibicao())
+    }
+
+    private fun Regiao.nomeExibicao(): String? = U_NomeRegiao?.takeIf { it.isNotBlank() } ?: Name?.takeIf { it.isNotBlank() }
+
+    /**
+     * Regiao e localidade so para exibir (previa da troca): regiao vigente da filial e nome da
+     * localidade. Melhor esforco: cadastro faltando vira nulo, nunca erro.
+     */
+    fun localParaExibicao(filial: Int?, codLocalidade: Int?): LocalFrete {
+        val regiao = try { regiaoVigente(filial) } catch (e: Exception) { null }
+        return LocalFrete(regiao?.Code, regiao?.nomeExibicao(), codLocalidade, codLocalidade?.let { nomeLocalidade(it) })
+    }
+
+    fun nomeLocalidade(codLocalidade: Int): String? = try {
+        localidadeService.getById("'$codLocalidade'").tryGetValue<Localidade>().Name?.takeIf { it.isNotBlank() }
+    } catch (e: Exception) {
+        null
     }
 
     /**
@@ -136,11 +154,7 @@ class FreteContratoService(
      * erro de verdade - por isso o catch amplo.
      */
     fun descreve(codLocalidade: Int): String {
-        val nome = try {
-            localidadeService.getById("'$codLocalidade'").tryGetValue<Localidade>().Name
-        } catch (e: Exception) {
-            null
-        }
-        return if(nome.isNullOrBlank()) "$codLocalidade" else "$codLocalidade - $nome"
+        val nome = nomeLocalidade(codLocalidade)
+        return if(nome == null) "$codLocalidade" else "$codLocalidade - $nome"
     }
 }
