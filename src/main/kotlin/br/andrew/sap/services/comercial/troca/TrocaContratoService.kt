@@ -321,7 +321,8 @@ class TrocaContratoService(
      * pagamento a partir de hoje. O complemento nunca exige liberacao de inadimplencia nem leva
      * U_vencimento_original: divida real do contrato ja exige a liberacao pelo titulo vencido.
      * Diferenca negativa: devolve boletos em aberto SEM pagamento (classe ABERTO) ate cobrir o
-     * abatimento e emite o residual. Boleto pago ou parcialmente pago nunca e devolvido pela troca.
+     * abatimento e emite o residual, com o U_vencimento_original mais antigo dos devolvidos (renegociacao
+     * anterior) ou o vencimento deles quando a troca precisa de nova data. Boleto pago ou parcialmente pago nunca e devolvido pela troca.
      * Contrato sem boleto valido nao gera nem devolve nada: o saldo sai em "Emitir boletos".
      */
     private fun planejaBoletos(contrato: Contrato, diferenca: BigDecimal, inadimplencia: Liberacao?,
@@ -396,11 +397,23 @@ class TrocaContratoService(
         }
         val residual = acumulado.subtract(abatimento).setScale(2, RoundingMode.HALF_UP)
         if (residual >= CENTAVO) {
-            val original = escolhidos.minOf { data(it.DocDueDate) }
-            val venc = vencimento(original, hoje, inadimplencia, regras, erros, avisos, detalhes) ?: run {
-                previaEmitir += BoletoTroca(null, null, residual, null, original.toString())
+            // vencimento em vigor decide se precisa de liberacao/nova data (a troca nunca renova)
+            val vigente = escolhidos.minOf { data(it.DocDueDate) }
+            // adiantamento ja renegociado (troca anterior com liberacao) guarda o vencimento vencido de verdade:
+            // o boleto novo leva o mais antigo, senao a inadimplencia (IFNULL(U_vencimento_original, DueDate))
+            // deixaria de ver a divida na segunda troca
+            val renegociado = escolhidos.mapNotNull { b ->
+                documentos[b.DocEntry]?.U_vencimento_original?.takeIf { it.isNotBlank() }?.let { data(it) }
+            }.minOrNull()
+            val decidido = vencimento(vigente, hoje, inadimplencia, regras, erros, avisos, detalhes) ?: run {
+                previaEmitir += BoletoTroca(null, null, residual, null, listOfNotNull(renegociado, vigente).min().toString())
                 return
             }
+            val original = if (renegociado != null) escolhidos.minOf { b ->
+                documentos[b.DocEntry]?.U_vencimento_original?.takeIf { it.isNotBlank() }?.let { data(it) }
+                    ?: data(b.DocDueDate)
+            } else decidido.original
+            val venc = decidido.copy(original = original)
             emitir += novoBoleto(contrato, residual, venc)
             previaEmitir += BoletoTroca(null, null, residual, venc.data.toString(), venc.original?.toString())
         }

@@ -995,4 +995,70 @@ class TrocaContratoServiceTest {
         assertEquals("2027-01-20", erro.previa.boletosCancelar.single().vencimento)
         verify(batch, never()).run(any<BatchList>())
     }
+
+    /** Adiantamentos do contrato com o U_vencimento_original que uma troca anterior gravou (nulo = nunca renegociado). */
+    private fun documentosRenegociados(vararg docs: Pair<Int, String?>) {
+        whenever(adiantamentos.getByContratoVendaFutura(any(), any())).doReturn(docs.map { (id, original) ->
+            Document("C0001", "2027-01-01", listOf(), "2").also { it.docEntry = id; it.U_vencimento_original = original }
+        })
+    }
+
+    @Test
+    fun `segunda troca depois de renegociar mantem o vencimento original vencido no residual`() {
+        carrega(contrato(qtd = 30.0, frete = 180.0))
+        // a primeira troca renegociou o boleto de 06/12 para 15/01 com liberacao
+        whenever(classificacao.classificar(658)).doReturn(listOf(boleto(2, "1767.30", "20270115")))
+        documentosRenegociados(2 to "2026-12-06T00:00:00Z")
+        val pedido = PedidoTroca("658", listOf(ItemTroca("A", 10.0, 52.91)), listOf())
+
+        val previa = service.previa(pedido, vendedor)
+
+        assertTrue(previa.podeConfirmar, previa.toString())
+        assertTrue(previa.liberacoesNecessarias.isEmpty(), "15/01 ainda vale: a troca nao pede nova data")
+        assertEquals("2027-01-15", previa.boletosEmitir.single().vencimento)
+        assertEquals("2026-12-06", previa.boletosEmitir.single().vencimentoOriginal)
+
+        service.executar(confirmado(pedido), vendedor)
+        val emitido = gravado().last().payload as Document
+        assertEquals("2026-12-06", emitido.U_vencimento_original)
+    }
+
+    @Test
+    fun `renegociado e vencido de novo - nova data da liberacao e o original mais antigo, nao o renegociado`() {
+        carrega(contrato(qtd = 30.0, frete = 180.0))
+        whenever(classificacao.classificar(658)).doReturn(listOf(boleto(2, "1767.30", "20261210")))
+        documentosRenegociados(2 to "2026-12-06")
+        val n = nonce(RegraLiberacaoContrato.INADIMPLENCIA_CONTRATO, LocalDate.of(2027, 2, 1))
+
+        val previa = service.previa(PedidoTroca("658", listOf(ItemTroca("A", 10.0, 52.91)), listOf(), liberacoes = listOf(n)), vendedor)
+
+        assertTrue(previa.podeConfirmar, previa.toString())
+        assertEquals("2027-02-01", previa.boletosEmitir.single().vencimento)
+        assertEquals("2026-12-06", previa.boletosEmitir.single().vencimentoOriginal)
+    }
+
+    @Test
+    fun `varios devolvidos - o original mais antigo entre renegociados e vencimentos`() {
+        carrega(contrato(qtd = 30.0, frete = 180.0))
+        whenever(classificacao.classificar(658)).doReturn(listOf(boleto(2, "300.00", "20270120"), boleto(3, "400.00", "20270115")))
+        documentosRenegociados(2 to null, 3 to "2026-11-20")
+
+        val previa = service.previa(PedidoTroca("658", listOf(ItemTroca("A", 10.0, 52.91)), listOf()), vendedor)
+
+        assertTrue(previa.podeConfirmar, previa.toString())
+        assertEquals("2027-01-15", previa.boletosEmitir.single().vencimento)
+        assertEquals("2026-11-20", previa.boletosEmitir.single().vencimentoOriginal)
+    }
+
+    @Test
+    fun `sem renegociacao anterior o residual continua sem vencimento original`() {
+        carrega(contrato(qtd = 30.0, frete = 180.0))
+        whenever(classificacao.classificar(658)).doReturn(listOf(boleto(2, "1767.30", "20270115")))
+        documentosRenegociados(2 to null)
+
+        val previa = service.previa(PedidoTroca("658", listOf(ItemTroca("A", 10.0, 52.91)), listOf()), vendedor)
+
+        assertEquals("2027-01-15", previa.boletosEmitir.single().vencimento)
+        assertNull(previa.boletosEmitir.single().vencimentoOriginal)
+    }
 }
