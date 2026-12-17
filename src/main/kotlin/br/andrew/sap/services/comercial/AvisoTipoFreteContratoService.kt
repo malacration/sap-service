@@ -12,6 +12,11 @@ import br.andrew.sap.services.integracao.MyMailMessage
 import br.andrew.sap.services.odbc.OdbcClient
 import br.andrew.sap.services.odbc.SqlResource
 import org.slf4j.LoggerFactory
+import br.andrew.sap.services.documents.OrdersService
+import br.andrew.sap.services.rastreio.CamposPortal
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Service
 
@@ -43,6 +48,10 @@ class AvisoTipoFreteContratoService(
     @Value("\${venda-futura.aviso.usuarios-tecnicos:manager}") usuariosTecnicosConfigurados: String = "manager",
 ) {
     private val log = LoggerFactory.getLogger(AvisoTipoFreteContratoService::class.java)
+
+    /** Le o U_portal_alterado_* do pedido. Opcional so para os testes que montam o servico na mao. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    var pedidos: OrdersService? = null
 
     /** Em maiusculas, sem repeticao, com o usuario de integracao primeiro. */
     internal val usuariosTecnicos: List<String> = (listOf(env.user) + usuariosTecnicosConfigurados.split(","))
@@ -94,22 +103,40 @@ class AvisoTipoFreteContratoService(
         """.trimMargin()
 
     /**
-     * Em ordem: a ultima pessoa que gravou o pedido no SAP (vendedor em copia); sem ela ou sem e-mail
-     * valido no cadastro dela, o vendedor do contrato; sem nenhum dos dois, null (so log).
+     * Em ordem: quem alterou o pedido por ultimo - pelo portal (U_portal_alterado_*, gravado pelo CarimboPortal)
+     * ou direto no SAP (ultima versao de uma pessoa), o mais recente dos dois -, depois o outro, com o vendedor
+     * em copia; sem nenhum deles com e-mail valido, o vendedor do contrato; sem nada, null (so log).
      */
     internal fun resolverDestinatarioAviso(contrato: Contrato): DestinatarioAviso? {
         val vendedor = emailDoVendedor(contrato.U_vendedor)
-        val usuario = emailDoUltimoUsuarioHumano(contrato.U_orderDocEntry)
+        val usuario = listOfNotNull(ultimoAlteradorPortal(contrato.U_orderDocEntry), ultimoUsuarioHumano(contrato.U_orderDocEntry))
+            // sem hora conhecida fica por ultimo; empate ou nenhuma hora mantem a ordem acima
+            .sortedByDescending { it.momento ?: LocalDateTime.MIN }
+            .firstNotNullOfOrNull { it.email }
             ?: return vendedor?.let { DestinatarioAviso(it) }
         return DestinatarioAviso(usuario, listOfNotNull(vendedor).filterNot { it.email.equals(usuario.email, ignoreCase = true) })
     }
 
+    private data class Alteracao(val email: EmailAdrres?, val momento: LocalDateTime?)
+
     /** Falha na consulta conta como "ninguem encontrado": o aviso ainda sai para o vendedor. */
-    private fun emailDoUltimoUsuarioHumano(pedido: Int): EmailAdrres? = try {
+    private fun ultimoUsuarioHumano(pedido: Int): Alteracao? = try {
         val (sql, params) = consultaUltimoUsuarioHumano(pedido)
-        odbc.consultar(sql, params, 1).rows.firstOrNull()?.get("Email")?.toString().paraEmail()
+        odbc.consultar(sql, params, 1).rows.firstOrNull()?.let {
+            Alteracao(it["Email"]?.toString().paraEmail(), momentoSap(it["Data"], it["Hora"]))
+        }
     } catch (e: Exception) {
         log.warn("Falha ao buscar o ultimo usuario do pedido {}: {}", pedido, e.message)
+        null
+    }
+
+    /** Pedido antigo, sem o campo ou de fora do portal: null. Falha aqui nunca impede o aviso. */
+    private fun ultimoAlteradorPortal(pedido: Int): Alteracao? = try {
+        pedidos?.getById(pedido)?.tryGetValue<CamposPortal>()
+            ?.takeIf { !it.alteradoPor.isNullOrBlank() }
+            ?.let { Alteracao(it.alteradoEmail.paraEmail(), it.alteradoEm()) }
+    } catch (e: Exception) {
+        log.warn("Falha ao ler o usuario do portal do pedido {}: {}", pedido, e.message)
         null
     }
 
@@ -128,6 +155,20 @@ class AvisoTipoFreteContratoService(
         vendedores.getById(codigo).tryGetValue<SalePerson>().getEmailAdress().paraEmail()
     } catch (e: Exception) {
         null
+    }
+
+    companion object {
+        /**
+         * UpdateDate (data, as vezes com hora zerada) + UpdateTS (HHMMSS como numero: 93015 = 09:30:15) da versao.
+         * Mesmo relogio do U_portal_alterado_em (fuso do negocio), conferir em HMG. Sem hora, conta o inicio do dia.
+         */
+        internal fun momentoSap(data: Any?, hora: Any?): LocalDateTime? {
+            val dia = data?.toString()?.trim()?.take(10)?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: return null
+            val hhmmss = hora?.toString()?.trim()?.substringBefore('.')?.toIntOrNull()
+                ?.takeIf { it in 0..235959 && it % 100 < 60 && it / 100 % 100 < 60 }
+                ?: return dia.atStartOfDay()
+            return dia.atTime(LocalTime.of(hhmmss / 10000, hhmmss / 100 % 100, hhmmss % 100))
+        }
     }
 
     private fun String?.paraEmail(): EmailAdrres? =

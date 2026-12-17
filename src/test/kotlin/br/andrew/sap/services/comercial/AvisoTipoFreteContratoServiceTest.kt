@@ -188,4 +188,75 @@ class AvisoTipoFreteContratoServiceTest {
         assertTrue(sql.contains("historico.\"ObjType\" = '17'"), sql)
         assertFalse(sql.contains("--"))
     }
+
+    private fun pedidoNoPortal(email: String?, em: String?) {
+        val pedidos = mock<br.andrew.sap.services.documents.OrdersService>()
+        val campos = listOfNotNull("\"U_portal_alterado_por\":\"12345678900\"",
+            email?.let { "\"U_portal_alterado_email\":\"$it\"" }, em?.let { "\"U_portal_alterado_em\":\"$it\"" })
+        whenever(pedidos.getById(79769)).doReturn(OData(linkedMapOf("value" to "{${campos.joinToString(",")}}")))
+        service.pedidos = pedidos
+    }
+
+    private fun usuarioSapEm(email: String, data: String?, hora: Any?) =
+        usuarioDoPedido(mapOf("Usuario" to "fulano", "Email" to email, "Data" to data, "Hora" to hora))
+
+    @Test
+    fun `alteracao pelo portal mais nova que a do SAP manda para o usuario do portal`() {
+        pedidoNoPortal("portal@empresa.com.br", "2026-12-17T10:00:00")
+        usuarioSapEm("sap@empresa.com.br", "2026-12-17 00:00:00.000000000", 93015)
+        vendedorComEmail("vendedor@empresa.com.br")
+        val destino = service.resolverDestinatarioAviso(contrato(TipoFrete.RETIRADA, 10.0))!!
+        assertEquals("portal@empresa.com.br", destino.para.email)
+        assertEquals("vendedor@empresa.com.br", destino.copia.single().email)
+    }
+
+    @Test
+    fun `alteracao no SAP mais nova que a do portal manda para o usuario do SAP`() {
+        pedidoNoPortal("portal@empresa.com.br", "2026-12-17T10:00:00")
+        usuarioSapEm("sap@empresa.com.br", "2026-12-17", "100001")
+        vendedorComEmail(null)
+        assertEquals("sap@empresa.com.br", service.resolverDestinatarioAviso(contrato(TipoFrete.RETIRADA, 10.0))!!.para.email)
+    }
+
+    @Test
+    fun `mais novo sem e-mail cai no outro, e pedido antigo sem campo do portal segue a cadeia de antes`() {
+        pedidoNoPortal(null, "2026-12-18T10:00:00")
+        usuarioSapEm("sap@empresa.com.br", "2026-12-17", 100001)
+        vendedorComEmail(null)
+        assertEquals("sap@empresa.com.br", service.resolverDestinatarioAviso(contrato(TipoFrete.RETIRADA, 10.0))!!.para.email)
+
+        val antigo = mock<br.andrew.sap.services.documents.OrdersService>()
+        whenever(antigo.getById(79769)).doReturn(OData(linkedMapOf("value" to "{\"DocEntry\":79769}")))
+        service.pedidos = antigo
+        assertEquals("sap@empresa.com.br", service.resolverDestinatarioAviso(contrato(TipoFrete.RETIRADA, 10.0))!!.para.email)
+    }
+
+    @Test
+    fun `so o portal alterou (nenhuma pessoa no SAP) manda para o usuario do portal, e falha ao ler o pedido nao impede o aviso`() {
+        pedidoNoPortal("portal@empresa.com.br", "2026-12-17T10:00:00")
+        usuarioDoPedido()
+        vendedorComEmail("vendedor@empresa.com.br")
+        assertEquals("portal@empresa.com.br", service.resolverDestinatarioAviso(contrato(TipoFrete.RETIRADA, 10.0))!!.para.email)
+
+        val quebrado = mock<br.andrew.sap.services.documents.OrdersService>()
+        whenever(quebrado.getById(79769)).thenThrow(RuntimeException("SL fora"))
+        service.pedidos = quebrado
+        assertEquals("vendedor@empresa.com.br", service.resolverDestinatarioAviso(contrato(TipoFrete.RETIRADA, 10.0))!!.para.email)
+    }
+
+    @Test
+    fun `data e hora da versao do SAP`() {
+        assertEquals(java.time.LocalDateTime.of(2026, 12, 17, 9, 30, 15), AvisoTipoFreteContratoService.momentoSap("2026-12-17 00:00:00.000", 93015))
+        assertEquals(java.time.LocalDateTime.of(2026, 12, 17, 0, 0), AvisoTipoFreteContratoService.momentoSap("2026-12-17", null))
+        assertEquals(java.time.LocalDateTime.of(2026, 12, 17, 23, 59, 59), AvisoTipoFreteContratoService.momentoSap("2026-12-17", "235959.0"))
+        assertEquals(java.time.LocalDateTime.of(2026, 12, 17, 0, 0), AvisoTipoFreteContratoService.momentoSap("2026-12-17", 999999))
+        assertNull(AvisoTipoFreteContratoService.momentoSap(null, 1))
+    }
+
+    @Test
+    fun `consulta devolve a data e a hora da versao`() {
+        val sql = SqlResource.carregar("odbc/pedido-ultimo-usuario-humano.sql")
+        assertTrue(sql.contains("""pedido."UpdateTS" AS "Hora""""))
+        assertTrue(sql.contains("""historico."UpdateDate" AS "Data""""))
+    }
 }
