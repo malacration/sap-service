@@ -4,6 +4,8 @@ import br.andrew.sap.model.self.vendafutura.CamposNovosVendaFutura
 import br.andrew.sap.infrastructure.odata.Condicao
 import br.andrew.sap.infrastructure.odata.Filter
 import br.andrew.sap.infrastructure.odata.OData
+import br.andrew.sap.infrastructure.odata.OrderBy
+import org.springframework.data.domain.Pageable
 import br.andrew.sap.infrastructure.odata.Parameter
 import br.andrew.sap.model.authentication.User
 import br.andrew.sap.model.sistema.SapEnvrioment
@@ -39,6 +41,17 @@ class ContratoVendaFuturaService(restTemplate: RestTemplate,
     override fun path(): String {
         return "/b1s/v1/AR_CONTRATO_FUTURO"
     }
+
+    /**
+     * Toda leitura do contrato no Service Layer registra os campos novos que vieram na resposta
+     * (CamposNovosVendaFutura.registrarLeituraDoContrato): se o SAP devolve U_tipoFrete/U_idTabela, o metadado
+     * dele ja os conhece e o valor gravado tem que voltar no PUT da troca, que substitui o contrato inteiro.
+     * Sem isso, uma sonda que falhou apagaria o tipo de frete e a tabela de preco ja gravados.
+     */
+    override fun getById(id: String): OData = super.getById(id).also { CamposNovosVendaFutura.registrarLeituraDoContrato(it) }
+
+    override fun get(filter: Filter, order: OrderBy, page: Pageable): OData =
+        super.get(filter, order, page).also { CamposNovosVendaFutura.registrarLeituraDoContrato(it) }
 
     fun getContratos(auth: User,
                      status : Status,

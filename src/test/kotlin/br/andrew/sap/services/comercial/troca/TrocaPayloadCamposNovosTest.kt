@@ -16,6 +16,14 @@ import br.andrew.sap.services.documents.DownPaymentService
 import br.andrew.sap.services.documents.OrdersService
 import br.andrew.sap.services.rastreio.CarimboPortal
 import br.andrew.sap.services.rastreio.TipoCarimbo
+import br.andrew.sap.infrastructure.json.JacksonMappers
+import br.andrew.sap.model.sap.sistema.Session
+import br.andrew.sap.services.security.AuthService
+import org.springframework.http.RequestEntity
+import org.springframework.http.ResponseEntity
+import org.springframework.web.client.RestTemplate
+import org.mockito.kotlin.any
+import org.mockito.kotlin.eq
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -97,5 +105,41 @@ class TrocaPayloadCamposNovosTest {
         assertTrue(corpo.contains("\"U_tipoFrete\":\"RETIRADA\""), corpo)
         assertTrue(corpo.contains("\"U_idTabela\":3"), corpo)
         assertTrue(corpo.contains("\"U_vencimento_original\":\"2026-12-06\""), corpo)
+    }
+
+    @Test
+    fun `sonda falhou mas o SAP devolveu os campos - o PUT da troca nao apaga o que ja esta gravado`() {
+        // sonda no ar e nada confirmado (ex.: o Service Layer estava fora no boot)
+        assertTrue(CamposNovosVendaFutura.pendentes().containsAll(listOf(CampoNovoVendaFutura.TIPO_FRETE, CampoNovoVendaFutura.ID_TABELA_LINHA)))
+        val rest = mock<RestTemplate>()
+        val auth = mock<AuthService>()
+        whenever(auth.executeWithValidSession<Any?>(any(), any())).thenAnswer {
+            it.getArgument<(Session) -> Any?>(1).invoke(Session("s", "v", 30))
+        }
+        val doSap = JacksonMappers.plain().readValue("""{"DocEntry":658,"U_orderDocEntry":79769,"U_cardCode":"C0001",
+            "U_vendedor":7,"U_cardName":"Cliente","U_filial":2,"U_valorFrete":120.0,"U_tipoFrete":"ENTREGA",
+            "AR_CF_LINHACollection":[{"LineId":0,"U_itemCode":"A","U_description":"Produto","U_precoNegociado":10.0,
+            "U_quantity":30.0,"U_precoBase":10.0,"U_desconto":0.0,"U_comissao":5.0,"U_MeasureUnit":"SC","U_idTabela":3}]}""",
+            LinkedHashMap::class.java)
+        @Suppress("UNCHECKED_CAST")
+        whenever(rest.exchange(any<RequestEntity<*>>(), eq(OData::class.java)))
+            .doReturn(ResponseEntity.ok(OData(doSap as LinkedHashMap<String, Any?>)))
+        val servico = ContratoVendaFuturaService(rest, mock(), mock(), env, auth)
+
+        val contrato = servico.getById("658").tryGetValue<Contrato>()
+        assertEquals(TipoFrete.ENTREGA, troca.tipoFrete(contrato, mutableListOf()), "valor gravado, nao recalculado")
+
+        val corpo = String(batch.body("teste", BatchList().also { it.add(BatchMethod.PUT, contrato, servico) }))
+        assertTrue(corpo.contains("\"U_tipoFrete\":\"ENTREGA\""), corpo)
+        assertTrue(corpo.contains("\"U_idTabela\":3"), corpo)
+        assertTrue(CamposNovosVendaFutura.pendentes() == listOf(CampoNovoVendaFutura.VENCIMENTO_ORIGINAL),
+            "so os campos que vieram na leitura ligam")
+    }
+
+    @Test
+    fun `leitura do SAP sem os campos nao liga nada`() {
+        CamposNovosVendaFutura.registrarLeituraDoContrato(OData(linkedMapOf("DocEntry" to 658,
+            "AR_CF_LINHACollection" to listOf(mapOf("LineId" to 0)))))
+        assertEquals(CampoNovoVendaFutura.entries.toList(), CamposNovosVendaFutura.pendentes())
     }
 }

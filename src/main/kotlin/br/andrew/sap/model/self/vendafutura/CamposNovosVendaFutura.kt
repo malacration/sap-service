@@ -75,6 +75,19 @@ object CamposNovosVendaFutura {
         }.toSet()
     }
 
+    /**
+     * Resposta do Service Layer com o contrato: o campo que veio nela esta no metadado dele, entao liga. Assim o
+     * contrato lido com o valor gravado volta inteiro no PUT da troca mesmo se a sonda falhou (o PUT substitui o
+     * contrato: campo omitido seria apagado). Nunca lanca: so pode ligar, nao atrapalha a leitura.
+     */
+    fun registrarLeituraDoContrato(corpo: Any?) {
+        try {
+            evidenciasDoContrato(corpo).forEach { ativar(it) }
+        } catch (e: Exception) {
+            // leitura do contrato nao depende disto
+        }
+    }
+
     private val leitor = br.andrew.sap.infrastructure.json.JacksonMappers.plain()
 
     /** So para teste: o estado e global (o Jackson instancia o filtro sem contexto do Spring). */
