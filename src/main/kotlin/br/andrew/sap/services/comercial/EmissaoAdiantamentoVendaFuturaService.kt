@@ -1,5 +1,8 @@
 package br.andrew.sap.services.comercial
 
+import br.andrew.sap.model.self.vendafutura.DocumentoEvento
+import br.andrew.sap.model.self.vendafutura.TipoEventoContrato
+import br.andrew.sap.services.rastreio.HistoricoContratoService
 import br.andrew.sap.model.self.vendafutura.Contrato
 import br.andrew.sap.services.documents.DownPaymentService
 import org.springframework.stereotype.Service
@@ -44,6 +47,9 @@ class EmissaoAdiantamentoVendaFuturaService(
     private val adiantamentos: DownPaymentService,
     private val trava: TravaContratoVendaFutura,
 ) {
+    /** Historico do contrato (rastreio). Opcional so para os testes que montam o servico na mao. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    var historico: HistoricoContratoService? = null
     fun previa(id: Int): PreviaEmissaoAdiantamento {
         val contrato = contratos.getById(id).tryGetValue<Contrato>()
         return previaEmissao(contrato.total(), classificacao.classificar(id))
@@ -54,9 +60,15 @@ class EmissaoAdiantamentoVendaFuturaService(
         val lista = classificacao.classificar(id)
         val saldo = previaEmissao(contrato.total(), lista).saldo
         require(saldo > BigDecimal("0.01")) { "O contrato nao possui saldo para gerar adiantamentos" }
-        val vencimento = vencimentoSaldo(lista.firstOrNull {
+        val ultimoValido = lista.firstOrNull {
             it.classe() != ClasseAdiantamento.CANCELADO && it.classe() != ClasseAdiantamento.DEVOLVIDO
-        }?.vencimento())
-        ResultadoEmissaoAdiantamento(adiantamentos.createAdiantamentoBycontrato(contrato, 0, saldo, vencimento, verificar))
+        }
+        val vencimento = vencimentoSaldo(ultimoValido?.vencimento())
+        // com adiantamento valido antes, o que sai agora e o saldo (troca ou devolucao mudou o total)
+        val tipo = if (ultimoValido == null) TipoEventoContrato.ADIANTAMENTO_EMITIDO else TipoEventoContrato.SALDO_EMITIDO
+        ResultadoEmissaoAdiantamento(adiantamentos.createAdiantamentoBycontrato(contrato, 0, saldo, vencimento, aoCriar = {
+            historico?.registrar(id, tipo, DocumentoEvento("ODPI", it.docEntry, it.docNum?.toIntOrNull()),
+                valor = BigDecimal.valueOf(it.total()), detalhe = "Saldo do contrato na emissao: R$ $saldo")
+        }, verificar = verificar))
     }
 }

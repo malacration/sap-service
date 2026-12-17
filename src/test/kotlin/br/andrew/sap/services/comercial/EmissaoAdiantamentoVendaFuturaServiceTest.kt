@@ -51,7 +51,7 @@ class EmissaoAdiantamentoVendaFuturaServiceTest {
 
         service.emitir(1)
 
-        verify(downPayments).createAdiantamentoBycontrato(any(), eq(0), eq(BigDecimal("500.00")), eq(LocalDate.parse("2027-01-01")), any())
+        verify(downPayments).createAdiantamentoBycontrato(any(), eq(0), eq(BigDecimal("500.00")), eq(LocalDate.parse("2027-01-01")), any(), any())
     }
 
     @Test
@@ -67,7 +67,7 @@ class EmissaoAdiantamentoVendaFuturaServiceTest {
         whenever(classificacao.classificar(1)).thenReturn(listOf(linha(1, "999.99", "0")))
 
         assertThrows<IllegalArgumentException> { service.emitir(1) }
-        verify(downPayments, never()).createAdiantamentoBycontrato(any(), any(), any(), any(), any())
+        verify(downPayments, never()).createAdiantamentoBycontrato(any(), any(), any(), any(), any(), any())
     }
 
     @Test
@@ -84,7 +84,7 @@ class EmissaoAdiantamentoVendaFuturaServiceTest {
 
         service.emitir(1)
 
-        verify(downPayments).createAdiantamentoBycontrato(any(), eq(0), eq(BigDecimal("900.00")), isNull(), any())
+        verify(downPayments).createAdiantamentoBycontrato(any(), eq(0), eq(BigDecimal("900.00")), isNull(), any(), any())
     }
 
     @Test
@@ -100,7 +100,7 @@ class EmissaoAdiantamentoVendaFuturaServiceTest {
         whenever(classificacao.classificar(1)).thenReturn(listOf(linha(1, "400", "0").copy(DocDueDate = "20270315")))
 
         service.emitir(1)
-        verify(downPayments).createAdiantamentoBycontrato(any(), eq(0), eq(BigDecimal("600.00")), eq(LocalDate.parse("2027-03-15")), any())
+        verify(downPayments).createAdiantamentoBycontrato(any(), eq(0), eq(BigDecimal("600.00")), eq(LocalDate.parse("2027-03-15")), any(), any())
         assertEquals("2027-03-15", service.previa(1).adiantamentos.single().vencimento)
     }
 
@@ -131,9 +131,43 @@ class EmissaoAdiantamentoVendaFuturaServiceTest {
             .also { it.DocEntry = 1 }
         whenever(contratos.getById(1)).thenReturn(OData(linkedMapOf("value" to OData().mapper.writeValueAsString(contrato))))
         whenever(classificacao.classificar(1)).thenReturn(listOf(linha(1, "400", "0").copy(DocDueDate = "2026-10-01")))
-        whenever(downPayments.createAdiantamentoBycontrato(any(), eq(0), eq(BigDecimal("600.00")), isNull(), any()))
+        whenever(downPayments.createAdiantamentoBycontrato(any(), eq(0), eq(BigDecimal("600.00")), isNull(), any(), any()))
             .thenReturn(listOf("boleto nao registrado"))
 
         assertEquals(listOf("boleto nao registrado"), service.emitir(1).avisos)
+    }
+
+    private fun emitirComHistorico(anteriores: List<AdiantamentoContrato>): List<br.andrew.sap.model.self.vendafutura.EventoContrato> {
+        val contratos = mock<ContratoVendaFuturaService>()
+        val classificacao = mock<AdiantamentoContratoService>()
+        val downPayments = mock<DownPaymentService>()
+        val historico = br.andrew.sap.services.rastreio.HistoricoDeTeste()
+        val service = EmissaoAdiantamentoVendaFuturaService(contratos, classificacao, downPayments,
+            TravaContratoVendaFutura(mock<ObjectProvider<StringRedisTemplate>>())).also { it.historico = historico.service }
+        val contrato = Contrato(10, "C1", mutableListOf(Item("A", "A", 1000.0, 1.0, 1000.0, 0.0, 1.0, "UN")), 1, "Cliente", 1)
+            .also { it.DocEntry = 1 }
+        whenever(contratos.getById(1)).thenReturn(OData(linkedMapOf("value" to OData().mapper.writeValueAsString(contrato))))
+        whenever(classificacao.classificar(1)).thenReturn(anteriores)
+        whenever(downPayments.createAdiantamentoBycontrato(any(), any(), any(), org.mockito.kotlin.anyOrNull(), any(), any())).thenAnswer {
+            val aoCriar = it.getArgument<(br.andrew.sap.model.sap.documents.base.Document) -> Unit>(4)
+            aoCriar(br.andrew.sap.model.sap.documents.base.Document("C1", "2027-01-16", listOf(), "1").also { d -> d.docEntry = 9; d.docNum = "90" })
+            listOf<String>()
+        }
+        service.emitir(1)
+        return historico.linhas()
+    }
+
+    @Test
+    fun `primeira emissao registra adiantamento emitido por documento criado`() {
+        val linha = emitirComHistorico(listOf()).single()
+        assertEquals("ADIANTAMENTO_EMITIDO", linha.U_Tipo)
+        assertEquals("ADIANTAMENTO_EMITIDO-ODPI-9", linha.Code)
+        assertEquals(90, linha.U_DocNum)
+        assertEquals(1, linha.U_Contrato)
+    }
+
+    @Test
+    fun `emissao com adiantamento valido antes registra saldo emitido`() {
+        assertEquals("SALDO_EMITIDO", emitirComHistorico(listOf(linha(1, "400", "0").copy(DocDueDate = "2099-01-01"))).single().U_Tipo)
     }
 }

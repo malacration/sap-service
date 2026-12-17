@@ -1,5 +1,7 @@
 package br.andrew.sap.services.security.liberacao
 
+import br.andrew.sap.model.self.vendafutura.TipoEventoContrato
+import br.andrew.sap.services.rastreio.HistoricoContratoService
 import br.andrew.sap.services.integracao.TelegramRequestService
 import br.andrew.sap.services.security.TravaOtpService
 import org.slf4j.LoggerFactory
@@ -78,6 +80,10 @@ class LiberacaoContratoService(
     internal var clock: Clock = Clock.systemUTC()
 
     val ttl: Duration get() = Duration.ofMinutes(ttlMinutos)
+
+    /** Historico do contrato (rastreio). Opcional so para os testes que montam o servico na mao. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    var historico: HistoricoContratoService? = null
 
     /** Chamado pelo GET /trava/otp. Sem esse registro o codigo nao pode ser trocado (falha fechada). */
     fun registrarEmissao(regra: RegraLiberacaoContrato, contrato: Int, janela: Long, liberador: Solicitante,
@@ -236,6 +242,13 @@ class LiberacaoContratoService(
                 liberacao.regra, reserva.contrato, liberacao.usuario, liberacao.geradoPorId, detalhe ?: "-")
             avisar("Liberacao ${liberacao.regra} usada no contrato ${reserva.contrato} por $usuarioNome " +
                 "(codigo gerado por ${liberacao.geradoPorNome})" + (detalhe?.let { ": $it" } ?: ""))
+            val regra = liberacao.regraEnum()
+            // Code fixo pela reserva + regra (nada derivado do nonce vai para o SAP): uma linha por liberacao usada
+            historico?.registrar(reserva.contrato,
+                if (regra == RegraLiberacaoContrato.DESCONTO_CONTRATO) TipoEventoContrato.DESCONTO_LIBERADO else TipoEventoContrato.LIBERACAO_USADA,
+                detalhe = "Regra ${liberacao.regra} (${regra.descricao}); solicitada por $usuarioNome; liberada por ${liberacao.geradoPorNome}" +
+                    (liberacao.limite?.let { "; teto $it%" } ?: "") + (detalhe?.let { "; $it" } ?: ""),
+                chave = "LIB-" + reserva.token.replace("-", "") + "-" + regra.ordinal)
         }
     }
 
@@ -271,6 +284,8 @@ class LiberacaoContratoService(
         val regra = RegraLiberacaoContrato.exigir(regraCodigo)
         store.cancelar(contrato, solicitante.chave, regra.name)
         log.info("Liberacao {} cancelada: contrato {} usuario {}", regra, contrato, solicitante.chave)
+        historico?.registrar(contrato, TipoEventoContrato.LIBERACAO_CANCELADA,
+            detalhe = "Regra ${regra.name} (${regra.descricao}) descartada por ${solicitante.nome}")
     }
 
     private fun validas(contrato: Int, usuario: String, nonces: List<String>?): Map<RegraLiberacaoContrato, Pair<String, Liberacao>> =

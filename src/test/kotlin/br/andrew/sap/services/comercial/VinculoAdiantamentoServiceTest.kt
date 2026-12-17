@@ -124,6 +124,41 @@ class VinculoAdiantamentoServiceTest {
     }
 
     @Test
+    fun `substituicao vai para o historico depois do changeset e o reprocessamento repete o mesmo Code`() {
+        val historico = br.andrew.sap.services.rastreio.HistoricoDeTeste()
+        cenarioSubstituicao()
+        service().also { it.historico = historico.service }
+            .executar(1, PedidoVinculoAdiantamento(7, listOf(3), BigDecimal("1000.00")), solicitante)
+        val linha = historico.linhas().single()
+        assertEquals("ADIANTAMENTO_SUBSTITUIDO", linha.U_Tipo)
+        assertEquals("ADIANTAMENTO_SUBSTITUIDO-ODPI-7", linha.Code)
+        assertEquals(1, linha.U_Contrato)
+        assertTrue(linha.U_Detalhe!!.contains("3"), linha.U_Detalhe)
+    }
+
+    @Test
+    fun `vinculo ja concluido registra de novo com o mesmo Code (o SAP descarta a repetida)`() {
+        val historico = br.andrew.sap.services.rastreio.HistoricoDeTeste()
+        contrato()
+        whenever(candidatos.consultar(1)).thenReturn(listOf(snapshot(7, "1000.00", contrato = 1)))
+        service().also { it.historico = historico.service }
+            .executar(1, PedidoVinculoAdiantamento(7, listOf(), BigDecimal("1000.00")), solicitante)
+        assertEquals(listOf("ADIANTAMENTO_VINCULADO-ODPI-7"), historico.linhas().map { it.Code })
+    }
+
+    @Test
+    fun `changeset recusado nao vai para o historico`() {
+        val historico = br.andrew.sap.services.rastreio.HistoricoDeTeste()
+        cenarioSubstituicao()
+        whenever(batch.run(any<BatchList>())).thenThrow(RuntimeException("SAP recusou"))
+        assertThrows<RuntimeException> {
+            service().also { it.historico = historico.service }
+                .executar(1, PedidoVinculoAdiantamento(7, listOf(3), BigDecimal("1000.00")), solicitante)
+        }
+        assertTrue(historico.linhas().isEmpty())
+    }
+
+    @Test
     fun `valor conferido diferente do saldo atual pede nova previa e nao grava`() {
         cenarioSubstituicao()
         val e = assertThrows<IllegalStateException> {

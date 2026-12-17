@@ -1,5 +1,7 @@
 package br.andrew.sap.schedules.futura
 
+import br.andrew.sap.model.self.vendafutura.TipoEventoContrato
+import br.andrew.sap.services.rastreio.HistoricoContratoService
 import br.andrew.sap.controllers.comercial.ContratoVendaFuturaController
 import br.andrew.sap.infrastructure.odata.NextLink
 import br.andrew.sap.model.sap.comercial.DocEntry
@@ -41,6 +43,9 @@ class ConcluiContratosSchedule(
 
     val logger: Logger = LoggerFactory.getLogger(ConcluiContratosSchedule::class.java)
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    var historico: HistoricoContratoService? = null
+
 
     @Scheduled(fixedDelay = 30, timeUnit = TimeUnit.MINUTES)
     fun execute() {
@@ -64,7 +69,7 @@ class ConcluiContratosSchedule(
                     val novoStatus = contrato.statusRegredido(controller.entregas(docEntry)) ?: return@emCadaContrato
                     logger.warn("Contrato $docEntry volta de ${contrato.U_status} para $novoStatus: " +
                         "devolucao ou cancelamento desfez parte das entregas.")
-                    atualizarStatus(docEntry, novoStatus)
+                    atualizarStatus(docEntry, novoStatus, contrato.U_status)
                 }
             }
     }
@@ -83,7 +88,7 @@ class ConcluiContratosSchedule(
                     val entregas = controller.entregas(contrato.DocEntry!!)
                     val apropriado = BigDecimal.valueOf(it.apropriado ?: 0.0).setScale(2, RoundingMode.HALF_UP)
                     if(contrato.tudoEntregue(entregas) && contrato.total().compareTo(apropriado) == 0){
-                        atualizarStatus(contrato.DocEntry!!, Status.concluido)
+                        atualizarStatus(contrato.DocEntry!!, Status.concluido, contrato.U_status)
                     }
                 }
             }
@@ -104,7 +109,7 @@ class ConcluiContratosSchedule(
                     val contrato : Contrato = contratoService.getById(it.DocEntry!!).tryGetValue<Contrato>()
                     val entregas = controller.entregas(contrato.DocEntry!!)
                     if(contrato.tudoEntregue(entregas)){
-                        atualizarStatus(contrato.DocEntry!!, Status.entregue)
+                        atualizarStatus(contrato.DocEntry!!, Status.entregue, contrato.U_status)
                     }
                 }
             }
@@ -116,8 +121,11 @@ class ConcluiContratosSchedule(
      * B1S-ReplaceCollectionsOnPatch o Service Layer faz merge das linhas pelo LineId, e um PATCH
      * de status nao tem motivo para tocar nelas.
      */
-    private fun atualizarStatus(docEntry: Int, status: Status) {
+    private fun atualizarStatus(docEntry: Int, status: Status, anterior: Status) {
         contratoService.update(mapOf("U_status" to status), docEntry.toString())
+        if (anterior != status)
+            historico?.registrar(docEntry, TipoEventoContrato.STATUS_ALTERADO, detalhe = "De $anterior para $status",
+                autor = HistoricoContratoService.SISTEMA)
     }
 
     /** Um contrato que falha nao impede os demais de serem processados nesta execucao. */

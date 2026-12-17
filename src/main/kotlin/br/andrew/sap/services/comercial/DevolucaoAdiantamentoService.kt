@@ -1,5 +1,8 @@
 package br.andrew.sap.services.comercial
 
+import br.andrew.sap.model.self.vendafutura.DocumentoEvento
+import br.andrew.sap.model.self.vendafutura.TipoEventoContrato
+import br.andrew.sap.services.rastreio.HistoricoContratoService
 import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.infrastructure.odata.Condicao
 import br.andrew.sap.infrastructure.odata.Filter
@@ -47,6 +50,9 @@ class DevolucaoAdiantamentoService(
     private val trava: TravaContratoVendaFutura,
 ) {
     private val logger = LoggerFactory.getLogger(DevolucaoAdiantamentoService::class.java)
+    /** Historico do contrato (rastreio). Opcional so para os testes que montam o servico na mao. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    var historico: HistoricoContratoService? = null
 
     fun executar(contrato: Int, docEntry: Int, solicitante: Solicitante): List<DocumentoGerado> =
         trava.executar(contrato) { verificarContrato -> trava.executarAdiantamentos(listOf(docEntry)) { verificarAdiantamento ->
@@ -59,6 +65,7 @@ class DevolucaoAdiantamentoService(
                     throw IllegalStateException("O adiantamento Nº ${adiantamento.docNum} ja foi devolvido, mas nao por este contrato")
                 logger.info("Adiantamento {} do contrato {} ja estava devolvido", docEntry, contrato)
                 return@executarAdiantamentos devolucoes.map { documento(it) }
+                    .also { registrarEvento(contrato, adiantamento, it) }
             }
             throw IllegalStateException("O adiantamento Nº ${adiantamento.docNum} ja tem devolucao mas continua vinculado ao contrato $vinculo; confira no SAP")
         }
@@ -121,8 +128,17 @@ class DevolucaoAdiantamentoService(
             } catch (e: Exception) {
                 logger.warn("Nao foi possivel registrar a devolucao {} na auditoria {}", geradas, log.Code, e)
             }
+        registrarEvento(contrato, adiantamento, geradas)
         geradas
     } }
+
+    /** Code fixo pelo adiantamento: a nova tentativa (ja devolvido) nao duplica a linha. */
+    private fun registrarEvento(contrato: Int, adiantamento: DownPayment, geradas: List<DocumentoGerado>) {
+        historico?.registrar(contrato, TipoEventoContrato.ADIANTAMENTO_DEVOLVIDO,
+            DocumentoEvento("ODPI", adiantamento.docEntry, adiantamento.docNum?.toIntOrNull()),
+            valor = adiantamento.DocTotal?.toBigDecimalOrNull(),
+            detalhe = geradas.takeIf { it.isNotEmpty() }?.let { "Devolucao (nota de credito) ${it.joinToString { d -> (d.docNum ?: d.docEntry).toString() }}" })
+    }
 
     /**
      * Evidence for the already-returned retry: an audit row of this contract that lists the advance

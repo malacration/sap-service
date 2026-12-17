@@ -165,6 +165,39 @@ class LiberacaoContratoServiceTest {
     }
 
     @Test
+    fun `liberacao usada vai para o historico com regra, quem pediu e quem liberou, e desconto tem tipo proprio`() {
+        val historico = br.andrew.sap.services.rastreio.HistoricoDeTeste()
+        service.historico = historico.service
+        val frete = nonce()
+        val desconto = nonce(RegraLiberacaoContrato.DESCONTO_CONTRATO)
+        service.executar(658, vendedor, listOf(frete, desconto),
+            setOf(RegraLiberacaoContrato.FRETE_TROCA, RegraLiberacaoContrato.DESCONTO_CONTRATO),
+            detalhes = { mapOf(RegraLiberacaoContrato.FRETE_TROCA to "frete 7,20") }) { "ok" }
+        val linhas = historico.linhas().associateBy { it.U_Tipo }
+        assertEquals(setOf("LIBERACAO_USADA", "DESCONTO_LIBERADO"), linhas.keys)
+        val usada = linhas.getValue("LIBERACAO_USADA")
+        assertEquals(658, usada.U_Contrato)
+        assertTrue(usada.U_Detalhe!!.contains("FRETE_TROCA") && usada.U_Detalhe!!.contains("Vendedor") &&
+            usada.U_Detalhe!!.contains("Liberador") && usada.U_Detalhe!!.contains("frete 7,20"), usada.U_Detalhe)
+        assertTrue(linhas.getValue("DESCONTO_LIBERADO").U_Detalhe!!.contains("teto 10.0%"))
+        // nada derivado do nonce vai para o SAP
+        historico.linhas().forEach { linha -> listOf(frete, desconto).forEach { assertFalse(linha.Code.contains(it.take(10))) } }
+    }
+
+    @Test
+    fun `gravacao que falha nao registra liberacao usada, cancelar registra`() {
+        val historico = br.andrew.sap.services.rastreio.HistoricoDeTeste()
+        service.historico = historico.service
+        val n = nonce()
+        assertThrows<RuntimeException> {
+            service.executar(658, vendedor, listOf(n), setOf(RegraLiberacaoContrato.FRETE_TROCA)) { throw RuntimeException("SAP fora") }
+        }
+        assertTrue(historico.linhas().isEmpty())
+        service.cancelar(658, "FRETE_TROCA", vendedor)
+        assertEquals(listOf("LIBERACAO_CANCELADA"), historico.tipos())
+    }
+
+    @Test
     fun `exigir sem nonce lista o que falta`() {
         val erro = assertThrows<LiberacaoNecessariaException> {
             service.exigir(658, "V1", null, setOf(RegraLiberacaoContrato.FRETE_TROCA, RegraLiberacaoContrato.DESCONTO_CONTRATO))

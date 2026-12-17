@@ -19,6 +19,12 @@ import br.andrew.sap.services.documents.DownPaymentService
 import br.andrew.sap.services.documents.OrdersService
 import br.andrew.sap.services.fiscal.BankPlusService
 import br.andrew.sap.services.fiscal.OrigemBoletoEnum
+import br.andrew.sap.model.self.vendafutura.DocumentoEvento
+import br.andrew.sap.model.self.vendafutura.TipoEventoContrato
+import br.andrew.sap.services.rastreio.CamposPortal
+import br.andrew.sap.services.rastreio.CarimboPortal
+import br.andrew.sap.services.rastreio.HistoricoContratoService
+import br.andrew.sap.services.rastreio.IdentidadePortalService
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
@@ -52,6 +58,8 @@ class VendaFuturaScheduled(
     val orderService : OrdersService,
     val freteContratoService : FreteContratoService,
     val avisoTipoFrete : AvisoTipoFreteContratoService,
+    val identidade : IdentidadePortalService,
+    val historico : HistoricoContratoService,
     @Value("\${venda-futura.utilizacao:-1}") val idUtilizacao : Long,
     @Value("\${venda-futura.filiais:-2}") val filiais : List<Int>,
     @Value("\${venda-futura.carencia:7}") val carenciaDias : Int,
@@ -69,15 +77,33 @@ class VendaFuturaScheduled(
             Parameter("filiais",filial),
             Parameter("startDate","2024-12-09"))
         )?.tryGetValues<DocEntry>()?.forEach {
-            orderService.get(Filter("DocEntry",it.DocEntry!!,Condicao.EQUAL))
-                .tryGetValues<Document>().forEach { order ->
+            val pedidos = orderService.get(Filter("DocEntry",it.DocEntry!!,Condicao.EQUAL))
+            val rastreio = criadores(pedidos.tryGetValues<CamposPortal>())
+            pedidos.tryGetValues<Document>().forEachIndexed { indice, order ->
                     val (localidade, regiao) = destinoDoPedido(order)
-                    val contrato = contratoService.saveOnly(ContratoParse.parse(order, localidade, regiao))
+                    // o schedule nao tem usuario: o contrato sai em nome de quem criou o pedido no portal
+                    val criador = rastreio.getOrNull(indice)
+                    val contrato = CarimboPortal.comCriador(criador) {
+                        contratoService.saveOnly(ContratoParse.parse(order, localidade, regiao))
+                    }
+                    historico.registrar(contrato.DocEntry, TipoEventoContrato.CRIADO,
+                        DocumentoEvento("ORDR", order.docEntry, order.docNum?.toIntOrNull()),
+                        valor = contrato.total(), detalhe = "Contrato criado a partir do pedido ${order.docNum}",
+                        autor = criador ?: HistoricoContratoService.SISTEMA)
                     avisoTipoFrete.avisar(contrato)
                     orderService.close(order.docEntry.toString())
                 }
             }}
     }
+
+    /** Quem criou cada pedido pelo portal (U_portal_criado_*). Falha aqui so deixa o contrato sem criador. */
+    private fun criadores(campos: List<CamposPortal>): List<br.andrew.sap.model.authentication.IdentidadePortal?> =
+        try {
+            campos.map { identidade.criadorDe(it) }
+        } catch (e: Exception) {
+            logger.warn("contrato nasce sem o criador do portal: ${e.message}")
+            listOf()
+        }
 
     /**
      * Localidade de entrega negociada e a regiao que valia na assinatura.

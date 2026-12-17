@@ -1,5 +1,8 @@
 package br.andrew.sap.services.comercial
 
+import br.andrew.sap.model.self.vendafutura.DocumentoEvento
+import br.andrew.sap.model.self.vendafutura.TipoEventoContrato
+import br.andrew.sap.services.rastreio.HistoricoContratoService
 import JournalEntry
 import JournalEntryLines
 import br.andrew.sap.infrastructure.odata.Condicao
@@ -53,6 +56,10 @@ class SobraAdiantamentoVendaFuturaService(
 ) {
     private val logger = LoggerFactory.getLogger(SobraAdiantamentoVendaFuturaService::class.java)
 
+    /** Historico do contrato (rastreio). Opcional so para os testes que montam o servico na mao. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    var historico: HistoricoContratoService? = null
+
     init {
         require(tolerancia >= BigDecimal.ZERO && tolerancia <= spreadMaximo) {
             "venda-futura.sobra-tolerancia deve ficar entre 0 e venda-futura.spread-maximo"
@@ -85,7 +92,12 @@ class SobraAdiantamentoVendaFuturaService(
             invoice, journalReclassificado, resultado.downPayments,
             notaAdicionalMemo = "Sobra R$ ${resultado.sobra} como ganho",
             debitosExtras = ganho.getReconciliationRows(DebOrCredt.Debit)
-        )
+        ).also {
+            historico?.registrar(invoice.U_venda_futura, TipoEventoContrato.SOBRA_BAIXADA,
+                DocumentoEvento("OINV", invoice.docEntry, invoice.docNum?.toIntOrNull()), valor = resultado.sobra,
+                detalhe = "Sobra do adiantamento como ganho de spread no lancamento ${ganho.JdtNum}",
+                autor = HistoricoContratoService.SISTEMA)
+        }
     }
 
     /**

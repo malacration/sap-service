@@ -1,5 +1,8 @@
 package br.andrew.sap.services.comercial
 
+import br.andrew.sap.model.self.vendafutura.DocumentoEvento
+import br.andrew.sap.model.self.vendafutura.TipoEventoContrato
+import br.andrew.sap.services.rastreio.HistoricoContratoService
 import br.andrew.sap.infrastructure.odata.OData
 import br.andrew.sap.infrastructure.odata.Parameter
 import br.andrew.sap.model.sap.comercial.DocEntry
@@ -93,6 +96,9 @@ class VinculoAdiantamentoService(
     @Value("\${venda-futura.vinculo-adiantamento.tipo-fallback-lancamento:true}") private val fallbackLancamento: Boolean,
 ) {
     private val logger = LoggerFactory.getLogger(VinculoAdiantamentoService::class.java)
+    /** Historico do contrato (rastreio). Opcional so para os testes que montam o servico na mao. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    var historico: HistoricoContratoService? = null
 
     init {
         require(tolerancia >= BigDecimal.ZERO && tolerancia <= spreadMaximo) {
@@ -137,7 +143,9 @@ class VinculoAdiantamentoService(
             val estado = estadoVinculoAdiantamento(idContrato, novoSnapshot.contratoAtual, selecionados.toSet(), anteriores)
             if (estado == EstadoVinculoAdiantamento.CONCLUIDO) {
                 logger.info("Vinculo do adiantamento {} ao contrato {} ja estava concluido", novo, idContrato)
+                // a tentativa anterior pode ter gravado no SAP sem chegar aqui: o Code fixo evita a linha dupla
                 return@executarAdiantamentos documentosGerados(novoSnapshot, selecionados)
+                    .also { registrarEvento(idContrato, novoSnapshot, selecionados, it, null) }
             }
             val avaliacao = avaliar(idContrato, selecionados, novo, snapshots)
             val previa = avaliacao.previa
@@ -170,8 +178,22 @@ class VinculoAdiantamentoService(
             batch.run(lote)
             val documentos = documentosGerados(novoSnapshot, selecionados)
             registrarDevolucoes(log.Code, documentos)
+            registrarEvento(idContrato, novoSnapshot, selecionados, documentos, previa.saldoNecessario)
             documentos
         } }
+    }
+
+    private fun registrarEvento(idContrato: Int, novo: SnapshotCandidatoVinculo, substituidos: List<Int>,
+                                documentos: List<DocumentoGerado>, saldo: BigDecimal?) {
+        val devolucoes = documentos.filter { it.tipo == "DEVOLUCAO" }.map { it.docNum ?: it.docEntry }
+        val detalhe = listOfNotNull(
+            substituidos.takeIf { it.isNotEmpty() }?.let { "Substitui os adiantamentos (DocEntry) ${it.joinToString()}" },
+            devolucoes.takeIf { it.isNotEmpty() }?.let { "devolucoes ${it.joinToString()}" },
+            saldo?.let { "saldo necessario R$ $it" },
+        ).joinToString("; ")
+        historico?.registrar(idContrato,
+            if (substituidos.isEmpty()) TipoEventoContrato.ADIANTAMENTO_VINCULADO else TipoEventoContrato.ADIANTAMENTO_SUBSTITUIDO,
+            DocumentoEvento("ODPI", novo.docEntry, novo.docNum), valor = novo.total, detalhe = detalhe)
     }
 
     /** Last read of U_venda_futura, under the locks and right before the changeset. */

@@ -85,6 +85,39 @@ class DevolucaoAdiantamentoServiceTest {
         assertEquals("7", log.U_UsuarioId)
     }
 
+    @Test
+    fun `historico registra a devolucao depois do changeset, com Code fixo pelo adiantamento`() {
+        val historico = br.andrew.sap.services.rastreio.HistoricoDeTeste()
+        service.historico = historico.service
+        cenarioOk()
+        service.executar(1, 3, solicitante)
+        val linha = historico.linhas().single()
+        assertEquals("ADIANTAMENTO_DEVOLVIDO", linha.U_Tipo)
+        assertEquals("ADIANTAMENTO_DEVOLVIDO-ODPI-3", linha.Code)
+        assertEquals(1, linha.U_Contrato)
+        assertEquals(30, linha.U_DocNum)
+        assertEquals(500.0, linha.U_Valor)
+    }
+
+    @Test
+    fun `changeset recusado nao registra historico`() {
+        val historico = br.andrew.sap.services.rastreio.HistoricoDeTeste()
+        service.historico = historico.service
+        cenarioOk()
+        whenever(batch.run(any<BatchList>())).thenThrow(RuntimeException("SAP recusou"))
+        assertThrows<RuntimeException> { service.executar(1, 3, solicitante) }
+        assertTrue(historico.linhas().isEmpty())
+    }
+
+    @Test
+    fun `nova tentativa de devolucao ja feita repete o mesmo Code (o SAP descarta a segunda linha)`() {
+        val historico = br.andrew.sap.services.rastreio.HistoricoDeTeste()
+        service.historico = historico.service
+        jaDevolvido(comentarioOrin = "Substituido pelo adiantamento 70 (DocEntry 7) no contrato 1")
+        service.executar(1, 3, solicitante)
+        assertEquals(listOf("ADIANTAMENTO_DEVOLVIDO-ODPI-3"), historico.linhas().map { it.Code })
+    }
+
     private fun jaDevolvido(auditoria: String = "[]", comentarioOrin: String? = null) {
         odpi(contrato = null)
         whenever(sql.execute(eq("devolucao-adiantamento.sql"), any<Parameter>()))

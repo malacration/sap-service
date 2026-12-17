@@ -430,7 +430,10 @@ class DownPaymentService(env: SapEnvrioment,
 
     /** Returns warnings for the user: an ODPI created whose boleto BankPlus did not register. */
     fun createAdiantamentoBycontrato(contrato: Contrato, carenciaDias: Int, saldo: BigDecimal,
-                                   ultimoVencimento: LocalDate?, verificar: () -> Unit): List<String> {
+                                   ultimoVencimento: LocalDate?,
+                                   /** Cada adiantamento ja gravado (e conferido), para o historico do contrato. */
+                                   aoCriar: (Document) -> Unit = {},
+                                   verificar: () -> Unit): List<String> {
         val order = try {
             orderService.getById(contrato.U_orderDocEntry).tryGetValue<OrderSales>()
         } catch (e: Exception) {
@@ -441,7 +444,7 @@ class DownPaymentService(env: SapEnvrioment,
         parcelas.forEach {
             val adiantamento = try {
                 verificar()
-                this.adiantamentosVendaFuturaSave(contrato,it,order).also { verificar() }
+                this.adiantamentosVendaFuturaSave(contrato,it,order).also { verificar() }.also(aoCriar)
             } catch (e: Exception) {
                 // an earlier installment may already exist without a boleto: do not lose that warning
                 if (avisos.isNotEmpty()) {

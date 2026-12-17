@@ -84,6 +84,18 @@ class DevolucaoEntregaVendaFuturaServiceTest {
     }
 
     @Test
+    fun `liberar e emitir a devolucao vao para o historico do contrato`() {
+        val historico = br.andrew.sap.services.rastreio.HistoricoDeTeste()
+        service.historico = historico.service
+        service.liberarParaDevolucao(270040, admin)
+        val liberada = historico.linhas().single()
+        assertEquals("CONCILIACAO_CANCELADA", liberada.U_Tipo)
+        assertEquals("CONCILIACAO_CANCELADA-900", liberada.Code)
+        assertEquals("OINV", liberada.U_DocTipo)
+        assertEquals(270040, liberada.U_DocEntry)
+    }
+
+    @Test
     fun `liberar sem conciliacao com o VFET ou com duas para sem mexer`() {
         whenever(recons.reconciliacaoEntre(270040, 13, 1525641, 30)).doReturn(listOf())
         assertThrows<IllegalStateException> { service.liberarParaDevolucao(270040, admin) }
@@ -170,6 +182,19 @@ class DevolucaoEntregaVendaFuturaServiceTest {
         assertEquals(0, linha.BaseLine)
         assertEquals("25", linha.Quantity)
         assertEquals(listOf("DEVOLUCAO", "VFDV"), docs.map { it.tipo })
+    }
+
+    @Test
+    fun `devolucao emitida vai para o historico com a ORIN`() {
+        val historico = br.andrew.sap.services.rastreio.HistoricoDeTeste()
+        service.historico = historico.service
+        salvaDevolucao()
+        val docs = service.executar(658, 270040, pedido, "devolucao-entrega:270040:chave-0001", papelFilial2)
+        val linha = historico.linhas().single()
+        assertEquals("ENTREGA_DEVOLVIDA", linha.U_Tipo)
+        assertEquals(658, linha.U_Contrato)
+        assertEquals("ORIN", linha.U_DocTipo)
+        assertEquals(docs.first().docEntry, linha.U_DocEntry)
     }
 
     @Test

@@ -14,6 +14,12 @@ import br.andrew.sap.model.sap.documents.base.Document
 import br.andrew.sap.model.sap.documents.futura.PedidoRetirada
 import br.andrew.sap.model.sap.documents.DocumentTypes
 import br.andrew.sap.model.self.vendafutura.Contrato
+import br.andrew.sap.model.self.vendafutura.DocumentoEvento
+import br.andrew.sap.model.self.vendafutura.TipoEventoContrato
+import br.andrew.sap.model.dto.AutorizacaoPendenteDto
+import br.andrew.sap.services.rastreio.HistoricoContratoService
+import br.andrew.sap.services.rastreio.HistoricoContratoAcesso
+import br.andrew.sap.services.rastreio.EventoContratoDto
 import br.andrew.sap.model.self.vendafutura.Item
 import br.andrew.sap.model.self.vendafutura.PedidoTroca
 import br.andrew.sap.model.self.vendafutura.Status
@@ -85,6 +91,7 @@ class ContratoVendaFuturaController(
 
     @Autowired lateinit var emissaoAdiantamento: EmissaoAdiantamentoVendaFuturaService
     @Autowired lateinit var devolucaoEntregaService: br.andrew.sap.services.comercial.devolucao.DevolucaoEntregaVendaFuturaService
+    @Autowired lateinit var historico: HistoricoContratoService
 
     @GetMapping("")
     fun get(
@@ -99,6 +106,7 @@ class ContratoVendaFuturaController(
 
         val resultado = service.getContratos(auth, status, idContrato, filial, cliente)?.tryGetNextValues<Contrato>()
         resultado?.let { condicaoPagamentoContratoService.preencheNomeAVista(it.content) }
+        resultado?.content?.forEach { it.semUsuarioPortal() }
         return ResponseEntity.ok(resultado)
     }
 
@@ -116,7 +124,22 @@ class ContratoVendaFuturaController(
     fun get(@PathVariable id : String, auth : Authentication): ResponseEntity<Contrato> {
         if(auth !is User)
             return ResponseEntity.noContent().build()
-        return ResponseEntity.ok(condicaoPagamentoContratoService.preencheNome(service.getByIdComCabecalho(id)))
+        return ResponseEntity.ok(condicaoPagamentoContratoService.preencheNome(service.getByIdComCabecalho(id)).semUsuarioPortal())
+    }
+
+    /**
+     * Historico do contrato (@AR_CF_EVENTO). Admin, ou na filial do contrato: vendedor_admin, papel vf_* ou o
+     * vendedor do contrato (HistoricoContratoAcesso). O login (as vezes o CPF) so aparece para admin.
+     * O GET /{id} continua sem essa conferencia (pendencia anotada no TODO dele).
+     */
+    @GetMapping("/{id}/historico")
+    fun historico(@PathVariable id : Int, auth : Authentication): List<EventoContratoDto> {
+        if (auth !is User)
+            throw ResponseStatusException(HttpStatus.FORBIDDEN, "Você não tem permissão para acessar este recurso.")
+        val contrato = service.getById(id).tryGetValue<Contrato>()
+        if (!HistoricoContratoAcesso.pode(auth, contrato))
+            throw ResponseStatusException(HttpStatus.FORBIDDEN, "Você não tem permissão para ver o histórico deste contrato.")
+        return historico.listar(id).map { EventoContratoDto.de(it, auth.isAdmin()) }
     }
 
     @PostMapping("/nextlink")
@@ -125,6 +148,7 @@ class ContratoVendaFuturaController(
         return ResponseEntity.ok(
             service.next(link).tryGetNextValues<Contrato>()
                 .also { condicaoPagamentoContratoService.preencheNomeAVista(it.content) }
+                .also { it.content.forEach { contrato -> contrato.semUsuarioPortal() } }
         )
     }
 
@@ -164,7 +188,16 @@ class ContratoVendaFuturaController(
         val orderSales = orderService.getById(contrato.U_orderDocEntry).tryGetValue<OrderSales>()
         val cotacao = pedidoRetirada.parse(contrato,utilizacaoEntregaVendaFutura,vencimento,orderSales,numerosBoletos,
             entregasFaturadas(contrato.DocEntry!!), enderecoValidado)
-        return cotacaoController.saveForAngular(cotacao,auth)
+        return cotacaoController.saveForAngular(cotacao,auth).also { resposta ->
+            val corpo = resposta.body
+            if (corpo is Document)
+                historico.registrar(contrato.DocEntry, TipoEventoContrato.RETIRADA_SOLICITADA,
+                    DocumentoEvento("OQUT", corpo.docEntry, corpo.docNum?.toIntOrNull()), valor = BigDecimal.valueOf(corpo.total()),
+                    detalhe = "Cotacao de retirada ${corpo.docNum}")
+            else if (corpo is AutorizacaoPendenteDto)
+                historico.registrar(contrato.DocEntry, TipoEventoContrato.RETIRADA_SOLICITADA,
+                    detalhe = "Retirada retida para autorizacao ${corpo.autorizacaoId} (${corpo.motivo})")
+        }
     }
 
     /**
@@ -205,6 +238,8 @@ class ContratoVendaFuturaController(
             throw Exception("Existe adiantamento pagos e não utilizado")
 
         service.update("{\"U_status\": \"cancelado\"}",docEntryVendaFutura.toString())
+        historico.registrar(docEntryVendaFutura, TipoEventoContrato.CANCELADO,
+            detalhe = "Situacao anterior: ${contrato.U_status}")
     }
 
 
@@ -254,7 +289,12 @@ class ContratoVendaFuturaController(
     fun baixarComSpread(@PathVariable docEntry : Int, @RequestBody body : BaixaComSpreadRequest, auth : Authentication): BaixaSpreadResultado {
         exigirAdmin(auth)
         val spread = BigDecimal.valueOf(body.spread).setScale(2, RoundingMode.HALF_UP)
-        return baixaSpreadService.baixarComSpread(docEntry, spread, auth.name)
+        return baixaSpreadService.baixarComSpread(docEntry, spread, auth.name).also {
+            historico.registrar(it.ContratoDocEntry, TipoEventoContrato.SOBRA_BAIXADA,
+                DocumentoEvento("OINV", docEntry, it.NotaDocNum?.toIntOrNull()), valor = it.Diferenca,
+                detalhe = "Baixa manual com spread de R$ $spread" + (it.JdtNumAjuste?.let { jdt -> "; ajuste no lancamento $jdt" } ?: ""),
+                chave = "SPREAD-OINV-$docEntry")
+        }
     }
 
     /**
@@ -429,6 +469,9 @@ class ContratoVendaFuturaController(
         // idempotentes (setam o mesmo valor). U_vf_estornada só é setado aqui, no fim.
         creditNotesService.update("{\"U_conciliar_automatico\": \"0\"}", devolucao.docEntry.toString())
         invoiceService.update("{\"U_vf_estornada\": \"1\"}", notaSaida.docEntry.toString())
+        historico.registrar(contrato.DocEntry, TipoEventoContrato.DEVOLUCAO_VINCULADA,
+            DocumentoEvento("ORIN", devolucao.docEntry, devolucao.docNum?.toIntOrNull()), valor = totalDev,
+            detalhe = "Devolucao ${devolucao.docNum} da nota ${notaSaida.docNum}; estorno no lancamento ${vfdv.JdtNum}")
     }
 
     @GetMapping("/emitir-boletos/{docEntry}")
@@ -492,7 +535,7 @@ class ContratoVendaFuturaController(
             mapOf("U_Localidade" to localidade,
                   "U_RegiaoCode" to freteContratoService.regiaoVigente(contrato.U_filial).Code),
             docEntry.toString())
-        return service.getById(docEntry).tryGetValue()
+        return service.getById(docEntry).tryGetValue<Contrato>().semUsuarioPortal()
     }
 
     /**
@@ -501,7 +544,7 @@ class ContratoVendaFuturaController(
      */
     @PostMapping("{docEntry}/condicao-pagamento/sanitizar")
     fun sanitizaCondicaoPagamento(@PathVariable docEntry : Int): Contrato {
-        return condicaoPagamentoContratoService.let { it.preencheNome(it.sanitiza(docEntry)) }
+        return condicaoPagamentoContratoService.let { it.preencheNome(it.sanitiza(docEntry)) }.semUsuarioPortal()
     }
 
     // A troca (POST troca e troca/previa) mora no TrocaContratoController / TrocaContratoService.

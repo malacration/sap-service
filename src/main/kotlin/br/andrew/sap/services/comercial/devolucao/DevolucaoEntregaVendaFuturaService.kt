@@ -1,5 +1,8 @@
 package br.andrew.sap.services.comercial.devolucao
 
+import br.andrew.sap.model.self.vendafutura.DocumentoEvento
+import br.andrew.sap.model.self.vendafutura.TipoEventoContrato
+import br.andrew.sap.services.rastreio.HistoricoContratoService
 import JournalEntry
 import br.andrew.sap.infrastructure.odata.Condicao
 import br.andrew.sap.infrastructure.odata.Filter
@@ -101,6 +104,10 @@ class DevolucaoEntregaVendaFuturaService(
     private val trava: TravaContratoVendaFutura,
     private val odbc: OdbcClient,
 ) {
+    /** Historico do contrato (rastreio). Opcional so para os testes que montam o servico na mao. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    var historico: HistoricoContratoService? = null
+
     private val logger = LoggerFactory.getLogger(DevolucaoEntregaVendaFuturaService::class.java)
 
     companion object {
@@ -128,6 +135,10 @@ class DevolucaoEntregaVendaFuturaService(
             throw IllegalStateException("Mais de uma conciliacao entre a nota e a reclassificacao; resolva no SAP [$docEntry]")
         invoiceService.update("{ \"U_conciliar_automatico\" : \"0\", \"U_vf_estornada\" : \"1\"}", docEntry.toString())
         cancelar(alvo.single())
+        historico?.registrar(nota.U_venda_futura, TipoEventoContrato.CONCILIACAO_CANCELADA,
+            DocumentoEvento("OINV", nota.docEntry, nota.docNum?.toIntOrNull()),
+            detalhe = "Conciliacao ${alvo.single().ReconNum} da NF ${nota.docNum} com a reclassificacao $vfet cancelada para a devolucao no SAP",
+            chave = "CONCILIACAO_CANCELADA-${alvo.single().ReconNum}")
         return alvo
     }
 
@@ -215,6 +226,10 @@ class DevolucaoEntregaVendaFuturaService(
             conciliacao.conciliar(docEntry, vfet)
             logger.info("Devolucao {} da entrega NF {} (contrato {}) emitida pelo portal por {}; VFDV {}",
                 devolucao.docNum, nota.docNum, contrato, usuario.name, vfdv.JdtNum)
+            historico?.registrar(contrato, TipoEventoContrato.ENTREGA_DEVOLVIDA,
+                DocumentoEvento("ORIN", devolucao.docEntry, devolucao.docNum?.toIntOrNull()),
+                valor = devolucao.DocTotal?.toBigDecimalOrNull(),
+                detalhe = "Devolucao da NF ${nota.docNum}; estorno da reclassificacao no lancamento ${vfdv.JdtNum}")
             listOfNotNull(
                 DocumentoGerado("DEVOLUCAO", devolucao.docEntry!!, devolucao.docNum?.toIntOrNull()),
                 vfdv.JdtNum?.let { DocumentoGerado("VFDV", it, it) },
