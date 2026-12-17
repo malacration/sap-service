@@ -458,7 +458,8 @@ class TrocaContratoService(
 
     /**
      * Hash do plano: linhas do contrato depois da troca (item, quantidade), tipo e base do frete,
-     * adiantamentos devolvidos e emitidos com o valor de cada um (em centavos) e o vencimento, e
+     * adiantamentos devolvidos e emitidos com o valor de cada um (em centavos) e o vencimento (o do
+     * devolvido tambem: devolucao de valor exato nao emite residual que denuncie a mudanca), e
      * liberacoes exigidas. A diferenca total e o frete novo ficam fora (comparados com tolerancia de
      * R$ 0,01); avisos e erros tambem (texto, nao plano). Nao e assinado: detecta mudanca entre a
      * previa e a gravacao, nao prova que o vendedor viu a previa.
@@ -476,7 +477,7 @@ class TrocaContratoService(
         listOf(previa.freteRemovido, previa.freteAdicionado).forEach { partes += "frete=${it?.base ?: "-"}|${n(it?.quantidade)}" }
         // valor de cada documento arredondado a centavos: mesmo total com outro rateio (residual de outro
         // adiantamento, parcelas da condicao) tambem diverge
-        previa.boletosCancelar.forEach { partes += "devolve=${it.docEntry}|${centavos(it.valor)}" }
+        previa.boletosCancelar.forEach { partes += "devolve=${it.docEntry}|${centavos(it.valor)}|${it.vencimento ?: "-"}" }
         previa.boletosEmitir.forEach { partes += "emite=${centavos(it.valor)}|${it.vencimento ?: "-"}|${it.vencimentoOriginal ?: "-"}" }
         partes += "liberacoes=${previa.liberacoesNecessarias.joinToString(",")}"
         val hash = java.security.MessageDigest.getInstance("SHA-256").digest(partes.joinToString("\n").toByteArray())

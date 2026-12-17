@@ -968,4 +968,21 @@ class TrocaContratoServiceTest {
         assertTrue(previa.erros.none { it.contains("invalida") }, previa.erros.toString())
         assertEquals(0, BigDecimal("10").compareTo(previa.quantidadeAdicionada))
     }
+
+    @Test
+    fun `adiantamento devolvido pelo valor exato com outro vencimento diverge`() {
+        carrega(contrato(qtd = 30.0, frete = 180.0))
+        whenever(classificacao.classificar(658)).doReturn(listOf(pago(1, "1178.20"), boleto(2, "589.10", "20270105")))
+        documentos(1, 2)
+        val pedido = confirmado(PedidoTroca("658", listOf(ItemTroca("A", 10.0, 52.91)), listOf()))
+        // mesmo adiantamento, mesmo valor, outro vencimento: sem residual, so o vencimento denuncia
+        whenever(classificacao.classificar(658)).doReturn(listOf(pago(1, "1178.20"), boleto(2, "589.10", "20270120")))
+
+        val erro = assertThrows<PreviaDivergenteException> { service.executar(pedido, vendedor) }
+
+        assertEquals("itens, adiantamentos, vencimentos ou liberacoes da troca", erro.motivo)
+        assertTrue(erro.previa.boletosEmitir.isEmpty())
+        assertEquals("2027-01-20", erro.previa.boletosCancelar.single().vencimento)
+        verify(batch, never()).run(any<BatchList>())
+    }
 }
