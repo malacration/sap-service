@@ -58,10 +58,10 @@ class SanitizacaoSqlTest(unittest.TestCase):
         self.db.execute('INSERT INTO ORIN (DocEntry,DocNum,DocTotal,CANCELED) VALUES (50,60,?,?)', (quantidade * 10, cancelada))
         self.db.execute('INSERT INTO RIN1 VALUES (50,20,13,0,?)', (quantidade,))
 
-    def test_cancelada_e_vfec_elegivel_para_analise(self):
+    def test_cancelada_vfec_e_vfet_entram_na_previa(self):
         self.assertEqual([10], [r['TransId'] for r in self.query()])
         self.db.execute("UPDATE OJDT SET TransCode='VFET'")
-        self.assertEqual([], self.query())
+        self.assertEqual([('VFET', 10)], [(r['TransCode'], r['TransId']) for r in self.query()])
 
     def test_origem_ativa_sem_devolucao_nao_entra(self):
         self.db.execute("UPDATE OINV SET CANCELED='N'")
@@ -107,6 +107,19 @@ class SanitizacaoSqlTest(unittest.TestCase):
         self.assertEqual([1,1], [r['ReconNum'] for r in rows])
         self.assertEqual([10,70], [r['TransId'] for r in rows])
         self.assertEqual(1, rows[0]['TransRowId'])
+
+    def test_botao_devolucao_so_cancela_reconciliacao_vfec_da_nota(self):
+        self.db.executescript('''
+            INSERT INTO OITR (ReconNum,Canceled,ReconType) VALUES (9,'N',0),(10,'N',0),(11,'N',16);
+            INSERT INTO ITR1 (ReconNum,TransId,TransRowId,SrcObjTyp,SrcObjAbs) VALUES
+                (9,100,0,13,20),(9,10,1,30,10),
+                (10,100,0,13,20),(10,90,1,24,90),
+                (11,100,0,13,20),(11,10,1,30,10);
+        ''')
+        sql = (pathlib.Path(__file__).resolve().parents[2] /
+               'main/resources/views/venda-futura/reconciliacoes-vfec-nota.sql').read_text()
+        rows = self.db.execute(sql, {'docEntry': 20}).fetchall()
+        self.assertEqual([9], [r['ReconNum'] for r in rows])
 
     def test_apropriacao_cancelada_continua_visivel_sem_documento_cancelador(self):
         self.db.executescript('''INSERT INTO OINV (DocEntry,SeqCode,U_TX_DocEntryRef,CANCELED) VALUES

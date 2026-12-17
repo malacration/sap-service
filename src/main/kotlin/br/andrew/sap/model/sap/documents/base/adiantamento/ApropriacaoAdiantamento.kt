@@ -6,10 +6,14 @@ import java.math.BigDecimal
 
 class ApropriacaoResultado(val downPayments: List<DownPaymentsToDraw>, val diferenca: BigDecimal)
 
-class ApropriacaoAdiantamento(val invoice : Invoice, val adiantamentos : List<DownPayment>){
+class ApropriacaoAdiantamento(
+    val invoice : Invoice,
+    val adiantamentos : List<DownPayment>,
+    val totalNecessario : BigDecimal = BigDecimal(invoice.DocTotal ?: "0")
+){
 
     fun calcular() : ApropriacaoResultado {
-        var totalNecessario = BigDecimal(invoice.DocTotal ?: "0")
+        var totalNecessario = this.totalNecessario
         var resultado = mutableListOf<DownPaymentsToDraw>()
         adiantamentos.filter { it.adiantamentoDisponivel().compareTo(BigDecimal.ZERO) > 0}
             .forEach { adiantamento ->

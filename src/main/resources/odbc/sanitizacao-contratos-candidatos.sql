@@ -1,10 +1,10 @@
 WITH "Origens" AS (
-    SELECT j."TransId", i."DocEntry", i."DocNum", i."U_venda_futura" AS "Contrato",
+    SELECT j."TransId", j."TransCode", j."RefDate" AS "DataLancamento", i."DocEntry", i."DocNum", i."U_venda_futura" AS "Contrato",
            i."BPLId", i."CardCode", i."CardName", i."DocTotal", i."CANCELED"
     FROM "OJDT" j
     JOIN "OINV" i ON TO_NVARCHAR(i."DocNum") = j."Ref1"
       AND i."U_venda_futura" > 0 AND i."U_entrega_vf" = '1' AND i."CANCELED" IN ('N', 'Y')
-    WHERE j."TransCode" = 'VFEC' AND j."TransType" = 30
+    WHERE j."TransCode" IN ('VFEC', 'VFET') AND j."TransType" = 30
       AND COALESCE(j."StornoToTr", 0) = 0
       AND NOT EXISTS (SELECT 1 FROM "OJDT" e WHERE e."StornoToTr" = j."TransId")
       AND j."TransId" > :apos AND (:transId = 0 OR j."TransId" = :transId)

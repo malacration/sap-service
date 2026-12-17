@@ -132,4 +132,19 @@ class ApropriacaoAdiantamentoTests {
         Assertions.assertEquals(0, resultado.downPayments.size)
         Assertions.assertEquals(0, BigDecimal("120").compareTo(resultado.diferenca))
     }
+
+    @Test
+    fun apropriaPeloTotalInformado(){
+        val adiantamento = DownPayment("","", listOf(),"").also {
+            it.docEntry = 1
+            it.docNum = "1"
+            it.apropriado = BigDecimal.ZERO
+            it.DocTotal = "24044.00"
+        }
+        val invoice = Invoice("","", listOf(),"").also { it.DocTotal = "22240.70" }
+        val resultado = ApropriacaoAdiantamento(invoice, listOf(adiantamento), BigDecimal("9617.60")).get()
+
+        Assertions.assertEquals(1,resultado.size)
+        Assertions.assertEquals(0, BigDecimal("9617.60").compareTo(resultado[0].grossAmountToDraw))
+    }
 }

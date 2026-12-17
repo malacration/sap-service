@@ -7,6 +7,9 @@ import br.andrew.sap.model.sap.comercial.InternalReconciliations
 import br.andrew.sap.model.sap.comercial.InternalReconciliationsBuilder
 import br.andrew.sap.model.sap.comercial.ReconciliationRow
 import br.andrew.sap.model.sap.documents.Invoice
+import br.andrew.sap.model.sap.documents.base.InstallmentRow
+import br.andrew.sap.schedules.futura.LancamentoAbertoVf
+import java.math.BigDecimal
 import br.andrew.sap.model.sap.documents.base.Document
 import br.andrew.sap.model.sap.documents.base.Product
 import br.andrew.sap.model.sap.documents.base.adiantamento.DownPaymentsToDraw
@@ -50,7 +53,8 @@ class ApropriacaoVendaFuturaService(
         journalReclassificado: JournalEntry,
         downPayments: List<DownPaymentsToDraw>,
         creditosExtras: List<ReconciliationRow> = listOf(),
-        notaAdicionalMemo: String? = null
+        notaAdicionalMemo: String? = null,
+        saldoPorLinha: Map<Int, BigDecimal>? = null
     ): Document {
         if (itemConciliacaoVendaFutura.isBlank() || contaControle.isBlank() || sequenceCode <= 0)
             throw Exception("Configuração de venda-futura (adiantamento-item/conta-controle/sequencia_adiantamento) ausente neste ambiente")
@@ -64,6 +68,16 @@ class ApropriacaoVendaFuturaService(
                 "A entrega NF ${invoice.docNum} do contrato [${invoice.U_venda_futura}] ja foi apropriada " +
                     "(${existentes.joinToString { it.DocNum }}). O lancamento ${journalReclassificado.JdtNum} nao sera apropriado de novo."
             )
+
+        // Antes de gravar qualquer coisa: cada debito do VFET so concilia o saldo aberto da propria linha.
+        val debitosReclassificacao = journalReclassificado.getReconciliationRows(DebOrCredt.Debit).let { debitos ->
+            if (saldoPorLinha == null) debitos
+            else debitos.map {
+                val saldo = saldoPorLinha[it.transRowId()]
+                    ?: throw Exception("Linha ${it.transRowId()} do lancamento ${journalReclassificado.JdtNum} sem saldo aberto")
+                InstallmentRow(it.transNumReconciliation(), it.transRowId(), saldo.toDouble(), it.shortNameReconciliation())
+            }
+        }
 
         val invoiceApropiacao = Invoice(
             invoice.CardCode, null,
@@ -91,7 +105,7 @@ class ApropriacaoVendaFuturaService(
             .tryGetValue<Document>()
 
         val internalRecon = InternalReconciliationsBuilder(
-            journalReclassificado.getReconciliationRows(DebOrCredt.Debit),
+            debitosReclassificacao,
             apropriado.getReconciliationRows(DebOrCredt.Credt) + creditosExtras,
         ).build()
         try {
@@ -123,6 +137,19 @@ class ApropriacaoVendaFuturaService(
             ApropriacaoAtiva(it["DocEntry"].toString(), it["DocNum"].toString(), it["Apropriado"].toString().toBigDecimal())
         }
     }
+
+    fun lancamentosAbertos(nota: Int): List<LancamentoAbertoVf> =
+        odbc.consultar(SqlResource.carregar("odbc/devolucao-vf-lancamentos-abertos.sql"), mapOf("nota" to nota), 100).rows.map {
+            LancamentoAbertoVf(
+                it["Origem"].toString(),
+                it["TransId"].toString().toBigDecimal().intValueExact(),
+                it["LineId"].toString().toBigDecimal().intValueExact(),
+                it["ShortName"].toString(),
+                it["Account"].toString(),
+                it["BalDueDeb"].toString().toBigDecimal().setScale(2),
+                it["BalDueCred"].toString().toBigDecimal().setScale(2),
+            )
+        }
 
     private fun reconciliationDebug(
         journalReclassificado: JournalEntry,

@@ -26,7 +26,7 @@ class TrocaLocalidadeContratoTest {
     private val freteContratoService = mock<FreteContratoService>()
     private val controller = ContratoVendaFuturaController(mock(), mock(), mock(), mock(), mock(), mock(),
         mock(), mock(), mock(), orderService, mock(), mock(), mock(), mock(), 9, mock(),
-        freteContratoService, mock(), mock())
+        freteContratoService, mock(), mock(), mock())
 
     private fun contrato(frete: Double, localidade: Int? = null) =
         Contrato(99, "C0001", mutableListOf(Item("A", "A", 10.0, 1.0, 10.0, 0.0, 1.0, "UN")), 1, "Cliente", 2, frete).also {

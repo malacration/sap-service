@@ -50,6 +50,11 @@ class InternalReconciliationsService(
         )?.tryGetValues<RecomNum>() ?: listOf()
     }
 
+    /** Apenas reconciliações manuais entre a nota e um lançamento VFEC ativo. */
+    fun reconciliacoesVfecNota(docEntry: Int): List<RecomNum> =
+        sqlQueriesService.execute("reconciliacoes-vfec-nota.sql", listOf(Parameter("docEntry", docEntry)))
+            ?.tryGetValues<RecomNum>() ?: emptyList()
+
     /**
      * Tipos de objeto (SrcObjTyp) das contrapartidas com que [document] está conciliado em
      * reconciliações internas não canceladas. 13 = nota de saída, 14 = devolução,
