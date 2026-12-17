@@ -83,3 +83,31 @@ class SigiloUsuarioPortalTest {
         assertSame(texto, SigiloUsuarioPortal.limpar(texto))
     }
 }
+
+/** Venda retida: o aprovador ve o documento, nao o login de quem pediu; a aprovacao continua com o criador guardado. */
+class SigiloAutorizacaoTest {
+    @Test
+    fun `autorizacao devolvida ao aprovador sai sem o login de quem pediu`() {
+        val payload = CarimboPortal.guardarCriador("""{"CardCode":"C1","DocTotal":100.00}""",
+            br.andrew.sap.model.authentication.IdentidadePortal("Fulano", "12345678900", 123, 45, "f@empresa.com.br"))
+        fun autorizacao() = br.andrew.sap.model.sistema.Autorizacao("17", "DESCONTO", "C1", payload).also {
+            it.Code = 3; it.U_status = "PENDENTE"; it.U_motivo = "DESCONTO"
+        }
+        val service = mock(br.andrew.sap.services.autorizacao.AutorizacaoService::class.java)
+        val autorizadores = mock(br.andrew.sap.services.autorizacao.AutorizadorService::class.java)
+        whenever(service.getTodas()).thenReturn(listOf(autorizacao()))
+        whenever(service.get(3)).thenReturn(autorizacao())
+        whenever(autorizadores.podeAutorizar(org.mockito.kotlin.any(), org.mockito.kotlin.any())).thenReturn(true)
+        val mvc = MockMvcBuilders.standaloneSetup(br.andrew.sap.controllers.autorizacao.AutorizacaoController(service, autorizadores))
+            .setControllerAdvice(OcultaUsuarioPortalNaResposta()).build()
+        val aprovador = br.andrew.sap.model.authentication.User("9", "Aprovador", br.andrew.sap.model.authentication.UserOriginEnum.EmployeesInfo,
+            "aprovador", bussinesPlace = listOf())
+        listOf("/autorizacao", "/autorizacao/3", "/autorizacao/pendentes").forEach { caminho ->
+            val corpo = mvc.perform(get(caminho).principal(aprovador)).andReturn().response.contentAsString
+            assertFalse(corpo.contains("12345678900"), "$caminho: $corpo")
+            assertTrue(corpo.contains("C1") && corpo.contains("E123/V45"), "$caminho: $corpo")
+        }
+        // o que fica no SAP (e a aprovacao le) continua com o criador
+        assertTrue(payload.contains("12345678900"))
+    }
+}

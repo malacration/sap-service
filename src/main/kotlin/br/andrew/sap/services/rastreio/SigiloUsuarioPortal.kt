@@ -3,6 +3,7 @@ package br.andrew.sap.services.rastreio
 import br.andrew.sap.infrastructure.odata.NextLink
 import br.andrew.sap.infrastructure.odata.OData
 import br.andrew.sap.model.self.vendafutura.Contrato
+import br.andrew.sap.model.sistema.Autorizacao
 import br.andrew.sap.services.batch.BatchResponse
 import org.springframework.core.MethodParameter
 import org.springframework.data.domain.Page
@@ -19,8 +20,9 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyAdvice
  * Muitos endpoints devolvem o OData cru do SAP (ex.: /pedido-venda/raw/{id}) ou o corpo de um $batch, e por
  * ali o campo passaria inteiro. O resto do rastreio (codigo SAP, e-mail corporativo, data) continua.
  *
- * Cobre o que carrega JSON do SAP sem model: texto, Map/OData, listas, BatchResponse, Page, NextLink e o
- * Contrato (unico model com os campos). Outro model nao tem os campos e passa como esta.
+ * Cobre o que carrega JSON do SAP sem model: texto, Map/OData, listas, BatchResponse, Page, NextLink, o
+ * Contrato (unico model com os campos) e a Autorizacao (o U_payload guarda quem pediu). Outro model nao tem os
+ * campos e passa como esta.
  */
 object SigiloUsuarioPortal {
     private val CAMPOS = setOf(CarimboPortal.CRIADO_POR, CarimboPortal.ALTERADO_POR)
@@ -44,6 +46,9 @@ object SigiloUsuarioPortal {
         is Array<*> -> limparLista(valor.asList())?.toTypedArray() ?: valor
         is BatchResponse -> valor.body?.let { limparTexto(it) }?.takeIf { it != valor.body }?.let { valor.copy(body = it) } ?: valor
         is Contrato -> valor.semUsuarioPortal()
+        // a venda retida guarda quem pediu no U_payload (CarimboPortal.guardarCriador) para a aprovacao; o
+        // registro e lido do SAP a cada pedido, entao limpar a resposta nao muda o que a aprovacao usa
+        is Autorizacao -> valor.also { it.U_payload = limparTexto(it.U_payload) }
         is NextLink<*> -> limparLista(valor.content)?.let { NextLink(it, valor.nextLink) } ?: valor
         is Page<*> -> limparLista(valor.content)?.let { PageImpl<Any>(it.map { i -> i as Any }, valor.pageable, valor.totalElements) } ?: valor
         else -> valor
