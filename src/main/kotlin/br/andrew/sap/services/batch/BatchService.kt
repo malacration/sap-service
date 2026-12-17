@@ -2,6 +2,8 @@ package br.andrew.sap.services.batch
 
 import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.model.sistema.SapEnvrioment
+import br.andrew.sap.model.self.vendafutura.Contrato
+import br.andrew.sap.services.rastreio.TipoCarimbo
 import br.andrew.sap.services.security.AuthService
 import br.andrew.sap.services.cadastro.BusinessPartnersService
 import br.andrew.sap.services.abstracts.EntitiesService
@@ -61,7 +63,11 @@ class BatchService(val rest : RestTemplate,
     private fun getChangeSet(changeSetUUID : String, item : BatchItem, contentId : Int, semCarimbo: Boolean) : String{
         val temCorpo = item.method.temCorpo()
         // o usuario do portal entra aqui tambem: o batch nao passa pelo save/update do servico
-        val json = if(!temCorpo) "" else if (semCarimbo) corpoJson(CarimboPortal.semCampos(item.service.carimbo, item.payload))
+        val json = if(!temCorpo) "" else if (semCarimbo) corpoJson(
+            // The contract PUT replaces the complete UDO. Its typed model came from SAP, so retain its
+            // original audit values; if this node cannot accept them, the whole changeset must fail.
+            if (item.method == BatchMethod.PUT && item.service.carimbo == TipoCarimbo.CONTRATO && item.payload is Contrato)
+                item.payload else CarimboPortal.semCampos(item.service.carimbo, item.payload))
             else corpoJson(CarimboPortal.carimbar(item.service.carimbo, item.payload,
                 criacao = item.method == BatchMethod.POST, substituicao = item.method == BatchMethod.PUT))
         val batchId : BatchId? = if(item.payload is BatchId) item.payload as BatchId else null
