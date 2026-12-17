@@ -3,6 +3,7 @@ package br.andrew.sap.services.comercial.diagnostico
 import br.andrew.sap.services.comercial.diagnostico.CausaDiagnostico.*
 import br.andrew.sap.services.comercial.diagnostico.ConsultaDiagnostico.*
 import br.andrew.sap.services.odbc.OdbcClient
+import br.andrew.sap.services.odbc.OdbcException
 import br.andrew.sap.services.odbc.QueryResponse
 import br.andrew.sap.services.odbc.SqlResource
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -96,5 +97,58 @@ class DiagnosticoVendaFuturaServiceTest {
             assertFalse(sql.contains("\"CardName\"") || sql.contains("\"LicTradNum\""), "${q.name} traz dado do cliente")
             assertFalse(sql.lineSequence().any { it.contains("--") }, "${q.name} enviaria comentario")
         }
+    }
+
+    @Test
+    fun `consulta que falha vira indisponivel e as outras seguem`() {
+        val odbc = mock<OdbcClient>()
+        whenever(odbc.consultar(any(), any(), any())).thenAnswer { inv ->
+            val sql = inv.getArgument<String>(0)
+            when {
+                sql == SqlResource.carregar(Q4.recurso) -> throw OdbcException("erro_banco", "invalid column name: C.U_tipoFrete")
+                sql == SqlResource.carregar(Q6.recurso) -> QueryResponse(rows = listOf(mapOf("Contrato" to 517)))
+                else -> QueryResponse()
+            }
+        }
+        val d = DiagnosticoVendaFuturaService(odbc).diagnosticar(517)
+        verify(odbc, times(9)).consultar(any(), any(), any())
+        assertEquals(listOf(517), causa(d, C2)!!.contratos, "Q6 rodou apesar da Q4")
+        val q4 = d.consultas.single { it.consulta == Q4 }
+        assertEquals("invalid column name: C.U_tipoFrete", q4.erro)
+        assertTrue(q4.linhas.isEmpty())
+        assertTrue(d.consultas.filter { it.consulta != Q4 }.all { it.erro == null })
+        assertTrue(d.observacoes.contains("Q4 indisponivel: invalid column name: C.U_tipoFrete"), d.observacoes.toString())
+        assertTrue(d.causasNaoAvaliadas.isEmpty(), "nenhuma causa depende da Q4")
+    }
+
+    @Test
+    fun `causa que depende de consulta que falhou nao e avaliada`() {
+        val d = DiagnosticoVendaFuturaService.montar(null, mapOf(
+            Q2 to listOf(mapOf("Contrato" to 800, "Diferenca" to "500", "BoletosQueValem" to "1500")),
+            Q6 to listOf(mapOf("Contrato" to 517))),
+            falhas = mapOf(Q1 to "timeout"))
+        assertEquals(null, causa(d, C8), "sem Q1 a sobra de C8 seria falso sinal")
+        assertEquals(listOf(C1, C5, C8), d.causasNaoAvaliadas)
+        assertEquals(listOf(517), causa(d, C2)!!.contratos)
+        assertTrue(d.observacoes.any { it == "Q1 indisponivel: timeout" })
+        assertTrue(d.observacoes.any { it.contains("C1, C5, C8") })
+    }
+
+    @Test
+    fun `todas as consultas falhando ainda devolve o diagnostico`() {
+        val odbc = mock<OdbcClient>()
+        whenever(odbc.consultar(any(), any(), any())).thenThrow(RuntimeException("sap-odbc fora\n  do ar"))
+        val d = DiagnosticoVendaFuturaService(odbc).diagnosticar(null)
+        assertTrue(d.causas.isEmpty())
+        assertEquals(CausaDiagnostico.entries.toList(), d.causasNaoAvaliadas)
+        assertTrue(d.consultas.all { it.erro == "sap-odbc fora do ar" })
+    }
+
+    @Test
+    fun `Q4 nao le U_tipoFrete e compara Incoterms como texto`() {
+        val sql = SqlResource.carregar(Q4.recurso)
+        assertFalse(sql.contains("U_tipoFrete"))
+        assertTrue(sql.contains("TRIM(t.\"Incoterms\") = '9'"))
+        assertFalse(Regex("\"Incoterms\"\\)?\\s*(=|<>)\\s*\\d").containsMatchIn(sql), "comparacao numerica com Incoterms")
     }
 }

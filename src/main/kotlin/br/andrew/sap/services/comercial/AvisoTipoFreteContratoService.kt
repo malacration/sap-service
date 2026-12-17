@@ -23,7 +23,7 @@ internal data class DestinatarioAviso(val para: EmailAdrres, val copia: List<Ema
  * [resolverDestinatarioAviso]) quando o contrato nasce com Incoterms e frete que nao batem:
  *  - entrega sem valor de frete;
  *  - retirada com valor de frete;
- *  - pedido sem Incoterms (tipo indefinido).
+ *  - pedido sem Incoterms ou com Incoterms invalido (tipo indefinido, ver [TipoFrete.doIncoterms]).
  *
  * So avisa: nao bloqueia a criacao do contrato (a TN da venda futura nao ganhou bloqueio novo).
  * Quem barra e a troca, que recusa contrato nessas condicoes. O e-mail leva so numero de contrato
@@ -58,7 +58,7 @@ class AvisoTipoFreteContratoService(
     private val avisados: MutableSet<Int> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     fun inconsistencia(tipo: TipoFrete, frete: Double): String? = when {
-        tipo == TipoFrete.INDEFINIDO -> "o pedido de origem nao tem Incoterms, entao nao da para saber se e entrega ou retirada"
+        tipo == TipoFrete.INDEFINIDO -> "o pedido de origem nao tem Incoterms valido (vazio ou fora de 0 a 9), entao nao da para saber se e entrega ou retirada"
         tipo == TipoFrete.ENTREGA && frete <= 0.0 -> "o contrato e de entrega (Incoterms diferente de 9) mas nao tem valor de frete"
         tipo == TipoFrete.RETIRADA && frete > 0.0 -> "o contrato e de retirada (Incoterms 9) mas tem valor de frete"
         else -> null

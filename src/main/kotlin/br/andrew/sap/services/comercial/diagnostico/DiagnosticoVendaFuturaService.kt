@@ -2,6 +2,7 @@ package br.andrew.sap.services.comercial.diagnostico
 
 import br.andrew.sap.services.odbc.OdbcClient
 import br.andrew.sap.services.odbc.SqlResource
+import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.math.BigDecimal
 
@@ -19,32 +20,46 @@ enum class ConsultaDiagnostico(val arquivo: String, val titulo: String) {
     val recurso: String get() = "odbc/diagnostico-vf-$arquivo.sql"
 }
 
-enum class CausaDiagnostico(val descricao: String, val tratamento: String) {
+/** [consultas]: de quais consultas a causa depende. Se alguma falhou, a causa nao e avaliada (ver montar). */
+enum class CausaDiagnostico(val descricao: String, val tratamento: String, val consultas: Set<ConsultaDiagnostico>) {
     C1("Frete inflado pelo recalculo do contrato inteiro",
-        "Sem pagamento: corrigir o frete pelo Service Layer, devolver o ODPI e emitir so o saldo. Com pagamento: financeiro decide entre reembolso e credito."),
+        "Sem pagamento: corrigir o frete pelo Service Layer, devolver o ODPI e emitir so o saldo. Com pagamento: financeiro decide entre reembolso e credito.",
+        setOf(ConsultaDiagnostico.Q1, ConsultaDiagnostico.Q3)),
     C2("Vencimento renovado para hoje + 5 sobre boleto vencido",
-        "Nao reemitir so por isso. Informar a cobranca e considerar o vencimento original para inadimplencia."),
+        "Nao reemitir so por isso. Informar a cobranca e considerar o vencimento original para inadimplencia.",
+        setOf(ConsultaDiagnostico.Q6)),
     C3("Vencimento do complementar tirado de ODPI devolvido",
-        "Valor certo: manter e ajustar so o vencimento, se a cobranca pedir. Valor errado: tratar como C1."),
+        "Valor certo: manter e ajustar so o vencimento, se a cobranca pedir. Valor errado: tratar como C1.",
+        setOf(ConsultaDiagnostico.Q3, ConsultaDiagnostico.Q7)),
     C4("ODPI devolvido e ainda vinculado",
-        "Zerar o U_venda_futura pelo Service Layer e confirmar a baixa no banco. Nao mexe em valor."),
+        "Zerar o U_venda_futura pelo Service Layer e confirmar a baixa no banco. Nao mexe em valor.",
+        setOf(ConsultaDiagnostico.Q7)),
     C5("UPDATE direto do frete, sem log",
-        "Regravar o valor correto pelo Service Layer (passa a ter log) e conciliar os boletos pela Q2."),
+        "Regravar o valor correto pelo Service Layer (passa a ter log) e conciliar os boletos pela Q2.",
+        setOf(ConsultaDiagnostico.Q1, ConsultaDiagnostico.Q2, ConsultaDiagnostico.Q5)),
     C6("ODPI com pagamento devolvido pela troca",
-        "Financeiro decide (credito ou reembolso). A troca nao devolve mais ODPI com pagamento."),
+        "Financeiro decide (credito ou reembolso). A troca nao devolve mais ODPI com pagamento.",
+        setOf(ConsultaDiagnostico.Q8)),
     C7("Quantidade entregue removida pela troca",
-        "Restaurar as linhas do contrato pelo Service Layer e recalcular os boletos pela Q2."),
+        "Restaurar as linhas do contrato pelo Service Layer e recalcular os boletos pela Q2.",
+        setOf(ConsultaDiagnostico.Q9)),
+    // C8 e o que sobra depois de C1 e C5: sem Q1/Q5 a sobra seria falsamente maior
     C8("Boleto substituto criado a mao sem vinculo",
-        "Conferir o cliente: vincular (U_venda_futura) se o valor estiver certo; senao, devolver e emitir o saldo."),
+        "Conferir o cliente: vincular (U_venda_futura) se o valor estiver certo; senao, devolver e emitir o saldo.",
+        setOf(ConsultaDiagnostico.Q1, ConsultaDiagnostico.Q2, ConsultaDiagnostico.Q5)),
 }
 
-data class ResultadoConsulta(val consulta: ConsultaDiagnostico, val titulo: String, val linhas: List<Map<String, Any?>>)
+/** [erro] preenchido = a consulta falhou e [linhas] vem vazia (nao quer dizer "nenhum caso"). */
+data class ResultadoConsulta(val consulta: ConsultaDiagnostico, val titulo: String, val linhas: List<Map<String, Any?>>,
+                             val erro: String? = null)
 
 data class SinalCausa(val causa: CausaDiagnostico, val descricao: String, val tratamento: String,
                       val contratos: List<Int>, val evidencias: List<Map<String, Any?>>)
 
 data class DiagnosticoVendaFutura(val contrato: Int?, val causas: List<SinalCausa>, val consultas: List<ResultadoConsulta>,
-                                  val observacoes: List<String>)
+                                  val observacoes: List<String>,
+                                  /** Causas nao avaliadas porque uma consulta de que dependem falhou. */
+                                  val causasNaoAvaliadas: List<CausaDiagnostico> = emptyList())
 
 /**
  * Diagnostico somente leitura das causas C1-C8 da issue do frete da troca (consultas Q1-Q9 no
@@ -52,17 +67,29 @@ data class DiagnosticoVendaFutura(val contrato: Int?, val causas: List<SinalCaus
  * esta descrito em CausaDiagnostico.tratamento.
  *
  * As consultas nao trazem nome nem documento do cliente; o CardCode so entra em join (Q6).
+ *
+ * Cada consulta roda isolada: uma que falha (ex.: HANA 260, coluna que ainda nao existe) vira
+ * "consulta indisponivel" no resultado e nas observacoes, e as outras seguem.
  */
 @Service
 class DiagnosticoVendaFuturaService(private val odbc: OdbcClient) {
 
+    private val log = LoggerFactory.getLogger(DiagnosticoVendaFuturaService::class.java)
+
     fun diagnosticar(contrato: Int?): DiagnosticoVendaFutura {
         require(contrato == null || contrato > 0) { "Contrato invalido: $contrato" }
         val params = mapOf("contrato" to (contrato ?: 0))
-        val resultados = ConsultaDiagnostico.entries.associateWith { q ->
-            odbc.consultar(SqlResource.carregar(q.recurso), params, LIMITE_LINHAS).rows
+        val resultados = mutableMapOf<ConsultaDiagnostico, List<Map<String, Any?>>>()
+        val falhas = mutableMapOf<ConsultaDiagnostico, String>()
+        ConsultaDiagnostico.entries.forEach { q ->
+            try {
+                resultados[q] = odbc.consultar(SqlResource.carregar(q.recurso), params, LIMITE_LINHAS).rows
+            } catch (e: Exception) {
+                log.warn("Diagnostico da venda futura: {} indisponivel: {}", q, e.message)
+                falhas[q] = motivo(e)
+            }
         }
-        return montar(contrato, resultados)
+        return montar(contrato, resultados, falhas)
     }
 
     /** T10 do plano do desconto: comissoes sem teto valido (somente leitura). */
@@ -84,17 +111,26 @@ class DiagnosticoVendaFuturaService(private val odbc: OdbcClient) {
 
     companion object {
         const val LIMITE_LINHAS = 5000
+        private const val TAMANHO_MOTIVO = 300
 
-        /** Classificacao pura das linhas em causas (testavel sem sap-odbc). */
-        fun montar(contrato: Int?, r: Map<ConsultaDiagnostico, List<Map<String, Any?>>>): DiagnosticoVendaFutura {
+        internal fun motivo(e: Exception): String =
+            (e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName).replace(Regex("\\s+"), " ").take(TAMANHO_MOTIVO)
+
+        /**
+         * Classificacao pura das linhas em causas (testavel sem sap-odbc). [falhas]: consulta -> motivo; a causa
+         * que depende de uma consulta que falhou nao e avaliada, para nao virar falso "nenhum caso" nem falso sinal.
+         */
+        fun montar(contrato: Int?, r: Map<ConsultaDiagnostico, List<Map<String, Any?>>>,
+                   falhas: Map<ConsultaDiagnostico, String> = emptyMap()): DiagnosticoVendaFutura {
             fun linhas(q: ConsultaDiagnostico) = r[q] ?: emptyList()
             fun contratoDe(l: Map<String, Any?>) = l["Contrato"]?.toString()?.trim()?.toBigDecimalOrNull()?.toInt()
             fun contratos(ls: List<Map<String, Any?>>) = ls.mapNotNull { contratoDe(it) }.distinct().sorted()
             fun data(l: Map<String, Any?>, campo: String) = l[campo]?.toString()?.take(10)?.replace("-", "")
 
             val sinais = mutableListOf<SinalCausa>()
+            val naoAvaliadas = CausaDiagnostico.entries.filter { c -> c.consultas.any { it in falhas } }
             fun sinal(causa: CausaDiagnostico, evidencias: List<Map<String, Any?>>) {
-                if (evidencias.isNotEmpty())
+                if (causa !in naoAvaliadas && evidencias.isNotEmpty())
                     sinais += SinalCausa(causa, causa.descricao, causa.tratamento, contratos(evidencias), evidencias)
             }
 
@@ -125,6 +161,9 @@ class DiagnosticoVendaFuturaService(private val odbc: OdbcClient) {
             })
 
             val observacoes = buildList {
+                falhas.toSortedMap().forEach { (q, motivo) -> add("$q indisponivel: $motivo") }
+                if (naoAvaliadas.isNotEmpty())
+                    add("Causas nao avaliadas por falta de consulta: ${naoAvaliadas.joinToString(", ")}.")
                 if (linhas(ConsultaDiagnostico.Q4).isNotEmpty())
                     add("Q4: ${contratos(linhas(ConsultaDiagnostico.Q4)).size} contrato(s) com Incoterms e frete inconsistentes; a troca recusa esses contratos ate a correcao.")
                 if (q2.any { (it["BoletosQueValem"]?.toString()?.toBigDecimalOrNull() ?: BigDecimal.ZERO).signum() == 0 })
@@ -132,7 +171,8 @@ class DiagnosticoVendaFuturaService(private val odbc: OdbcClient) {
                 add("C8 e heuristica: confirme pelo cliente se existe ODPI avulso sem U_venda_futura antes de vincular.")
             }
             return DiagnosticoVendaFutura(contrato, sinais,
-                ConsultaDiagnostico.entries.map { ResultadoConsulta(it, it.titulo, linhas(it)) }, observacoes)
+                ConsultaDiagnostico.entries.map { ResultadoConsulta(it, it.titulo, linhas(it), falhas[it]) }, observacoes,
+                naoAvaliadas)
         }
     }
 }
