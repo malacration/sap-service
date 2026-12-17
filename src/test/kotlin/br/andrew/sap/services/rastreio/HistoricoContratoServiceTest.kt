@@ -114,7 +114,7 @@ class HistoricoContratoServiceTest {
             HistoricoContratoService.codigo(TipoEventoContrato.ADIANTAMENTO_VINCULADO, DocumentoEvento("ODPI", 5), null, 2))
         assertNotEquals(HistoricoContratoService.codigo(TipoEventoContrato.TROCA, null, null, 7),
             HistoricoContratoService.codigo(TipoEventoContrato.TROCA, null, null, 7))
-        // chave longa e cortada, o contrato nao
+        // chave longa usa hash, o contrato nao e cortado
         val longo = HistoricoContratoService.codigo(TipoEventoContrato.TROCA, null, "x".repeat(80), Int.MAX_VALUE)
         assertEquals(50, longo.length)
         assertTrue(longo.endsWith("-C${Int.MAX_VALUE}"), longo)
@@ -279,6 +279,17 @@ class HistoricoContratoAcessoTest {
             assertNull(EventoContratoDto.de(evento.copy(U_Tipo = tipo), false).detalhe)
         }
         assertTrue(EventoContratoDto.de(evento, true).detalhe!!.contains("12345678900"))
+    }
+
+    @Test
+    fun `codes longos diferem nos ultimos digitos do documento`() {
+        val tipo = TipoEventoContrato.ADIANTAMENTO_SUBSTITUIDO
+        fun codigo(id: Int) = HistoricoContratoService.codigo(tipo, DocumentoEvento("ODPI", id), null, Int.MAX_VALUE)
+        val primeiro = codigo(Int.MAX_VALUE - 1)
+        val segundo = codigo(Int.MAX_VALUE)
+        assertNotEquals(primeiro, segundo)
+        assertEquals(primeiro, codigo(Int.MAX_VALUE - 1))
+        assertTrue(listOf(primeiro, segundo).all { it.length <= 50 && it.endsWith("-C${Int.MAX_VALUE}") })
     }
 
 }

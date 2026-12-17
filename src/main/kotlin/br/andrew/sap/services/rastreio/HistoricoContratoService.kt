@@ -196,7 +196,12 @@ class HistoricoContratoService(private val eventos: EventoContratoService) {
             val fixo = chave ?: documento?.docEntry?.let { "${tipo.name}-${documento.tipo}-$it" }
                 ?: return UUID.randomUUID().toString().replace("-", "").take(50)
             val sufixo = "-C$contrato"
-            return fixo.take(50 - sufixo.length) + sufixo
+            if (fixo.length + sufixo.length <= 50) return fixo + sufixo
+            // Hash the whole key, including the contract; truncating its right edge loses DocEntry digits.
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+                .digest("${tipo.name}|${documento?.tipo}|${documento?.docEntry}|$fixo|$contrato".toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+            return "H" + digest.take(49 - sufixo.length) + sufixo
         }
 
         /**
