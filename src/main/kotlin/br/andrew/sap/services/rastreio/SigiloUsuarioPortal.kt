@@ -1,5 +1,7 @@
 package br.andrew.sap.services.rastreio
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
+import br.andrew.sap.model.authentication.IdentidadePortal
 import br.andrew.sap.infrastructure.odata.NextLink
 import br.andrew.sap.infrastructure.odata.OData
 import br.andrew.sap.model.self.vendafutura.Contrato
@@ -37,49 +39,67 @@ object SigiloUsuarioPortal {
         else ESCAPADO.replace(TEXTO.replace(texto, "$1null"), "$1null")
 
     /** Copia sem o login; devolve o proprio valor quando nao ha o que tirar. */
-    fun limpar(valor: Any?): Any? = when (valor) {
+    fun limpar(valor: Any?, identidade: IdentidadePortalService? = null): Any? = when (valor) {
         null -> null
         is String -> limparTexto(valor)
-        is OData -> limparMapa(valor)?.let { OData(it) } ?: valor
-        is Map<*, *> -> limparMapa(valor) ?: valor
-        is Collection<*> -> limparLista(valor) ?: valor
-        is Array<*> -> limparLista(valor.asList())?.toTypedArray() ?: valor
+        is OData -> limparMapa(valor, identidade)?.let { OData(it) } ?: valor
+        is Map<*, *> -> limparMapa(valor, identidade) ?: valor
+        is Collection<*> -> limparLista(valor, identidade) ?: valor
+        is Array<*> -> limparLista(valor.asList(), identidade)?.toTypedArray() ?: valor
         is BatchResponse -> valor.body?.let { limparTexto(it) }?.takeIf { it != valor.body }?.let { valor.copy(body = it) } ?: valor
         is Contrato -> valor.semUsuarioPortal()
         // a venda retida guarda quem pediu no U_payload (CarimboPortal.guardarCriador) para a aprovacao; o
         // registro e lido do SAP a cada pedido, entao limpar a resposta nao muda o que a aprovacao usa
-        is Autorizacao -> valor.also { it.U_payload = limparTexto(it.U_payload) }
-        is NextLink<*> -> limparLista(valor.content)?.let { NextLink(it, valor.nextLink) } ?: valor
-        is Page<*> -> limparLista(valor.content)?.let { PageImpl<Any>(it.map { i -> i as Any }, valor.pageable, valor.totalElements) } ?: valor
+        is Autorizacao -> copiarAutorizacao(valor, identidade)
+        is NextLink<*> -> limparLista(valor.content, identidade)?.let { NextLink(it, valor.nextLink) } ?: valor
+        is Page<*> -> limparLista(valor.content, identidade)?.let { PageImpl<Any>(it.map { i -> i as Any }, valor.pageable, valor.totalElements) } ?: valor
         else -> valor
     }
 
-    private fun limparMapa(mapa: Map<*, *>): LinkedHashMap<String, Any?>? {
+    private val leitor = JacksonMappers.kotlin()
+
+    private fun copiarAutorizacao(original: Autorizacao, identidade: IdentidadePortalService?): Autorizacao {
+        val campos = runCatching { leitor.readValue(original.U_payload, CamposPortal::class.java) }.getOrNull()
+        val codigo = IdentidadePortal.lerCodigoSap(campos?.criadoSap)
+        val nome = if (campos?.criadoPor == original.U_solicitante && campos?.criadoPor != null)
+            runCatching { identidade?.criadorDe(campos)?.nome }.getOrNull() else null
+        val seguro = nome?.takeUnless { IdentidadePortal.nomeIdentifica(it, original.U_solicitante) }
+            ?: IdentidadePortal.nomeNeutro(codigo.first, codigo.second)
+        return Autorizacao(original.U_tipoDocumento, original.U_motivo, original.U_cardCode, limparTexto(original.U_payload)).also {
+            it.Code = original.Code; it.Name = original.Name; it.U_cardName = original.U_cardName
+            it.U_valor = original.U_valor; it.U_status = original.U_status
+            it.U_solicitante = original.U_solicitante?.let { seguro }; it.U_autorizador = original.U_autorizador
+            it.U_observacao = original.U_observacao; it.U_docEntryCriado = original.U_docEntryCriado
+            it.U_offline_id = original.U_offline_id
+        }
+    }
+
+    private fun limparMapa(mapa: Map<*, *>, identidade: IdentidadePortalService?): LinkedHashMap<String, Any?>? {
         var mudou = false
         val copia = LinkedHashMap<String, Any?>()
         mapa.forEach { (chave, valor) ->
             if (chave in CAMPOS) { mudou = true; return@forEach }
-            val limpo = limpar(valor)
+            val limpo = limpar(valor, identidade)
             if (limpo !== valor) mudou = true
             copia[chave.toString()] = limpo
         }
         return copia.takeIf { mudou }
     }
 
-    private fun limparLista(lista: Collection<*>): List<Any?>? {
+    private fun limparLista(lista: Collection<*>, identidade: IdentidadePortalService?): List<Any?>? {
         var mudou = false
-        val copia = lista.map { item -> limpar(item).also { if (it !== item) mudou = true } }
+        val copia = lista.map { item -> limpar(item, identidade).also { if (it !== item) mudou = true } }
         return copia.takeIf { mudou }
     }
 }
 
 /** Aplica o [SigiloUsuarioPortal] em toda resposta de controller. */
 @RestControllerAdvice
-class OcultaUsuarioPortalNaResposta : ResponseBodyAdvice<Any> {
+class OcultaUsuarioPortalNaResposta(private val identidade: IdentidadePortalService? = null) : ResponseBodyAdvice<Any> {
     override fun supports(returnType: MethodParameter, converterType: Class<out HttpMessageConverter<*>>): Boolean = true
 
     override fun beforeBodyWrite(body: Any?, returnType: MethodParameter, selectedContentType: MediaType,
                                  selectedConverterType: Class<out HttpMessageConverter<*>>,
                                  request: ServerHttpRequest, response: ServerHttpResponse): Any? =
-        SigiloUsuarioPortal.limpar(body)
+        SigiloUsuarioPortal.limpar(body, identidade)
 }

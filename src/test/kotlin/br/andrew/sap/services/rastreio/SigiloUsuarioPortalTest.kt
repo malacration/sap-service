@@ -91,23 +91,31 @@ class SigiloAutorizacaoTest {
         val payload = CarimboPortal.guardarCriador("""{"CardCode":"C1","DocTotal":100.00}""",
             br.andrew.sap.model.authentication.IdentidadePortal("Fulano", "12345678900", 123, 45, "f@empresa.com.br"))
         fun autorizacao() = br.andrew.sap.model.sistema.Autorizacao("17", "DESCONTO", "C1", payload).also {
-            it.Code = 3; it.U_status = "PENDENTE"; it.U_motivo = "DESCONTO"
+            it.Code = 3; it.U_status = "PENDENTE"; it.U_motivo = "DESCONTO"; it.U_solicitante = "12345678900"
         }
         val service = mock(br.andrew.sap.services.autorizacao.AutorizacaoService::class.java)
         val autorizadores = mock(br.andrew.sap.services.autorizacao.AutorizadorService::class.java)
-        whenever(service.getTodas()).thenReturn(listOf(autorizacao()))
-        whenever(service.get(3)).thenReturn(autorizacao())
+        val stored = autorizacao()
+        whenever(service.getTodas()).thenReturn(listOf(stored))
+        whenever(service.get(3)).thenReturn(stored)
+        val identidade = mock(IdentidadePortalService::class.java)
+        whenever(identidade.criadorDe(org.mockito.kotlin.any())).thenReturn(
+            br.andrew.sap.model.authentication.IdentidadePortal("Maria Silva", "12345678900", 123, 45))
         whenever(autorizadores.podeAutorizar(org.mockito.kotlin.any(), org.mockito.kotlin.any())).thenReturn(true)
         val mvc = MockMvcBuilders.standaloneSetup(br.andrew.sap.controllers.autorizacao.AutorizacaoController(service, autorizadores))
-            .setControllerAdvice(OcultaUsuarioPortalNaResposta()).build()
+            .setControllerAdvice(OcultaUsuarioPortalNaResposta(identidade)).build()
         val aprovador = br.andrew.sap.model.authentication.User("9", "Aprovador", br.andrew.sap.model.authentication.UserOriginEnum.EmployeesInfo,
             "aprovador", bussinesPlace = listOf())
         listOf("/autorizacao", "/autorizacao/3", "/autorizacao/pendentes").forEach { caminho ->
             val corpo = mvc.perform(get(caminho).principal(aprovador)).andReturn().response.contentAsString
             assertFalse(corpo.contains("12345678900"), "$caminho: $corpo")
-            assertTrue(corpo.contains("C1") && corpo.contains("E123/V45"), "$caminho: $corpo")
+            assertTrue(corpo.contains("C1") && corpo.contains("E123/V45") && corpo.contains("Maria Silva"), "$caminho: $corpo")
         }
         // o que fica no SAP (e a aprovacao le) continua com o criador
         assertTrue(payload.contains("12345678900"))
+        assertEquals("12345678900", stored.U_solicitante)
+        assertEquals(payload, stored.U_payload)
+        val fallback = SigiloUsuarioPortal.limpar(stored) as br.andrew.sap.model.sistema.Autorizacao
+        assertEquals("Usuário do portal (E123/V45)", fallback.U_solicitante)
     }
 }
