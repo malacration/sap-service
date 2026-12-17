@@ -159,6 +159,29 @@ class CarimboGravacaoTest {
     }
 
     @Test
+    fun `batch com payload em texto JSON manda o objeto, carimbado ou nao`() {
+        val batch = BatchService(mock(), env, mock(), auth)
+        fun corpoDoItem(): String {
+            val corpo = batch.body("t", BatchList().add(BatchMethod.POST, """{"CardCode":"C1","U_portal_criado_por":"forjado"}""", cotacoes))
+                .toString(Charsets.UTF_8)
+            val json = corpo.substringAfter("POST /b1s/v1/Quotations HTTP/1.1").substringAfter("\r\n\r\n").substringBefore("\r\n")
+            return json
+        }
+        listOf(true, false).forEach { ligado ->
+            if (ligado) CarimboPortal.ativar(TipoCarimbo.DOCUMENTO) else CarimboPortal.desativar(TipoCarimbo.DOCUMENTO)
+            val json = corpoDoItem()
+            val lido = JacksonMappers.kotlin().readTree(json)
+            assertTrue(lido.isObject, "ligado=$ligado: $json")
+            assertEquals("C1", lido["CardCode"].asText())
+            assertEquals(if (ligado) "12345678900" else null, lido["U_portal_criado_por"]?.asText(), json)
+        }
+        // servico sem carimbo: o texto vai como esta
+        val semCarimbo = BatchService(mock(), env, mock(), auth)
+        assertEquals("""{"a":1}""", semCarimbo.corpoJson("""{"a":1}"""))
+        assertEquals("""{"a":1}""", semCarimbo.corpoJson(mapOf("a" to 1)))
+    }
+
+    @Test
     fun `job assincrono do contrato roda com o usuario de quem pediu`() {
         SecurityContextHolder.getContext().authentication = usuario
         val pendentes = mutableListOf<Runnable>()

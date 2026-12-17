@@ -60,9 +60,8 @@ class BatchService(val rest : RestTemplate,
     private fun getChangeSet(changeSetUUID : String, item : BatchItem, contentId : Int) : String{
         val temCorpo = item.method.temCorpo()
         // o usuario do portal entra aqui tambem: o batch nao passa pelo save/update do servico
-        val json = if(temCorpo) mapper.writeValueAsString(
-            CarimboPortal.carimbar(item.service.carimbo, item.payload, criacao = item.method == BatchMethod.POST,
-                substituicao = item.method == BatchMethod.PUT)) else ""
+        val json = if(temCorpo) corpoJson(CarimboPortal.carimbar(item.service.carimbo, item.payload,
+            criacao = item.method == BatchMethod.POST, substituicao = item.method == BatchMethod.PUT)) else ""
         val batchId : BatchId? = if(item.payload is BatchId) item.payload as BatchId else null
         return getChangeSet(
             changeSetUUID,
@@ -73,6 +72,12 @@ class BatchService(val rest : RestTemplate,
             item.headers,
         )
     }
+
+    /**
+     * Payload em texto ja e o JSON do corpo e vai como esta; serializar de novo mandaria um literal de string
+     * ("{\"CardCode\":...}"), que o SAP recusa.
+     */
+    internal fun corpoJson(payload: Any): String = if (payload is String) payload else mapper.writeValueAsString(payload)
 
     private fun getChangeSet(
         changeSetUUID : String,
