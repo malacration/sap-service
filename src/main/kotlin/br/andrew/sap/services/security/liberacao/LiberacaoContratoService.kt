@@ -243,13 +243,24 @@ class LiberacaoContratoService(
             avisar("Liberacao ${liberacao.regra} usada no contrato ${reserva.contrato} por $usuarioNome " +
                 "(codigo gerado por ${liberacao.geradoPorNome})" + (detalhe?.let { ": $it" } ?: ""))
             val regra = liberacao.regraEnum()
+            // The current portal identity has already applied the display-name fallback. Old OTP records
+            // do not retain the approver login, so their name cannot be verified and must not be exposed.
+            val nomeSolicitante = nomeParaHistorico()
+            val nomeLiberador = br.andrew.sap.model.authentication.IdentidadePortal.nomeNeutro(null, null)
             // Code fixo pela reserva + regra (nada derivado do nonce vai para o SAP): uma linha por liberacao usada
             historico?.registrar(reserva.contrato,
                 if (regra == RegraLiberacaoContrato.DESCONTO_CONTRATO) TipoEventoContrato.DESCONTO_LIBERADO else TipoEventoContrato.LIBERACAO_USADA,
-                detalhe = "Regra ${liberacao.regra} (${regra.descricao}); solicitada por $usuarioNome; liberada por ${liberacao.geradoPorNome}" +
+                detalhe = "Regra ${liberacao.regra} (${regra.descricao}); solicitada por $nomeSolicitante; liberada por $nomeLiberador" +
                     (liberacao.limite?.let { "; teto $it%" } ?: "") + (detalhe?.let { "; $it" } ?: ""),
                 chave = "LIB-" + reserva.token.replace("-", "") + "-" + regra.ordinal)
         }
+    }
+
+    private fun nomeParaHistorico(): String {
+        val identidade = br.andrew.sap.services.rastreio.CarimboPortal.atual()
+        return identidade?.nome?.takeUnless {
+            br.andrew.sap.model.authentication.IdentidadePortal.nomeIdentifica(it, identidade.usuario)
+        } ?: br.andrew.sap.model.authentication.IdentidadePortal.nomeNeutro(null, null)
     }
 
     fun liberar(reserva: ReservaLiberacao) {
@@ -285,7 +296,7 @@ class LiberacaoContratoService(
         store.cancelar(contrato, solicitante.chave, regra.name)
         log.info("Liberacao {} cancelada: contrato {} usuario {}", regra, contrato, solicitante.chave)
         historico?.registrar(contrato, TipoEventoContrato.LIBERACAO_CANCELADA,
-            detalhe = "Regra ${regra.name} (${regra.descricao}) descartada por ${solicitante.nome}")
+            detalhe = "Regra ${regra.name} (${regra.descricao}) descartada por ${nomeParaHistorico()}")
     }
 
     private fun validas(contrato: Int, usuario: String, nonces: List<String>?): Map<RegraLiberacaoContrato, Pair<String, Liberacao>> =

@@ -270,4 +270,15 @@ class HistoricoContratoAcessoTest {
         assertEquals("Sistema", EventoContratoDto.de(EventoContrato("x", U_Tipo = "STATUS_ALTERADO", U_Usuario = "sistema",
             U_Nome = "Sistema"), admin = false).nome)
     }
+    @Test
+    fun `detalhe legado de liberacao nao e exposto a nao administrador`() {
+        val evento = EventoContrato(Code = "x", Name = "LIBERACAO_USADA", U_Contrato = 7,
+            U_Tipo = "LIBERACAO_USADA", U_Nome = "Nome", U_Usuario = "outro", U_Detalhe =
+                "solicitada por 12345678900; liberada por login.aprovador")
+        listOf("LIBERACAO_USADA", "DESCONTO_LIBERADO", "LIBERACAO_CANCELADA").forEach { tipo ->
+            assertNull(EventoContratoDto.de(evento.copy(U_Tipo = tipo), false).detalhe)
+        }
+        assertTrue(EventoContratoDto.de(evento, true).detalhe!!.contains("12345678900"))
+    }
+
 }

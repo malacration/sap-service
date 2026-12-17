@@ -62,7 +62,11 @@ data class EventoContratoDto(
             valor = evento.U_Valor,
             freteAntes = evento.U_FreteAntes,
             freteDepois = evento.U_FreteDepois,
-            detalhe = evento.U_Detalhe,
+            // Legacy release details may contain either person's login; that identity is unavailable
+            // here, so no partial text filter can reliably remove it.
+            detalhe = evento.U_Detalhe.takeIf { admin || evento.U_Tipo !in setOf(
+                TipoEventoContrato.LIBERACAO_USADA.name, TipoEventoContrato.DESCONTO_LIBERADO.name,
+                TipoEventoContrato.LIBERACAO_CANCELADA.name) },
         )
     }
 }
