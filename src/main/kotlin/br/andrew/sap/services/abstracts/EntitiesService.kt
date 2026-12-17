@@ -7,6 +7,8 @@ import br.andrew.sap.model.sap.comercial.DocEntry
 import br.andrew.sap.model.sistema.SapEnvrioment
 import br.andrew.sap.model.sap.sistema.SapError
 import br.andrew.sap.model.sap.sistema.Session
+import br.andrew.sap.services.rastreio.CarimboPortal
+import br.andrew.sap.services.rastreio.TipoCarimbo
 import br.andrew.sap.services.security.AuthService
 import org.springframework.data.domain.Pageable
 import org.springframework.http.RequestEntity
@@ -17,6 +19,9 @@ import java.net.URLDecoder
 open abstract class EntitiesService<T>(protected val env: SapEnvrioment,
                                   protected val restT: RestTemplate,
                                   protected val authService: AuthService) : EntitiesBase{
+    /** Entidade que guarda o usuario do portal (U_portal_*) em toda gravacao; nulo = nao guarda. */
+    open val carimbo : TipoCarimbo? = null
+
     override fun session() : Session {
         return authService.getToken(env.getLogin())
     }
@@ -33,16 +38,22 @@ open abstract class EntitiesService<T>(protected val env: SapEnvrioment,
         responseType: Class<R>,
         requestBuilder: (Session) -> RequestEntity<*>
     ) = authService.executeWithValidSession(env.getLogin()) { session ->
-        restT.exchange(requestBuilder(session), responseType)
+        try {
+            restT.exchange(requestBuilder(session), responseType)
+        } catch (e: HttpClientErrorException) {
+            if (carimbo != null) CarimboPortal.conferirRecusa(e.responseBodyAsString)
+            throw e
+        }
     }
 
     open fun save(entry: T & Any) : OData {
         try{
+            val corpo = CarimboPortal.carimbar(carimbo, entry, criacao = true)
             return exchangeWithValidSession(OData::class.java) { session ->
                 RequestEntity
                     .post(env.host+this.path())
                     .header("cookie", session.cookieHeader())
-                    .body(entry)
+                    .body(corpo)
             }.body!!
         }catch (t : HttpClientErrorException){
             throw t.getResponseBodyAs(SapError::class.java)?.getError(t,entry) ?: t
@@ -50,6 +61,7 @@ open abstract class EntitiesService<T>(protected val env: SapEnvrioment,
     }
 
     fun update(entry : Any, id : String): OData?{
+        val corpo = CarimboPortal.carimbar(carimbo, entry, criacao = false)
         val idNew = if(id.toIntOrNull() == null && id[0] != "'"[0])
             "'$id'"
         else
@@ -58,7 +70,7 @@ open abstract class EntitiesService<T>(protected val env: SapEnvrioment,
             RequestEntity
                 .patch(env.host+this.path()+"($idNew)")
                 .header("cookie", session.cookieHeader())
-                .body(entry)
+                .body(corpo)
         }.body
     }
 
@@ -73,18 +85,32 @@ open abstract class EntitiesService<T>(protected val env: SapEnvrioment,
         return (resposta.body ?: OData()) to resposta.headers.eTag
     }
 
+    /** O Service Layer conhece estes campos? Leitura de uma linha com $select; 400 = algum nao existe no metadado dele. */
+    fun reconheceCampos(campos: List<String>): Boolean = try {
+        exchangeWithValidSession(OData::class.java) { session ->
+            RequestEntity
+                .get(env.host+this.path()+"?\$select=${campos.joinToString(",")}&\$top=1")
+                .header("cookie", session.cookieHeader())
+                .build()
+        }
+        true
+    } catch (e: HttpClientErrorException.BadRequest) {
+        false
+    }
+
     /**
      * PATCH condicional (If-Match = ETag lido antes). false = 412: o registro mudou depois da leitura (outra
      * instancia/usuario), nada foi gravado. Sem ETag grava sem condicao, como o update.
      */
     fun updateIfMatch(entry: Any, id: String, etag: String?): Boolean {
+        val corpo = CarimboPortal.carimbar(carimbo, entry, criacao = false)
         return try {
             exchangeWithValidSession(OData::class.java) { session ->
                 val requisicao = RequestEntity
                     .patch(env.host+this.path()+"($id)")
                     .header("cookie", session.cookieHeader())
                 if (etag != null) requisicao.header("If-Match", etag)
-                requisicao.body(entry)
+                requisicao.body(corpo)
             }
             true
         } catch (e: HttpClientErrorException) {
@@ -100,6 +126,7 @@ open abstract class EntitiesService<T>(protected val env: SapEnvrioment,
      * descoberto primeiro).
      */
     fun updateReplacingCollections(entry : Any, id : String): OData?{
+        val corpo = CarimboPortal.carimbar(carimbo, entry, criacao = false)
         val idNew = if(id.toIntOrNull() == null && id[0] != "'"[0])
             "'$id'"
         else
@@ -109,16 +136,17 @@ open abstract class EntitiesService<T>(protected val env: SapEnvrioment,
                 .patch(env.host+this.path()+"($idNew)")
                 .header("cookie", session.cookieHeader())
                 .header("B1S-ReplaceCollectionsOnPatch", "true")
-                .body(entry)
+                .body(corpo)
         }.body
     }
 
     fun put(entry : Any, id : String): OData?{
+        val corpo = CarimboPortal.carimbar(carimbo, entry, criacao = false)
         return exchangeWithValidSession(OData::class.java) { session ->
             RequestEntity
                 .put(env.host+this.path()+"($id)")
                 .header("cookie", session.cookieHeader())
-                .body(entry)
+                .body(corpo)
         }.body
     }
 

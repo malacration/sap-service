@@ -1,0 +1,194 @@
+package br.andrew.sap.services.rastreio
+
+import br.andrew.sap.infrastructure.create.udo.RastreioContratoConfiguration
+import br.andrew.sap.infrastructure.json.JacksonMappers
+import br.andrew.sap.model.authentication.IdentidadePortal
+import br.andrew.sap.model.authentication.User
+import br.andrew.sap.model.authentication.UserOriginEnum
+import br.andrew.sap.model.entity.FieldMd
+import br.andrew.sap.model.entity.UserDefinedObject
+import br.andrew.sap.model.enums.YesNo
+import br.andrew.sap.model.sap.sistema.Session
+import br.andrew.sap.model.sap.sistema.TableMd
+import br.andrew.sap.model.sistema.SapEnvrioment
+import br.andrew.sap.services.batch.BatchList
+import br.andrew.sap.services.batch.BatchMethod
+import br.andrew.sap.services.batch.BatchService
+import br.andrew.sap.services.comercial.operacao.ExecutorOperacoesVendaFutura
+import br.andrew.sap.services.comercial.operacao.RedisOperacaoStore
+import br.andrew.sap.services.comercial.TravaContratoVendaFutura
+import br.andrew.sap.services.documents.QuotationsService
+import br.andrew.sap.services.security.AuthService
+import br.andrew.sap.services.structs.UserFieldsMDService
+import br.andrew.sap.services.structs.UserObjectsMDService
+import br.andrew.sap.services.structs.UserTablesMDService
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.mockito.kotlin.any
+import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
+import org.springframework.beans.factory.ObjectProvider
+import org.springframework.data.redis.core.StringRedisTemplate
+import org.springframework.http.HttpMethod
+import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
+import org.springframework.security.core.context.SecurityContextHolder
+import org.springframework.test.web.client.MockRestServiceServer
+import org.springframework.test.web.client.match.MockRestRequestMatchers.content
+import org.springframework.test.web.client.match.MockRestRequestMatchers.method
+import org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo
+import org.springframework.test.web.client.response.MockRestResponseCreators.withStatus
+import org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess
+import org.springframework.web.client.HttpClientErrorException
+import org.springframework.web.client.RestTemplate
+import java.util.concurrent.Executor
+
+private class Alteracao(@com.fasterxml.jackson.annotation.JsonProperty("Comments") val Comments: String) : br.andrew.sap.services.batch.BatchId {
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    override fun getId(): String = "7"
+}
+
+/** O carimbo nos caminhos de gravacao reais: save/update/PUT do EntitiesService, $batch e o job assincrono. */
+class CarimboGravacaoTest {
+    private val env = SapEnvrioment("http://sap.test", "user", "password", "companyDB")
+    private val restTemplate = RestTemplate(JacksonMappers.restTemplateConverters())
+    private val server = MockRestServiceServer.bindTo(restTemplate).build()
+    private val auth = mock<AuthService>().also {
+        whenever(it.executeWithValidSession<Any>(any(), any())).thenAnswer { inv ->
+            @Suppress("UNCHECKED_CAST")
+            (inv.arguments[1] as (Session) -> Any).invoke(Session("sess-1", "1000", 30))
+        }
+    }
+    private val cotacoes = QuotationsService(env, restTemplate, auth)
+    private val usuario = User("45", "Fulano", UserOriginEnum.SalePerson, "12345678900", "f@empresa.com.br",
+        bussinesPlace = listOf(2)).also { it.employeeId = 123; it.salesPersonCode = 45 }
+
+    @BeforeEach
+    fun antes() {
+        TipoCarimbo.entries.forEach { CarimboPortal.ativar(it) }
+        SecurityContextHolder.getContext().authentication = usuario
+    }
+
+    @AfterEach
+    fun depois() {
+        TipoCarimbo.entries.forEach { CarimboPortal.desativar(it) }
+        CarimboPortal.resolver = IdentidadePortal::doLogin
+        SecurityContextHolder.clearContext()
+    }
+
+    private fun corpoTem(vararg trechos: String) = org.springframework.test.web.client.RequestMatcher { req ->
+        val corpo = (req as org.springframework.mock.http.client.MockClientHttpRequest).bodyAsString
+        trechos.forEach { assertTrue(corpo.contains(it), "faltou $it em $corpo") }
+    }
+
+    private fun corpoSem(vararg trechos: String) = org.springframework.test.web.client.RequestMatcher { req ->
+        val corpo = (req as org.springframework.mock.http.client.MockClientHttpRequest).bodyAsString
+        trechos.forEach { assertFalse(corpo.contains(it), "nao devia ter $it em $corpo") }
+    }
+
+    @Test
+    fun `POST do servico com carimbo leva criado e alterado`() {
+        server.expect(requestTo("http://sap.test/b1s/v1/Quotations")).andExpect(method(HttpMethod.POST))
+            .andExpect(corpoTem("\"CardCode\":\"C1\"", "\"U_portal_criado_por\":\"12345678900\"", "\"U_portal_criado_sap\":\"E123/V45\"",
+                "\"U_portal_alterado_por\":\"12345678900\"", "\"U_portal_criado_email\":\"f@empresa.com.br\""))
+            .andRespond(withSuccess("""{"DocEntry":1}""", MediaType.APPLICATION_JSON))
+        cotacoes.save(br.andrew.sap.model.sap.documents.base.Document("C1", "2027-01-01", listOf(), "2"))
+        server.verify()
+    }
+
+    @Test
+    fun `PATCH e PUT levam so o alterado`() {
+        server.expect(requestTo("http://sap.test/b1s/v1/Quotations(7)")).andExpect(method(HttpMethod.PATCH))
+            .andExpect(corpoTem("\"Comments\":\"x\"", "\"U_portal_alterado_por\":\"12345678900\""))
+            .andExpect(corpoSem("U_portal_criado"))
+            .andRespond(withSuccess())
+        server.expect(requestTo("http://sap.test/b1s/v1/Quotations(7)")).andExpect(method(HttpMethod.PUT))
+            .andExpect(corpoTem("\"U_portal_alterado_em\""))
+            .andExpect(corpoSem("U_portal_criado"))
+            .andRespond(withSuccess())
+        cotacoes.update("""{"Comments":"x"}""", "7")
+        cotacoes.put(mapOf("Comments" to "y"), "7")
+        server.verify()
+    }
+
+    @Test
+    fun `desligado manda o corpo como sempre`() {
+        CarimboPortal.desativar(TipoCarimbo.DOCUMENTO)
+        server.expect(requestTo("http://sap.test/b1s/v1/Quotations(7)"))
+            .andExpect(content().json("""{"Comments":"x"}""", org.springframework.test.json.JsonCompareMode.STRICT))
+            .andRespond(withSuccess())
+        cotacoes.update("""{"Comments":"x"}""", "7")
+        server.verify()
+    }
+
+    @Test
+    fun `SAP que recusa o campo do rastreio desliga o carimbo para a proxima tentativa`() {
+        server.expect(requestTo("http://sap.test/b1s/v1/Quotations(7)"))
+            .andRespond(withStatus(HttpStatus.BAD_REQUEST).contentType(MediaType.APPLICATION_JSON)
+                .body("""{"error":{"code":-1000,"message":"Invalid property name: U_portal_alterado_por"}}"""))
+        assertThrows<HttpClientErrorException> { cotacoes.update("""{"Comments":"x"}""", "7") }
+        assertFalse(CarimboPortal.ativo(TipoCarimbo.DOCUMENTO))
+    }
+
+    @Test
+    fun `leitura de prova diz se o Service Layer conhece os campos`() {
+        server.expect(requestTo(org.hamcrest.Matchers.containsString("\$select=U_portal_criado_por")))
+            .andRespond(withSuccess("""{"value":[]}""", MediaType.APPLICATION_JSON))
+        server.expect(requestTo(org.hamcrest.Matchers.containsString("\$select=")))
+            .andRespond(withStatus(HttpStatus.BAD_REQUEST))
+        assertTrue(cotacoes.reconheceCampos(CarimboPortal.CAMPOS))
+        assertFalse(cotacoes.reconheceCampos(CarimboPortal.CAMPOS))
+    }
+
+    @Test
+    fun `batch carimba o POST e o PATCH do servico com carimbo`() {
+        val batch = BatchService(mock(), env, mock(), auth)
+        val corpo = batch.body("t", BatchList()
+            .add(BatchMethod.POST, br.andrew.sap.model.sap.documents.base.Document("C1", "2027-01-01", listOf(), "2"), cotacoes)
+            .add(BatchMethod.PATCH, Alteracao("x"), cotacoes)).toString(Charsets.UTF_8)
+        val partes = corpo.split("POST /b1s/v1/Quotations", "PATCH /b1s/v1/Quotations")
+        assertTrue(partes[1].contains("U_portal_criado_por"), corpo)
+        assertTrue(partes[2].contains("U_portal_alterado_por") && !partes[2].contains("U_portal_criado_por"), corpo)
+    }
+
+    @Test
+    fun `job assincrono do contrato roda com o usuario de quem pediu`() {
+        SecurityContextHolder.getContext().authentication = usuario
+        val pendentes = mutableListOf<Runnable>()
+        val redis = mock<ObjectProvider<StringRedisTemplate>>()
+        val executor = ExecutorOperacoesVendaFutura(RedisOperacaoStore(redis), TravaContratoVendaFutura(redis), Executor { pendentes += it })
+        var visto: Any? = null
+        executor.iniciar("op-r", "DEVOLUCAO", 1, "Fulano") { visto = SecurityContextHolder.getContext().authentication; listOf() }
+        val worker = Thread { pendentes.single().run() }
+        worker.start(); worker.join()
+        assertEquals(usuario, visto)
+    }
+
+    @Test
+    fun `campos e historico sao declarados pela arquitetura de UDF e UDO`() {
+        val tabelas = mock<UserTablesMDService>()
+        val campos = mock<UserFieldsMDService>()
+        val objetos = mock<UserObjectsMDService>()
+        RastreioContratoConfiguration(tabelas, campos, objetos)
+        val declarados = argumentCaptor<FieldMd>().also { verify(campos, org.mockito.kotlin.atLeast(1)).findOrCreate(it.capture()) }.allValues
+        val portal = CarimboPortal.CAMPOS.map { it.removePrefix("U_") }
+        listOf("OINV", "@AR_CONTRATO_FUTURO").forEach { tabela ->
+            assertEquals(portal.toSet(), declarados.filter { it.tableName == tabela }.map { it.name }.toSet(), tabela)
+        }
+        assertEquals(setOf("Contrato", "Tipo", "Nome", "Usuario", "EmpId", "SlpCode", "Email", "Data", "Hora", "DocTipo",
+            "DocEntry", "DocNum", "Valor", "FreteAntes", "FreteDepois", "Detalhe"),
+            declarados.filter { it.tableName == "@AR_CF_EVENTO" }.map { it.name }.toSet())
+        assertEquals(254, declarados.single { it.name == "Detalhe" }.size)
+        assertEquals("AR_CF_EVENTO", argumentCaptor<TableMd>().also { verify(tabelas).findOrCreate(it.capture()) }.firstValue.tableName)
+        val udo = argumentCaptor<UserDefinedObject>().also { verify(objetos).findOrCreate(it.capture()) }.firstValue
+        assertEquals("AR_CF_EVENTO", udo.Code)
+        assertEquals(YesNo.tNO, udo.CanDelete)
+    }
+}

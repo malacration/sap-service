@@ -25,6 +25,7 @@ import br.andrew.sap.model.uzzipay.builder.RequestPixDueDateSemContaBuilder
 import JournalEntry
 import JournalEntryLines
 import br.andrew.sap.schedules.futura.Soma
+import br.andrew.sap.services.rastreio.TipoCarimbo
 import br.andrew.sap.services.security.AuthService
 import br.andrew.sap.services.cadastro.BusinessPartnersService
 import br.andrew.sap.services.bank.IncomingPaymentService
@@ -72,6 +73,8 @@ class DownPaymentService(env: SapEnvrioment,
     val vfFormaPagamento: String? = if(vfFormaPagamento == "none")  null else vfFormaPagamento
 
     val logger: Logger = LoggerFactory.getLogger(DownPaymentService::class.java)
+
+    override val carimbo = TipoCarimbo.DOCUMENTO
 
     override fun path(): String {
         return "/b1s/v1/DownPayments"

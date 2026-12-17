@@ -5,6 +5,7 @@ import br.andrew.sap.model.sistema.SapEnvrioment
 import br.andrew.sap.services.security.AuthService
 import br.andrew.sap.services.cadastro.BusinessPartnersService
 import br.andrew.sap.services.abstracts.EntitiesService
+import br.andrew.sap.services.rastreio.CarimboPortal
 import tools.jackson.databind.ObjectMapper
 import org.springframework.http.RequestEntity
 import org.springframework.stereotype.Service
@@ -58,7 +59,9 @@ class BatchService(val rest : RestTemplate,
 
     private fun getChangeSet(changeSetUUID : String, item : BatchItem, contentId : Int) : String{
         val temCorpo = item.method.temCorpo()
-        val json = if(temCorpo) mapper.writeValueAsString(item.payload) else ""
+        // o usuario do portal entra aqui tambem: o batch nao passa pelo save/update do servico
+        val json = if(temCorpo) mapper.writeValueAsString(
+            CarimboPortal.carimbar(item.service.carimbo, item.payload, criacao = item.method == BatchMethod.POST)) else ""
         val batchId : BatchId? = if(item.payload is BatchId) item.payload as BatchId else null
         return getChangeSet(
             changeSetUUID,
@@ -115,6 +118,7 @@ class BatchService(val rest : RestTemplate,
         }
         val resposta = BatchRespondeHandler().parseBatchResponse(retorno!!)
         val erros = resposta.filter { !it.success }
+        erros.forEach { CarimboPortal.conferirRecusa(it.errorMessage ?: it.body) }
         if (erros.isNotEmpty())
             throw BatchRecusadoException(mensagemDeErro(erros, batchGroups.filter { it.isNotEmpty() }))
         return resposta

@@ -16,6 +16,7 @@ import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Service
 import org.springframework.web.client.RestTemplate
 import java.time.LocalDate
+import br.andrew.sap.services.rastreio.TipoCarimbo
 import br.andrew.sap.services.security.AuthService
 import br.andrew.sap.model.dto.TituloVencidoDto
 
@@ -30,6 +31,8 @@ class ContratoVendaFuturaService(restTemplate: RestTemplate,
 ) : EntitiesService<Contrato>(env,restTemplate, authService) {
 
     val logger = LoggerFactory.getLogger(ContratoVendaFuturaService::class.java)
+
+    override val carimbo = TipoCarimbo.CONTRATO
 
     override fun path(): String {
         return "/b1s/v1/AR_CONTRATO_FUTURO"

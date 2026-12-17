@@ -8,6 +8,7 @@ import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor
+import org.springframework.security.concurrent.DelegatingSecurityContextRunnable
 import org.springframework.stereotype.Component
 import java.time.Duration
 import java.time.OffsetDateTime
@@ -62,7 +63,8 @@ class ExecutorOperacoesVendaFutura(
         val registrada = if (existente == null) store.criar(operacao) else store.substituir(existente, operacao)
         if (!registrada) return Submissao(store.buscar(id) ?: operacao, false)
         try {
-            executor.execute { executar(operacao, acao) }
+            // leva o usuario logado para a thread do job: o rastreio (U_portal_* e historico do contrato) le dele
+            executor.execute(DelegatingSecurityContextRunnable { executar(operacao, acao) })
         } catch (e: Exception) {
             val erro = operacao.com(SituacaoOperacao.ERRO, "Fila de operacoes cheia; tente novamente em instantes")
             store.substituir(operacao, erro)

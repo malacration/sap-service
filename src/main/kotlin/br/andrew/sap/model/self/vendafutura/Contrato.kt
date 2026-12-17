@@ -141,6 +141,26 @@ class Contrato(
     var CondicaoPagamentoNome: String? = null
     var TotalProdutosCalculado : Double? = null
 
+    // Rastreio (CarimboPortal / RastreioContratoConfiguration): quem criou e quem alterou por ultimo pelo
+    // portal. Ficam no model porque a troca grava o contrato com PUT, que zera o campo omitido: sem eles o
+    // criador se perderia. O valor so vem do SAP (o contrato nunca e recebido do navegador) e o CarimboPortal
+    // sobrescreve o alterado_* em toda gravacao. O usuario pode ser o CPF: sai das respostas (semUsuarioPortal).
+    @JsonProperty("U_portal_criado_por") var U_portal_criado_por : String? = null
+    @JsonProperty("U_portal_criado_sap") var U_portal_criado_sap : String? = null
+    @JsonProperty("U_portal_criado_email") var U_portal_criado_email : String? = null
+    @JsonProperty("U_portal_criado_em") var U_portal_criado_em : String? = null
+    @JsonProperty("U_portal_alterado_por") var U_portal_alterado_por : String? = null
+    @JsonProperty("U_portal_alterado_sap") var U_portal_alterado_sap : String? = null
+    @JsonProperty("U_portal_alterado_email") var U_portal_alterado_email : String? = null
+    @JsonProperty("U_portal_alterado_em") var U_portal_alterado_em : String? = null
+
+    /** Para responder ao navegador: tira o usuario do portal (login, as vezes o CPF). Nao grave depois disso. */
+    fun semUsuarioPortal(): Contrato {
+        U_portal_criado_por = null
+        U_portal_alterado_por = null
+        return this
+    }
+
     override fun getId(): String {
         return this.DocEntry.toString()
     }

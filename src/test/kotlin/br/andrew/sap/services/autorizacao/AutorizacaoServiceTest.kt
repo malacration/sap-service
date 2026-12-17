@@ -130,4 +130,46 @@ class AutorizacaoServiceTest {
         ordem.verify(svc).update(any(), any())
         ordem.verify(aprovacao).vincular(any(), any(), any())
     }
+
+    @Test
+    fun `venda retida guarda quem pediu e, na aprovacao, o documento sai criado por ele e alterado pelo aprovador`() {
+        val rastreio = br.andrew.sap.services.rastreio.TipoCarimbo.DOCUMENTO
+        val pedinte = br.andrew.sap.model.authentication.User("45", "Vendedor", br.andrew.sap.model.authentication.UserOriginEnum.SalePerson,
+            "12345678900", "v@empresa.com.br", bussinesPlace = listOf(2)).also { it.employeeId = 123; it.salesPersonCode = 45 }
+        val aprovador = br.andrew.sap.model.authentication.User("9", "Gerente", br.andrew.sap.model.authentication.UserOriginEnum.EmployeesInfo,
+            "gerente@empresa.com.br", "gerente@empresa.com.br", bussinesPlace = listOf(2))
+        try {
+            br.andrew.sap.services.rastreio.CarimboPortal.ativar(rastreio)
+            autorizadores("X")
+            org.springframework.security.core.context.SecurityContextHolder.getContext().authentication = pedinte
+            service.criar(TipoDocumentoAutorizacao.PEDIDO_VENDA, "X",
+                Document("C0001", "2027-01-01", listOf(), "2"), "12345678900")
+            val payload = enviado().U_payload
+            assertTrue(payload.contains("\"U_portal_criado_por\":\"12345678900\"") && payload.contains("\"U_portal_criado_sap\":\"E123/V45\""), payload)
+
+            val orders = mock<br.andrew.sap.services.documents.OrdersService>()
+            val svc = spy(AutorizacaoService(mock(), mock(), mock(), mock(), orders, autorizadorService, mock())).also {
+                it.identidade = br.andrew.sap.services.rastreio.IdentidadePortalService(mock())
+            }
+            val pendente = Autorizacao("PEDIDO_VENDA", "X", "C0001", payload)
+                .also { it.Code = 12; it.U_status = br.andrew.sap.model.sistema.StatusAutorizacao.PENDENTE }
+            doReturn(pendente).whenever(svc).get(12)
+            doReturn(OData(linkedMapOf())).whenever(svc).update(any(), any())
+            var carimbo: Any? = null
+            whenever(orders.save(any())).thenAnswer {
+                carimbo = br.andrew.sap.services.rastreio.CarimboPortal.carimbar(rastreio, mapOf("CardCode" to "C0001"), criacao = true)
+                OData(linkedMapOf("value" to """{"CardCode":"C0001","BPL_IDAssignedToInvoice":"2","DocumentLines":[],"DocEntry":991}"""))
+            }
+            org.springframework.security.core.context.SecurityContextHolder.getContext().authentication = aprovador
+            svc.aprovar(12, "gerente@empresa.com.br")
+
+            val corpo = carimbo.toString()
+            assertTrue(corpo.contains("\"U_portal_criado_por\":\"12345678900\""), corpo)
+            assertTrue(corpo.contains("\"U_portal_criado_sap\":\"E123/V45\""), corpo)
+            assertTrue(corpo.contains("\"U_portal_alterado_por\":\"gerente@empresa.com.br\""), corpo)
+        } finally {
+            br.andrew.sap.services.rastreio.CarimboPortal.desativar(rastreio)
+            org.springframework.security.core.context.SecurityContextHolder.clearContext()
+        }
+    }
 }
