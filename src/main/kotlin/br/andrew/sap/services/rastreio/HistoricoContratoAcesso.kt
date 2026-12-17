@@ -1,5 +1,6 @@
 package br.andrew.sap.services.rastreio
 
+import br.andrew.sap.model.authentication.IdentidadePortal
 import br.andrew.sap.model.authentication.User
 import br.andrew.sap.model.authentication.UserOriginEnum
 import br.andrew.sap.model.self.vendafutura.Contrato
@@ -24,7 +25,10 @@ object HistoricoContratoAcesso {
         usuario.salesPersonCode ?: usuario.id.toIntOrNull()?.takeIf { usuario.origin == UserOriginEnum.SalePerson }
 }
 
-/** Linha do historico para a tela. [usuario] (o login, as vezes o CPF) so vai para admin. */
+/**
+ * Linha do historico para a tela. [usuario] (o login, as vezes o CPF) so vai para admin; para os outros o nome
+ * tambem nunca e o login (ver [IdentidadePortal.nomeIdentifica]).
+ */
 data class EventoContratoDto(
     val tipo: String?,
     val descricao: String,
@@ -45,7 +49,9 @@ data class EventoContratoDto(
         fun de(evento: EventoContrato, admin: Boolean) = EventoContratoDto(
             tipo = evento.U_Tipo,
             descricao = TipoEventoContrato.de(evento.U_Tipo)?.descricao ?: evento.U_Tipo.orEmpty(),
-            nome = evento.U_Nome,
+            // linha antiga ou gravada sem o cadastro pode ter o login no nome
+            nome = if (admin || !IdentidadePortal.nomeIdentifica(evento.U_Nome, evento.U_Usuario)) evento.U_Nome
+                else IdentidadePortal.nomeNeutro(evento.U_EmpId, evento.U_SlpCode),
             usuario = evento.U_Usuario.takeIf { admin },
             email = evento.U_Email,
             data = evento.U_Data?.take(10),

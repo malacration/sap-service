@@ -41,7 +41,11 @@ class IdentidadePortalTest {
         assertNull(id.empId)
         val semEmail = IdentidadePortal.doLogin(User("9", " ", UserOriginEnum.EmployeesInfo, "null", "null", bussinesPlace = listOf()))
         assertEquals("9", semEmail.usuario)
-        assertEquals("9", semEmail.nome)
+        assertEquals("Usuário do portal (E9)", semEmail.nome)
+        // SSO sem nome: o nome nao vira o CPF do login
+        val cpf = IdentidadePortal.doLogin(User("45", "", UserOriginEnum.SalePerson, "12345678900", bussinesPlace = listOf()))
+        assertEquals("Usuário do portal (V45)", cpf.nome)
+        assertEquals("12345678900", cpf.usuario)
         assertEquals(9, semEmail.empId)
         assertNull(semEmail.email)
     }
@@ -104,6 +108,19 @@ class IdentidadePortalTest {
         assertEquals(45, criador.slpCode)
         assertEquals("f@empresa.com.br", criador.email)
         assertNull(service.criadorDe(CamposPortal()))
-        assertEquals("v7", service.criadorDe(CamposPortal(criadoPor = "v7", criadoSap = "V7"))!!.nome)
+        assertEquals("Usuário do portal (V7)", service.criadorDe(CamposPortal(criadoPor = "v7", criadoSap = "V7"))!!.nome)
+    }
+
+    @Test
+    fun `criador sem cadastro, com falha na consulta ou com nome vazio nunca tem o login como nome`() {
+        whenever(colaboradores.getContatoByEmployeeId(5)).thenThrow(IllegalStateException("SAP fora"))
+        whenever(colaboradores.getContatoByEmployeeId(6)) doReturn ContatoColaborador(" ", null)
+        whenever(colaboradores.getContatoByEmployeeId(8)) doReturn ContatoColaborador("123.456.789-00", null)
+        listOf("E5/V1" to "Usuário do portal (E5/V1)", "E6" to "Usuário do portal (E6)", "E8" to "Usuário do portal (E8)",
+            "V7" to "Usuário do portal (V7)", null to "Usuário do portal").forEach { (sap, nome) ->
+            val criador = service.criadorDe(CamposPortal(criadoPor = "12345678900", criadoSap = sap))!!
+            assertEquals(nome, criador.nome, sap)
+            assertEquals("12345678900", criador.usuario)
+        }
     }
 }

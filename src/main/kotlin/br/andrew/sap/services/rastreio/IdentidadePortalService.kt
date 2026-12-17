@@ -40,6 +40,9 @@ class IdentidadePortalService(private val colaboradores: EmployeesInfoService) {
             logger.warn("Rastreio: colaborador {} nao lido no SAP: {}", empId, e.message)
             null
         }
-        return IdentidadePortal(contato?.nome?.ifBlank { null } ?: usuario, usuario, empId, slpCode, campos.criadoEmail)
+        // sem o cadastro (falha, vendedor sem colaborador, nome vazio) o nome nao pode virar o login: o historico mostra
+        val nome = contato?.nome?.trim()?.takeUnless { IdentidadePortal.nomeIdentifica(it, usuario) }
+            ?: IdentidadePortal.nomeNeutro(empId, slpCode)
+        return IdentidadePortal(nome, usuario, empId, slpCode, campos.criadoEmail)
     }
 }

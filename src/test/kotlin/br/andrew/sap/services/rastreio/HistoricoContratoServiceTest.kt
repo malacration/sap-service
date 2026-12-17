@@ -232,4 +232,17 @@ class HistoricoContratoAcessoTest {
         assertEquals("Nota de entrega emitida", dto.descricao)
         assertNull(dto.docEntry)
     }
+
+    @Test
+    fun `nome que e o login ou parece CPF vira nome neutro para quem nao e admin`() {
+        listOf("12345678900", "123.456.789-00", "", null).forEach { nome ->
+            val evento = EventoContrato("x", U_Tipo = "CRIADO", U_Usuario = "12345678900", U_Nome = nome, U_EmpId = 5, U_SlpCode = 7)
+            assertEquals("Usuário do portal (E5/V7)", EventoContratoDto.de(evento, admin = false).nome, nome)
+            assertEquals(nome, EventoContratoDto.de(evento, admin = true).nome)
+        }
+        val semCodigo = EventoContrato("x", U_Tipo = "CRIADO", U_Usuario = "fulano", U_Nome = "fulano")
+        assertEquals("Usuário do portal", EventoContratoDto.de(semCodigo, admin = false).nome)
+        assertEquals("Sistema", EventoContratoDto.de(EventoContrato("x", U_Tipo = "STATUS_ALTERADO", U_Usuario = "sistema",
+            U_Nome = "Sistema"), admin = false).nome)
+    }
 }

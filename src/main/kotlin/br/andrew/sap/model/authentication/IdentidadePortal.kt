@@ -31,6 +31,21 @@ data class IdentidadePortal(
             return parte("E") to parte("V")
         }
 
+        /**
+         * Nome para quando o cadastro nao diz: nunca o login (as vezes o CPF), so o codigo SAP, que ja e
+         * mostrado no rastreio. Ex.: "Usuário do portal (E123/V45)".
+         */
+        fun nomeNeutro(empId: Int?, slpCode: Int?): String =
+            IdentidadePortal("", "", empId, slpCode).codigoSap?.let { "Usuário do portal ($it)" } ?: "Usuário do portal"
+
+        /** Parece documento (CPF/CNPJ) ou o proprio login: nao serve de nome para quem nao e admin. */
+        fun nomeIdentifica(nome: String?, usuario: String?): Boolean {
+            val n = nome?.trim().orEmpty()
+            return n.isEmpty() || n == usuario?.trim() || DOCUMENTO.matches(n)
+        }
+
+        private val DOCUMENTO = Regex("[\\d.\\-/\\s]{8,}")
+
         private val EMAIL = Regex("[^\\s@]+@[^\\s@]+\\.[^\\s@]+")
 
         /** O token interno grava "null" em texto quando o usuario nao tem e-mail, e o Keycloak cai no CPF. */
@@ -43,7 +58,9 @@ data class IdentidadePortal(
             // no token interno o username vira o id: o e-mail do login diz mais
             val usuario = user.userName.trim().takeIf { it.isNotEmpty() && it != "null" && it != user.id } ?: email ?: user.id
             return IdentidadePortal(
-                nome = user._name.trim().ifEmpty { usuario },
+                nome = user._name.trim().takeUnless { nomeIdentifica(it, usuario) }
+                    ?: nomeNeutro(user.employeeId ?: numero.takeIf { user.origin == UserOriginEnum.EmployeesInfo },
+                        user.salesPersonCode ?: numero.takeIf { user.origin == UserOriginEnum.SalePerson }),
                 usuario = usuario,
                 empId = user.employeeId ?: numero.takeIf { user.origin == UserOriginEnum.EmployeesInfo },
                 slpCode = user.salesPersonCode ?: numero.takeIf { user.origin == UserOriginEnum.SalePerson },
