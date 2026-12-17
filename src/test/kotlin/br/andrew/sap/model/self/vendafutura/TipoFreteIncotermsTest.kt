@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import tools.jackson.module.kotlin.jacksonTypeRef
 
 /** RDR12.Incoterms e NVARCHAR com lixo antigo ('9d', '9,', 'O', '00'...): nunca derruba, vira INDEFINIDO. */
@@ -49,6 +50,13 @@ class TipoFreteIncotermsTest {
         }
         assertEquals(TipoFrete.INDEFINIDO, TipoFrete.doIncoterms(pedido("\"9d\"").incotermsEfetivo()))
         assertEquals(TipoFrete.RETIRADA, TipoFrete.doIncoterms(pedido("\"9\"").incotermsEfetivo()))
+    }
+
+    @Test
+    fun `so texto e tolerado - outro tipo de JSON continua falhando`() {
+        listOf("true", "false", "9.5", "9.0", "{}", "{\"a\":9}", "[]", "[9]").forEach { bruto ->
+            assertThrows<tools.jackson.databind.DatabindException>("Incoterms $bruto deveria falhar") { pedido(bruto) }
+        }
     }
 
     @Test
