@@ -14,6 +14,12 @@ import java.security.MessageDigest
 /** Read-only snapshot. Any provenance not established by the queries is explicitly blocked. */
 @Service
 class DisponibilidadeDevolucaoEntrega(private val invoices: InvoiceService, private val odbc: OdbcClient) {
+    fun casasQuantidade(): Int {
+        val rows = odbc.consultar(SqlResource.carregar("odbc/devolucao-v2-precisao.sql"), emptyMap(), 2).rows
+        require(rows.size == 1) { "Não foi possível determinar a precisão de quantidade do SAP" }
+        return rows.single().int("QtyDec").also { require(it in 0..10) { "Precisão de quantidade inválida" } }
+    }
+
     fun consultar(contrato: Int, nota: Int, usuario: User): ItensDevolucao {
         val invoice = invoices.getById(nota).tryGetValue<Invoice>()
         require(invoice.U_venda_futura == contrato) { "A nota não pertence ao contrato informado" }
@@ -97,7 +103,18 @@ class DisponibilidadeDevolucaoEntrega(private val invoices: InvoiceService, priv
             LinhaDisponivelDevolucao(numero, item, row["Dscription"]?.toString(), row["unitMsr"]?.toString(), gerenciado,
                 entregue, devolvido, entregue - devolvido, row.decimal("LineTotal").divide(entregue, 6, RoundingMode.HALF_UP), lotes)
         }.sortedBy { it.linha }
-        val versao = MessageDigest.getInstance("SHA-256").digest("$contrato:$nota:$disponiveis:${bloqueios.sortedBy { it.codigo }}".toByteArray(Charsets.UTF_8))
+        val canonico = buildString {
+            fun campo(value: Any?) { val texto = value?.toString() ?: ""; append(texto.length).append(':').append(texto) }
+            campo(contrato); campo(nota)
+            disponiveis.forEach { linha ->
+                campo(linha.linha); campo(linha.item); campo(linha.gerenciadoPorLote)
+                campo(linha.entregue); campo(linha.devolvido); campo(linha.disponivel); campo(linha.precoUnitario)
+                campo(linha.lotes.size)
+                linha.lotes.forEach { lote -> campo(lote.lote); campo(lote.entregue); campo(lote.devolvido); campo(lote.disponivel) }
+            }
+            bloqueios.distinct().sortedWith(compareBy({ it.codigo }, { it.mensagem })).forEach { campo(it.codigo); campo(it.mensagem) }
+        }
+        val versao = MessageDigest.getInstance("SHA-256").digest(canonico.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
         return ItensDevolucao(contrato, nota, invoice.docNum, versao, disponiveis, bloqueios.distinct())
     }

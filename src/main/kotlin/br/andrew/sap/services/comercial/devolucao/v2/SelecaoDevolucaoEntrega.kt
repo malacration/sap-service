@@ -2,10 +2,12 @@ package br.andrew.sap.services.comercial.devolucao.v2
 
 import br.andrew.sap.model.producao.BatchStock
 import br.andrew.sap.model.sap.documents.base.Product
+import org.springframework.stereotype.Component
 import java.math.BigDecimal
 import java.math.RoundingMode
 
 /** Pure selection validation against a fresh, already authorized availability snapshot. */
+@Component
 class SelecaoDevolucaoEntrega {
     fun validar(itens: ItensDevolucao, pedido: PedidoDevolucaoEntrega, casasQuantidade: Int): SelecaoValidada {
         require(casasQuantidade >= 0) { "Precisão de quantidade inválida" }
