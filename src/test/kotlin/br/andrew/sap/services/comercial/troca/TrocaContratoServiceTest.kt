@@ -89,7 +89,9 @@ class TrocaContratoServiceTest {
 
     init {
         whenever(originais.consultar(any())).thenAnswer { call ->
-            call.getArgument<List<Int>>(0).associateWith { null }
+            call.getArgument<List<Int>>(0).associateWith { id ->
+                VencimentosOriginaisService.DocumentoHana(id, "C0001", BigDecimal("100.00"), LocalDate.of(2027, 1, 15), 2, null)
+            }
         }
         whenever(orderService.getByContrato(any<Contrato>(), any())).doReturn(PageImpl(listOf()))
         whenever(invoiceService.getAll(any<Class<Document>>(), any())).doReturn(listOf())
@@ -291,11 +293,7 @@ class TrocaContratoServiceTest {
             boleto(1, "500", "20270110", pago = "100"),
             boleto(2, "300", "20270105"),
             boleto(3, "400", "20270101")))
-        whenever(adiantamentos.getByContratoVendaFutura(any(), any())).doReturn(listOf(1, 2, 3).map { id ->
-            val json = OData().mapper.writeValueAsString(Document("C0001", "2027-01-01", listOf(), "2").also { it.docEntry = id })
-            assertFalse(json.contains("U_vencimento_original"), json)
-            OData(linkedMapOf("value" to json)).tryGetValue<Document>()
-        })
+        documentos(1, 2, 3)
 
         val previa = service.previa(PedidoTroca("658", listOf(ItemTroca("A", 10.0, 52.91)), listOf()), vendedor)
 
@@ -341,8 +339,10 @@ class TrocaContratoServiceTest {
     fun `boleto substituido ja vencido nunca vira hoje + 5 - usa o vencimento da liberacao e guarda o original`() {
         carrega(contrato(qtd = 30.0, frete = 180.0))
         whenever(classificacao.classificar(658)).doReturn(listOf(boleto(5336, "2385", "20261206")))
-        whenever(adiantamentos.getByContratoVendaFutura(any(), any())).doReturn(listOf(
-            Document("C0001", "2026-12-06", listOf(), "2").also { it.docEntry = 5336 }))
+        val slDoc = Document("C0001", "2026-12-06", listOf(), "2").also { it.docEntry = 5336; it.DocTotal = "2385" }
+        whenever(adiantamentos.getByContratoVendaFutura(any(), any())).doReturn(listOf(slDoc))
+        whenever(originais.consultar(any())).thenReturn(mapOf(5336 to VencimentosOriginaisService.DocumentoHana(
+            5336, "C0001", BigDecimal("2385"), LocalDate.of(2026, 12, 6), 2, null)))
         val pedido = PedidoTroca("658", listOf(ItemTroca("A", 10.0, 52.91)), listOf())
 
         val semLiberacao = service.previa(pedido, vendedor)
@@ -533,11 +533,24 @@ class TrocaContratoServiceTest {
         AdiantamentoContrato(docEntry, docEntry, "20260610", BigDecimal(total), "N", "C", BigDecimal(total), BigDecimal.ZERO, 0)
 
     private fun documentos(vararg ids: Int) {
-        whenever(adiantamentos.getByContratoVendaFutura(any(), any())).doReturn(ids.map { id ->
-            val json = OData().mapper.writeValueAsString(Document("C0001", "2027-01-01", listOf(), "2").also { it.docEntry = id })
+        val docs = ids.map { id ->
+            val json = OData().mapper.writeValueAsString(Document("C0001", "2027-01-01", listOf(), "2").also { it.docEntry = id; it.DocTotal = "1767.30" })
             assertFalse(json.contains("U_vencimento_original"), json)
-            OData(linkedMapOf("value" to json)).tryGetValue<Document>()
-        })
+            OData(linkedMapOf("value" to json)).tryGetValue<Document>().also {
+                it.DocTotal = "1767.30"
+                it.docEntry = id
+            }
+        }
+        whenever(adiantamentos.getByContratoVendaFutura(any(), any())).doReturn(docs)
+        whenever(originais.consultar(any())).thenAnswer { call ->
+            val byId = docs.associateBy { it.docEntry }
+            call.getArgument<List<Int>>(0).associateWith { id ->
+                val doc = byId[id] ?: error("missing test ODPI $id")
+                VencimentosOriginaisService.DocumentoHana(id, doc.CardCode,
+                    BigDecimal(doc.DocTotal!!), LocalDate.parse(doc.DocDueDate!!.take(10)),
+                    doc.getBPL_IDAssignedToInvoice().toIntOrNull(), null)
+            }
+        }
     }
 
     private fun entregue(item: String, quantidade: Double, frete: Double) {
@@ -1008,12 +1021,20 @@ class TrocaContratoServiceTest {
     private fun documentosRenegociados(vararg docs: Pair<Int, String?>) {
         whenever(originais.consultar(any())).thenAnswer { call ->
             val valores = docs.toMap()
-            call.getArgument<List<Int>>(0).associateWith { id -> valores[id]?.let { LocalDate.parse(it.take(10)) } }
+            call.getArgument<List<Int>>(0).associateWith { id ->
+                val original = valores[id]?.let { LocalDate.parse(it.take(10)) }
+                val advance = adiantamentos.getByContratoVendaFutura(658).firstOrNull { it.docEntry == id }
+                VencimentosOriginaisService.DocumentoHana(id, "C0001", BigDecimal(advance?.DocTotal ?: "1767.30"),
+                    LocalDate.parse(advance?.DocDueDate?.take(10) ?: "2027-01-15"), 2, original)
+            }
         }
         whenever(adiantamentos.getByContratoVendaFutura(any(), any())).doReturn(docs.map { (id, original) ->
-            val json = OData().mapper.writeValueAsString(Document("C0001", "2027-01-01", listOf(), "2").also { it.docEntry = id })
+            val json = OData().mapper.writeValueAsString(Document("C0001", "2027-01-01", listOf(), "2").also { it.docEntry = id; it.DocTotal = "1767.30" })
             assertFalse(json.contains("U_vencimento_original"), json)
-            OData(linkedMapOf("value" to json)).tryGetValue<Document>()
+            OData(linkedMapOf("value" to json)).tryGetValue<Document>().also {
+                it.DocTotal = "1767.30"
+                it.docEntry = id
+            }
         })
     }
 
@@ -1076,9 +1097,10 @@ class TrocaContratoServiceTest {
         assertNull(previa.boletosEmitir.single().vencimentoOriginal)
     }
     @Test
-    fun `falha no HANA impede a troca e nenhum batch e gravado`() {
+    fun `falha no HANA bloqueia emissao residual que precisa preservar historico`() {
         carrega(contrato(qtd = 30.0, frete = 180.0))
         whenever(classificacao.classificar(658)).doReturn(listOf(boleto(2, "1767.30", "20270115")))
+        documentos(2)
         whenever(originais.consultar(any())).thenThrow(IllegalStateException("offline"))
         val pedido = PedidoTroca("658", listOf(ItemTroca("A", 10.0, 52.91)), listOf())
         val previa = service.previa(pedido, vendedor)
@@ -1086,6 +1108,35 @@ class TrocaContratoServiceTest {
         assertTrue(previa.erros.any { it.contains("vencimentos originais") })
         assertThrows<IllegalStateException> { service.executar(pedido, vendedor) }
         verify(batch, never()).run(any<BatchList>())
+    }
+
+    @Test
+    fun `sem residual a troca nao consulta HANA e continua mesmo se gateway falhar`() {
+        carrega(contrato(qtd = 30.0, frete = 180.0))
+        // O abatimento exato consome os adiantamentos cancelados, sem emitir ODPI substituto.
+        whenever(classificacao.classificar(658)).doReturn(listOf(boleto(2, "1767.30", "20270115")))
+        whenever(originais.consultar(any())).thenThrow(IllegalStateException("gateway offline"))
+        whenever(classificacao.classificar(658)).doReturn(listOf(boleto(2, "589.10", "20270115")))
+        whenever(adiantamentos.getByContratoVendaFutura(any(), any())).doReturn(listOf(
+            Document("C0001", "2027-01-15", listOf(), "2").also { it.docEntry = 2; it.DocTotal = "589.10" }))
+        val previa = service.previa(PedidoTroca("658", listOf(ItemTroca("A", 10.0, 52.91)), listOf()), vendedor)
+        assertTrue(previa.podeConfirmar, previa.toString())
+        assertTrue(previa.boletosEmitir.isEmpty())
+        verify(originais, never()).consultar(any())
+    }
+
+    @Test
+    fun `HANA que aponta para outra empresa bloqueia a troca`() {
+        carrega(contrato(qtd = 30.0, frete = 180.0))
+        whenever(classificacao.classificar(658)).doReturn(listOf(boleto(2, "1767.30", "20270115")))
+        documentosRenegociados(2 to "2026-12-06")
+        whenever(originais.consultar(any())).thenReturn(mapOf(2 to VencimentosOriginaisService.DocumentoHana(
+            2, "OTHER", BigDecimal("1767.30"), LocalDate.of(2027, 1, 15), 2, LocalDate.of(2026, 12, 6))))
+        whenever(adiantamentos.getByContratoVendaFutura(any(), any())).doReturn(listOf(
+            Document("C0001", "2027-01-15", listOf(), "2").also { it.docEntry = 2; it.DocTotal = "1767.30" }))
+        val previa = service.previa(PedidoTroca("658", listOf(ItemTroca("A", 10.0, 52.91)), listOf()), vendedor)
+        assertFalse(previa.podeConfirmar)
+        assertTrue(previa.erros.any { it.contains("Service Layer e HANA") })
     }
 
 }

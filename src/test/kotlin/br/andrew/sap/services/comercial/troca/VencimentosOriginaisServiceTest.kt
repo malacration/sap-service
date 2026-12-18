@@ -17,9 +17,11 @@ class VencimentosOriginaisServiceTest {
     @Test
     fun `data e null explicito sao lidos do HANA`() {
         whenever(odbc.consultar(any(), any(), any())).thenReturn(
-            QueryResponse(rows = listOf(mapOf("original" to "2026-12-06T00:00:00"))),
-            QueryResponse(rows = listOf(mapOf("original" to null))))
-        assertEquals(mapOf(2 to LocalDate.of(2026, 12, 6), 3 to null), service.consultar(listOf(2, 3)))
+            QueryResponse(rows = listOf(mapOf("docEntry" to 2, "cardCode" to "C1", "docTotal" to "100", "docDueDate" to "2027-01-15", "bplId" to 2, "original" to "2026-12-06T00:00:00"))),
+            QueryResponse(rows = listOf(mapOf("docEntry" to 3, "cardCode" to "C1", "docTotal" to "100", "docDueDate" to "2027-01-15", "bplId" to 2, "original" to null))))
+        val values = service.consultar(listOf(2, 3))
+        assertEquals(LocalDate.of(2026, 12, 6), values[2]?.original)
+        assertEquals(null, values[3]?.original)
     }
 
     @Test
