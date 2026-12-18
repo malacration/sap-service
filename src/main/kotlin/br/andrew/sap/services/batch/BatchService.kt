@@ -12,7 +12,10 @@ import tools.jackson.databind.ObjectMapper
 import org.springframework.http.RequestEntity
 import org.springframework.stereotype.Service
 import org.springframework.web.client.RestTemplate
+import org.springframework.http.MediaType
+import java.net.URI
 import java.util.*
+import org.slf4j.LoggerFactory
 
 
 @Service
@@ -22,6 +25,7 @@ class BatchService(val rest : RestTemplate,
                    val authService : AuthService
 ) {
     private val lineBreak = "\r\n"
+    private val log = LoggerFactory.getLogger(BatchService::class.java)
 
     // Um mapper pro servico todo: getChangeSet roda por operacao, e criar ObjectMapper a cada
     // item joga fora o cache de serializer por tipo (faturar um carregamento monta dezenas).
@@ -64,10 +68,7 @@ class BatchService(val rest : RestTemplate,
         val temCorpo = item.method.temCorpo()
         // o usuario do portal entra aqui tambem: o batch nao passa pelo save/update do servico
         val json = if(!temCorpo) "" else if (semCarimbo) corpoJson(
-            // The contract PUT replaces the complete UDO. Its typed model came from SAP, so retain its
-            // original audit values; if this node cannot accept them, the whole changeset must fail.
-            if (item.method == BatchMethod.PUT && item.service.carimbo == TipoCarimbo.CONTRATO && item.payload is Contrato)
-                item.payload else CarimboPortal.semCampos(item.service.carimbo, item.payload))
+            CarimboPortal.semCampos(item.service.carimbo, item.payload))
             else corpoJson(CarimboPortal.carimbar(item.service.carimbo, item.payload,
                 criacao = item.method == BatchMethod.POST, substituicao = item.method == BatchMethod.PUT))
         val batchId : BatchId? = if(item.payload is BatchId) item.payload as BatchId else null
@@ -131,11 +132,42 @@ class BatchService(val rest : RestTemplate,
             val errosSegunda = segunda.filter { !it.success }
             if (errosSegunda.isNotEmpty())
                 throw BatchRecusadoException(mensagemDeErro(errosSegunda, batchGroups.filter { it.isNotEmpty() }))
+            batchGroups.filter { it.isNotEmpty() }.flatMap { it.toList() }
+                .filter { it.method == BatchMethod.PUT && it.service.carimbo == TipoCarimbo.CONTRATO && it.payload is Contrato }
+                .forEach(::restaurarAuditoriaContrato)
             return segunda
         }
         if (erros.isNotEmpty())
             throw BatchRecusadoException(mensagemDeErro(erros, batchGroups.filter { it.isNotEmpty() }))
         return resposta
+    }
+
+    /** Best-effort repair for typed contract PUTs: the safe retry omitted unknown fields, so restore stored values separately. */
+    private fun restaurarAuditoriaContrato(item: BatchItem) {
+        val contrato = item.payload as? Contrato ?: return
+        val campos = linkedMapOf(
+            CarimboPortal.CRIADO_POR to contrato.U_portal_criado_por,
+            CarimboPortal.CRIADO_SAP to contrato.U_portal_criado_sap,
+            CarimboPortal.CRIADO_EMAIL to contrato.U_portal_criado_email,
+            CarimboPortal.CRIADO_EM to contrato.U_portal_criado_em,
+            CarimboPortal.ALTERADO_POR to contrato.U_portal_alterado_por,
+            CarimboPortal.ALTERADO_SAP to contrato.U_portal_alterado_sap,
+            CarimboPortal.ALTERADO_EMAIL to contrato.U_portal_alterado_email,
+            CarimboPortal.ALTERADO_EM to contrato.U_portal_alterado_em,
+        )
+        if (campos.values.none { it != null }) return
+        try {
+            val endpoint = URI.create("${env.host}${item.service.path()}(${contrato.getId()})")
+            authService.executeWithValidSession(env.getLogin()) { session ->
+                val request = RequestEntity.patch(endpoint)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .header("cookie", session.cookieHeader())
+                    .body(campos)
+                rest.exchange(request, String::class.java)
+            }
+        } catch (e: Exception) {
+            log.warn("Nao foi possivel restaurar os campos de auditoria do contrato {} apos retry sem U_portal_*", contrato.getId(), e)
+        }
     }
 
     private fun enviar(batchGroups: List<BatchList>, semCarimbo: Boolean): Pair<ByteArray, List<BatchResponse>> {
