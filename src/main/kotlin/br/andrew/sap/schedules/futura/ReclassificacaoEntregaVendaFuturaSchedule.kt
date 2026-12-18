@@ -61,6 +61,9 @@ class ReclassificacaoEntregaVendaFuturaSchedule(
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     var conciliacaoDevolucao: br.andrew.sap.services.comercial.devolucao.ConciliacaoDevolucaoEntregaService? = null
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    var estornoNotaCancelada: br.andrew.sap.services.comercial.EstornoNotaCanceladaVendaFuturaService? = null
+
     companion object {
         val ZONA_VENCIMENTO: ZoneId = ZoneId.of("America/Porto_Velho")
 
@@ -92,6 +95,12 @@ class ReclassificacaoEntregaVendaFuturaSchedule(
             } catch (e: Exception) {
                 logger.error("Erro ao reclassificar a entrega NF ${invoice.docNum} do contrato [${invoice.U_venda_futura}]", e)
             }
+        }
+        // NF cancelada no SAP deixa o VFET ativo (perna solta no cliente): estorna aqui
+        try {
+            estornoNotaCancelada?.estornarPendentes(filiais)
+        } catch (e: Exception) {
+            logger.error("Erro ao estornar reclassificacoes de notas canceladas", e)
         }
     }
 

@@ -50,6 +50,7 @@ enum class TipoEventoContrato(val descricao: String) {
     ENTREGA_DEVOLVIDA("Entrega devolvida"),
     DEVOLUCAO_VINCULADA("Devolucao vinculada"),
     CONCILIACAO_CANCELADA("Conciliacao cancelada para devolucao"),
+    RECLASSIFICACAO_ESTORNADA("Reclassificacao estornada (nota cancelada)"),
     SOBRA_BAIXADA("Sobra de centavos baixada"),
     LIBERACAO_USADA("Liberacao usada"),
     DESCONTO_LIBERADO("Desconto liberado"),
