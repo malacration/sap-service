@@ -12,7 +12,7 @@ package br.andrew.sap.services.security.liberacao
  */
 enum class RegraLiberacaoContrato(val papelPadrao: String, val descricao: String) {
     FRETE_TROCA("otp_frete_digitacao", "Frete digitado na troca de venda futura"),
-    INADIMPLENCIA_CONTRATO("libera_inadimplencia_contrato", "Troca em contrato com boleto vencido"),
+    INADIMPLENCIA_CONTRATO("libera_inadimplencia_contrato", "Troca em contrato com adiantamento vencido"),
     DESCONTO_CONTRATO("libera_desconto_contrato", "Desconto acima do limite da comissao na troca");
 
     companion object {

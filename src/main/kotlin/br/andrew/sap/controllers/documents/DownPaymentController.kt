@@ -38,6 +38,15 @@ class DownPaymentController(
         return service.getByContratoVendaFuturaStatus(id)
     }
 
+    @org.springframework.beans.factory.annotation.Autowired
+    lateinit var boletosBanco: br.andrew.sap.services.comercial.BoletoBancoContratoService
+
+    // Aba "Boletos" do contrato. Parametro, nao caminho novo: o rules.yml (do swarm) ja libera esta rota
+    // para quem ve a aba Adiantamentos, e "contrato-venda-futura/*" nao cobriria um segmento a mais.
+    @GetMapping("contrato-venda-futura/{id}", params = ["banco"])
+    fun getBoletosBanco(@PathVariable id : Int): List<br.andrew.sap.services.comercial.BoletoBanco> =
+        boletosBanco.listar(id)
+
     @PostMapping("contrato-venda-futura/{id}/pix")
     fun gerarPixByContrato(
         @PathVariable id : Int,
