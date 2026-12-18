@@ -17,6 +17,14 @@ enum class SituacaoOperacao { PENDENTE, EXECUTANDO, CONCLUIDO, ERRO;
 
 data class DocumentoGerado(val tipo: String, val docEntry: Int, val docNum: Int? = null)
 
+/** Erro de operacao com codigo estavel para a tela (ex.: PREVIA_DIVERGENTE). */
+interface ErroComCodigo {
+    val codigo: String
+}
+
+/** O que uma operacao gravou e o que o usuario precisa saber dela (ex.: saldo que ficou para baixa manual). */
+data class ResultadoOperacao(val documentos: List<DocumentoGerado>, val avisos: List<String> = emptyList())
+
 /**
  * State of an asynchronous contract operation (link/replace, advance return, delivery return).
  * The id is the natural key of the operation (e.g. contract + new DocEntry), so resubmitting the same
@@ -34,9 +42,14 @@ data class OperacaoVendaFutura(
     val atualizadaEm: String = OffsetDateTime.now().toString(),
     /** Token of the run that owns this state; transitions compare it (see [OperacaoStore.substituir]). */
     val execucao: String = "",
+    /** Warnings of a completed operation (pt-BR), e.g. a remainder left for manual settlement. */
+    val avisos: List<String> = emptyList(),
+    /** Stable error code of a failed operation ([ErroComCodigo]), e.g. PREVIA_DIVERGENTE; null otherwise. */
+    val codigo: String? = null,
 ) {
-    fun com(situacao: SituacaoOperacao, mensagem: String? = this.mensagem, documentos: List<DocumentoGerado> = this.documentos) =
-        copy(situacao = situacao, mensagem = mensagem, documentos = documentos, atualizadaEm = OffsetDateTime.now().toString())
+    fun com(situacao: SituacaoOperacao, mensagem: String? = this.mensagem, documentos: List<DocumentoGerado> = this.documentos,
+            avisos: List<String> = this.avisos) =
+        copy(situacao = situacao, mensagem = mensagem, documentos = documentos, avisos = avisos, atualizadaEm = OffsetDateTime.now().toString())
 }
 
 @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)

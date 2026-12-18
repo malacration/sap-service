@@ -1,72 +1,64 @@
 package br.andrew.sap.services.comercial.devolucao
 
-import br.andrew.sap.model.self.vendafutura.DocumentoEvento
-import br.andrew.sap.model.self.vendafutura.TipoEventoContrato
-import br.andrew.sap.services.rastreio.HistoricoContratoService
 import JournalEntry
+import JournalEntryLines
 import br.andrew.sap.infrastructure.odata.Condicao
 import br.andrew.sap.infrastructure.odata.Filter
 import br.andrew.sap.infrastructure.odata.Predicate
 import br.andrew.sap.model.authentication.User
 import br.andrew.sap.model.enums.Cancelled
-import br.andrew.sap.model.exceptions.SapGenericException
 import br.andrew.sap.model.sap.documents.CreditNotes
 import br.andrew.sap.model.sap.documents.DocumentTypes
 import br.andrew.sap.model.sap.documents.Invoice
 import br.andrew.sap.model.sap.documents.base.DocumentLines
-import br.andrew.sap.model.sap.documents.base.Product
+import br.andrew.sap.model.self.vendafutura.DocumentoEvento
+import br.andrew.sap.model.self.vendafutura.TipoEventoContrato
+import br.andrew.sap.model.transaction.TransactionCodeTypes
+import br.andrew.sap.model.transaction.UpdateTransactionCode
+import br.andrew.sap.services.batch.BatchList
+import br.andrew.sap.services.batch.BatchMethod
+import br.andrew.sap.services.batch.BatchRecusadoException
+import br.andrew.sap.services.batch.BatchService
 import br.andrew.sap.services.comercial.EstornoReclassificacaoVendaFuturaService
 import br.andrew.sap.services.comercial.TravaContratoVendaFutura
+import br.andrew.sap.services.comercial.devolucao.v2.AcoesDevolucaoServiceLayer
+import br.andrew.sap.services.comercial.devolucao.v2.AdiantamentoApropriacao
+import br.andrew.sap.services.comercial.devolucao.v2.ApropriacaoDevolucaoService
+import br.andrew.sap.services.comercial.devolucao.v2.Bloqueio
+import br.andrew.sap.services.comercial.devolucao.v2.DisponibilidadeDevolucaoEntrega
+import br.andrew.sap.services.comercial.devolucao.v2.DocumentoApropriacao
+import br.andrew.sap.services.comercial.devolucao.v2.ExtraApropriacao
+import br.andrew.sap.services.comercial.devolucao.v2.ExtraPlano
+import br.andrew.sap.services.comercial.devolucao.v2.MarcasNotaDevolucao
+import br.andrew.sap.services.comercial.devolucao.v2.ParametrosFiscais
+import br.andrew.sap.services.comercial.devolucao.v2.ParametrosFiscaisDevolucao
+import br.andrew.sap.services.comercial.devolucao.v2.PedidoDevolucaoEntrega
+import br.andrew.sap.services.comercial.devolucao.v2.PlanoApropriacao
+import br.andrew.sap.services.comercial.devolucao.v2.PreviaApropriacao
+import br.andrew.sap.services.comercial.devolucao.v2.PreviaDevolucaoEntrega
+import br.andrew.sap.services.comercial.devolucao.v2.SelecaoDevolucaoEntrega
+import br.andrew.sap.services.comercial.devolucao.v2.SelecaoPrevia
+import br.andrew.sap.services.comercial.devolucao.v2.SelecaoValidada
 import br.andrew.sap.services.comercial.operacao.DocumentoGerado
+import br.andrew.sap.services.comercial.operacao.ErroComCodigo
+import br.andrew.sap.services.comercial.operacao.ResultadoOperacao
 import br.andrew.sap.services.documents.CreditNotesService
 import br.andrew.sap.services.documents.InvoiceService
 import br.andrew.sap.services.financeiro.InternalReconciliationsService
 import br.andrew.sap.services.financeiro.RecomNum
+import br.andrew.sap.services.journal.JournalEntriesService
 import br.andrew.sap.services.odbc.OdbcClient
 import br.andrew.sap.services.odbc.SqlResource
+import br.andrew.sap.services.rastreio.HistoricoContratoService
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
-import org.springframework.web.client.HttpClientErrorException
 import tools.jackson.databind.PropertyNamingStrategies
 import tools.jackson.databind.annotation.JsonNaming
 import java.math.BigDecimal
 import java.math.RoundingMode
-
-data class LinhaDevolucaoEntrega(
-    val linha: Int,
-    val item: String,
-    val descricao: String?,
-    val unidade: String?,
-    val entregue: BigDecimal,
-    val devolvido: BigDecimal,
-    val disponivel: BigDecimal,
-    val precoUnitario: BigDecimal,
-    val lotes: Int,
-)
-
-data class PreviaDevolucaoEntrega(
-    val contrato: Int,
-    val nota: Int,
-    val notaNum: String?,
-    val cliente: String,
-    val clienteNome: String?,
-    val filial: String,
-    val totalNota: BigDecimal,
-    val linhas: List<LinhaDevolucaoEntrega>,
-    val bloqueios: List<String>,
-)
-
-data class LinhaPedidoDevolucao(val linha: Int = -1, val quantidade: BigDecimal = BigDecimal.ZERO)
-
-/** Corpo do POST. [chave] e gerada pela tela a cada confirmacao (idempotencia do reenvio). */
-data class PedidoDevolucaoEntrega(val chave: String = "", val linhas: List<LinhaPedidoDevolucao> = listOf()) {
-    /** Linhas com quantidade, ordenadas: dois corpos com o mesmo conteudo tem a mesma assinatura. */
-    fun assinatura(): String = linhas.filter { it.quantidade.signum() > 0 }.sortedBy { it.linha }
-        .joinToString(";") { "${it.linha}=${it.quantidade.stripTrailingZeros().toPlainString()}" }
-}
 
 /** Devolucao fiscal (ORIN) copiada da nota; os UDFs extras so existem neste payload. */
 @JsonNaming(PropertyNamingStrategies.UpperCamelCaseStrategy::class)
@@ -84,17 +76,46 @@ class DevolucaoEntregaPayload(cardCode: String, linhas: List<DocumentLines>, fil
     var U_operacao_portal: String? = null
 }
 
+/** A previa que a tela confirmou nao e mais a do SAP: nada foi gravado; a tela abre a previa de novo. */
+class PreviaDivergenteException(mensagem: String) : IllegalStateException(mensagem), ErroComCodigo {
+    override val codigo = "PREVIA_DIVERGENTE"
+}
+
+/** Tudo o que a previa e a operacao leem do SAP, montado do mesmo jeito nas duas. */
+internal data class AnaliseDevolucao(
+    val nota: Invoice,
+    val previa: PreviaDevolucaoEntrega,
+    val selecao: SelecaoValidada?,
+    val plano: PlanoApropriacao?,
+    val reclassificacao: Reclassificacao?,
+    val conciliacaoNota: RecomNum?,
+    val fiscal: ParametrosFiscais,
+)
+
+/** O que o changeset da devolucao gravou. [apropriacaoCancelada] = nula quando a nota nao estava apropriada. */
+internal data class Emissao(val devolucao: Invoice, val apropriacaoCancelada: DocumentoGerado?, val originais: List<Int>)
+
 /**
- * Devolucao de nota de entrega de venda futura NAO apropriada pelo portal (ClickUp 17tvzmuyvat).
+ * Devolucao (total ou parcial) de nota de entrega de venda futura pelo portal, apropriada ou nao
+ * (ClickUp 17tvzmuyvat; desenho em .tasks/2026-12-18-vf-devolucao-v2-*).
  *
- * Passos (dentro da trava do contrato): reabre a nota cancelando SO a conciliacao nota x VFET, emite a
- * devolucao copiada da nota (BaseType 13 / BaseEntry / BaseLine), garante nota x devolucao conciliadas,
- * lanca o VFDV (EstornoReclassificacaoVendaFuturaService) e concilia nota + VFDVs x VFET pelos saldos
- * em aberto (ConciliacaoDevolucaoEntrega). Entrega apropriada (VFEC) fica no processo manual.
- *
- * Se o SAP recusar a devolucao, a conciliacao e as marcas da nota voltam como estavam. Depois da
- * devolucao emitida nada e desfeito: a nova tentativa acha a devolucao por U_operacao_portal e segue
- * do passo seguinte.
+ * Dentro da trava do contrato a operacao refaz a previa inteira (disponibilidade e selecao da Frente B,
+ * PlanoApropriacao, parametros fiscais) e confere a assinatura que a tela confirmou: mudou = 409
+ * PREVIA_DIVERGENTE sem gravar nada. Depois, UM changeset (atomico no Service Layer, conferido em HMG):
+ *  a. marcas da nota (U_conciliar_automatico 0, U_vf_estornada 1): os dois schedules deixam a nota em paz;
+ *  b. cancela a conciliacao nota x VFET (R-AR), se houver;
+ *  c. cancela a conciliacao da redutora (R-RED), se apropriada;
+ *  d. cancela a apropriacao com data de HOJE (InvoicesService_Cancel2); o SAP desfaz o saque do adiantamento;
+ *  e. estorna cada ganho de sobra / perda de spread da R-RED com um lancamento oposto de HOJE (o Cancel do
+ *     lancamento lanca na data do original);
+ *  f. volta o VFET de VFEC para VFET;
+ *  g. grava a ORIN (linhas da selecao, parametros fiscais, U_operacao_portal).
+ * Recusa do SAP = nada foi alterado. Sem resposta = a nova tentativa acha a ORIN por U_operacao_portal
+ * (o changeset e tudo ou nada) e segue dos passos seguintes, todos idempotentes pelos saldos em aberto:
+ *  h. nota x ORIN conciliadas; i. VFDV pela redutora; j. nota + VFDVs x VFET (lado do cliente);
+ *  k. fecha a redutora e reapropria o saldo que fica na nota (ApropriacaoDevolucaoService); sem adiantamento
+ *     que cubra, termina com aviso e o saldo fica para a baixa manual;
+ *  l. ORIN com U_conciliar_automatico 0; m. historico do contrato.
  */
 @Service
 class DevolucaoEntregaVendaFuturaService(
@@ -105,6 +126,13 @@ class DevolucaoEntregaVendaFuturaService(
     private val conciliacao: ConciliacaoDevolucaoEntregaService,
     private val trava: TravaContratoVendaFutura,
     private val odbc: OdbcClient,
+    private val disponibilidade: DisponibilidadeDevolucaoEntrega,
+    private val selecaoService: SelecaoDevolucaoEntrega,
+    private val parametrosFiscais: ParametrosFiscaisDevolucao,
+    private val apropriacaoDevolucao: ApropriacaoDevolucaoService,
+    private val acoes: AcoesDevolucaoServiceLayer,
+    private val batch: BatchService,
+    private val lancamentos: JournalEntriesService,
 ) {
     /** Historico do contrato (rastreio). Opcional so para os testes que montam o servico na mao. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -119,8 +147,30 @@ class DevolucaoEntregaVendaFuturaService(
     companion object {
         const val PAPEL = "vf_devolucao_entrega"
         private val TIPOS_CONCILIACAO_ACEITOS = setOf(DocumentTypes.oJournalEntries.value, DocumentTypes.oCreditNotes.value)
+        private const val LIMITE_PREVIA_MS = 1500L
 
         fun podeEmitir(auth: Any?): Boolean = auth is User && ("admin" in auth.roles || PAPEL in auth.roles)
+
+        private fun dinheiro(valor: BigDecimal) = valor.setScale(2, RoundingMode.HALF_UP)
+        private fun moeda(valor: BigDecimal) = "R$ " + dinheiro(valor).toPlainString().replace('.', ',')
+
+        /**
+         * Assinatura da previa (INTERFACE §3): selecao (ou a versao da disponibilidade, sem selecao), estado da
+         * apropriacao, conciliacao nota x VFET, dinheiro (2 casas) e parametros fiscais.
+         */
+        internal fun assinatura(base: String, plano: PlanoApropriacao?, conciliacaoNota: Int?, valorDevolucao: BigDecimal,
+                                valorLiberado: BigDecimal, fiscal: ParametrosFiscais): String = PlanoApropriacao.hash(buildString {
+            append("sel=").append(base)
+            append("|plano=").append(plano?.estado() ?: "-")
+            append("|rar=").append(conciliacaoNota ?: "-")
+            append("|dev=").append(dinheiro(valorDevolucao).toPlainString())
+            append("|lib=").append(dinheiro(valorLiberado).toPlainString())
+            append("|fiscal=").append(fiscal.status).append(':').append(fiscal.sequencia ?: "-").append(':')
+                .append(fiscal.serie ?: "-").append(':').append(fiscal.modelo ?: "-")
+            fiscal.linhas.sortedBy { it.linha }.forEach {
+                append(';').append(it.linha).append('=').append(it.utilizacao ?: "-").append('/').append(it.cfop ?: "-")
+            }
+        })
     }
 
     private fun exigirFilial(nota: Invoice, usuario: User): String {
@@ -130,93 +180,166 @@ class DevolucaoEntregaVendaFuturaService(
         return filial
     }
 
-    fun previa(contrato: Int, docEntry: Int, usuario: User): PreviaDevolucaoEntrega =
-        avaliar(contrato, invoiceService.getById(docEntry).tryGetValue<Invoice>(), usuario)
+    /** GET: cabecalho, linhas, apropriacao e bloqueios gerais (botao da linha). POST: com a selecao e o valor. */
+    fun previa(contrato: Int, docEntry: Int, usuario: User, pedido: PedidoDevolucaoEntrega? = null): PreviaDevolucaoEntrega {
+        val inicio = System.currentTimeMillis()
+        val nota = invoiceService.getById(docEntry).tryGetValue<Invoice>()
+        return analisar(contrato, nota, usuario, pedido).previa.also {
+            val ms = System.currentTimeMillis() - inicio
+            if (ms > LIMITE_PREVIA_MS) logger.warn("Previa da devolucao da NF {} (contrato {}) levou {} ms", nota.docNum, contrato, ms)
+            else logger.debug("Previa da devolucao da NF {} (contrato {}) em {} ms", nota.docNum, contrato, ms)
+        }
+    }
 
-    /**
-     * [naOperacao]: chamado pelo job ([executar]) sob a trava do contrato. Ai a nota reaberta sem conciliacao
-     * com o VFET nao bloqueia: e o estado que um POST sem resposta (que nao gravou a ORIN) deixa, e a nova
-     * tentativa da mesma operacao precisa passar. O conciliar final, sob a mesma trava, ainda exige que nota,
-     * VFDV e VFET fechem no centavo. ORIN do portal sem VFDV continua bloqueando.
-     */
-    private fun avaliar(contrato: Int, nota: Invoice, usuario: User, naOperacao: Boolean = false): PreviaDevolucaoEntrega {
+    internal fun analisar(contrato: Int, nota: Invoice, usuario: User, pedido: PedidoDevolucaoEntrega?): AnaliseDevolucao {
         if (nota.U_venda_futura != contrato)
             throw IllegalArgumentException("A nota ${nota.docNum} nao pertence ao contrato $contrato")
         val filial = exigirFilial(nota, usuario)
+        val docEntry = nota.docEntry!!
+        val bloqueios = mutableListOf<Bloqueio>()
+        val avisos = mutableListOf<String>()
 
-        val bloqueios = mutableListOf<String>()
-        if (nota.U_entrega_vf != 1) bloqueios += "A nota nao e uma entrega de venda futura"
-        if (nota.Cancelled == Cancelled.tYES) bloqueios += "A nota esta cancelada"
-        if (estornoService.apropriacoes(listOf(nota.docEntry!!)).isNotEmpty())
-            bloqueios += "A entrega ja teve o adiantamento apropriado: a devolucao e feita manualmente no SAP"
-        else try {
-            val vfet = conciliacao.vfetAtivo(nota)
-            bloqueios += pendencias(nota, vfet, naOperacao)
+        val itens = disponibilidade.consultar(contrato, docEntry, usuario)
+        bloqueios += itens.bloqueios
+        if (itens.linhas.none { it.disponivel.signum() > 0 })
+            bloqueios += Bloqueio("NADA_A_DEVOLVER", "Toda a quantidade da nota já foi devolvida.")
+
+        val reclassificacao = try {
+            conciliacao.reclassificacao(nota)
         } catch (e: IllegalStateException) {
-            bloqueios += e.message ?: "Reclassificacao da entrega nao encontrada"
+            bloqueios += Bloqueio("RECLASSIFICACAO", e.message ?: "Reclassificação da entrega não encontrada.")
+            null
         }
-        val outros = reconciliacoes.contrapartidasReconciliacao(nota.docEntry!!, DocumentTypes.oInvoices.value)
+        val plano = reclassificacao?.let { apropriacaoDevolucao.planejar(docEntry, it.transId, it.codigo) }
+        plano?.let { bloqueios += it.bloqueios }
+        var conciliacaoNota: RecomNum? = null
+        if (reclassificacao != null) {
+            val anteriores = reconciliacoes.reconciliacaoEntre(docEntry, DocumentTypes.oInvoices.value,
+                reclassificacao.transId, DocumentTypes.oJournalEntries.value)
+            if (anteriores.size > 1)
+                bloqueios += Bloqueio("CONCILIACAO_NOTA_MULTIPLA", "A nota tem mais de uma conciliação com a reclassificação; resolva no SAP.")
+            conciliacaoNota = anteriores.singleOrNull()
+            bloqueios += pendencias(nota, reclassificacao.transId)
+        }
+        val outros = reconciliacoes.contrapartidasReconciliacao(docEntry, DocumentTypes.oInvoices.value)
             .filter { it !in TIPOS_CONCILIACAO_ACEITOS }.distinct()
         if (outros.isNotEmpty())
-            bloqueios += "A nota tem conciliacoes nao esperadas (tipos ${outros.joinToString()}), por exemplo pagamento; resolva no SAP"
+            bloqueios += Bloqueio("CONCILIACAO_NAO_ESPERADA", "A nota tem conciliações não esperadas (tipos ${outros.joinToString()}), " +
+                "por exemplo pagamento; resolva no SAP.")
 
-        val devolvido = quantidadesDevolvidas(nota.docEntry!!)
-        val linhas = nota.DocumentLines.filter { it.ItemCode != null && it.LineNum != null }.map { l ->
-            val entregue = BigDecimal(l.Quantity.replace(',', '.'))
-            val ja = devolvido[l.LineNum!!] ?: BigDecimal.ZERO
-            val preco = if (entregue.signum() > 0 && l.LineTotal != null)
-                BigDecimal.valueOf(l.LineTotal!!).divide(entregue, 6, RoundingMode.HALF_UP) else BigDecimal.ZERO
-            LinhaDevolucaoEntrega(l.LineNum!!, l.ItemCode!!, l.ItemDescription, l.MeasureUnit ?: l.SalUnitMsr,
-                entregue, ja, (entregue - ja).max(BigDecimal.ZERO), preco, l.BatchNumbers.size)
+        val selecao = pedido?.let { selecaoService.validar(itens, it, disponibilidade.casasQuantidade()) }
+        selecao?.let { bloqueios += it.bloqueios; avisos += it.avisos }
+        val fiscal = parametrosFiscais.resolver(nota, selecao?.linhasOrin ?: listOf())
+        bloqueios += fiscal.bloqueios
+        if (fiscal.status != "PRONTO" && fiscal.bloqueios.isEmpty())
+            bloqueios += Bloqueio("FISCAL_PENDENTE", "Os parâmetros fiscais da devolução não estão prontos.")
+
+        val totalNota = BigDecimal(nota.DocTotal ?: "0")
+        val valorDevolucao = selecao?.valorDevolucaoEstimado ?: BigDecimal.ZERO
+        val valorLiberado = plano?.valorLiberado ?: BigDecimal.ZERO
+        // estimativa: o valor real sai do DocTotal da ORIN gravada (passo k)
+        val valorReapropriado = if (selecao == null) BigDecimal.ZERO
+            else dinheiro((totalNota - (plano?.totalDevolvido ?: BigDecimal.ZERO) - valorDevolucao).max(BigDecimal.ZERO))
+        val livre = adiantamentoLivre(contrato, nota)
+        val disponivelOutras = dinheiro(((livre ?: BigDecimal.ZERO) + valorLiberado - valorReapropriado).max(BigDecimal.ZERO))
+        if (selecao != null && valorReapropriado.signum() > 0) {
+            if (livre == null)
+                avisos += "Não foi possível conferir os adiantamentos livres do contrato; se não cobrirem o saldo de " +
+                    "${moeda(valorReapropriado)} que fica na nota, ele aguarda baixa manual."
+            else if (livre + valorLiberado < valorReapropriado)
+                avisos += "Os adiantamentos do contrato não cobrem o saldo estimado de ${moeda(valorReapropriado)} que fica na nota: " +
+                    "depois da devolução ele aguarda baixa manual."
         }
-        if (linhas.none { it.disponivel.signum() > 0 })
-            bloqueios += "Toda a quantidade da nota ja foi devolvida"
+        if (valorLiberado.signum() > 0)
+            avisos += "O valor liberado da apropriação (${moeda(valorLiberado)}) fica como crédito do contrato; " +
+                "devolução de dinheiro ao cliente é feita com o financeiro."
 
-        return PreviaDevolucaoEntrega(contrato, nota.docEntry!!, nota.docNum, nota.CardCode, nota.cardName, filial,
-            BigDecimal(nota.DocTotal ?: "0"), linhas, bloqueios)
+        val apropriacao = PreviaApropriacao(
+            situacao = plano?.situacao?.name ?: "NAO_APROPRIADA",
+            documento = plano?.apropriacao?.let { DocumentoApropriacao(it.docEntry, it.docNum, it.data, dinheiro(it.valor)) },
+            adiantamentos = plano?.saques.orEmpty().map { AdiantamentoApropriacao(it.adiantamento, it.adiantamentoNum, dinheiro(it.valor)) },
+            extras = plano?.extras.orEmpty().map { ExtraApropriacao(it.tipo, it.transId, dinheiro(it.valor)) },
+            valorLiberado = dinheiro(valorLiberado),
+            valorReapropriado = valorReapropriado,
+            valorDisponivelOutrasNotas = disponivelOutras,
+            dataLancamentoCancelamento = plano?.dataHoje ?: "",
+        )
+        val unicos = bloqueios.distinct()
+        val previa = PreviaDevolucaoEntrega(
+            contrato, docEntry, nota.docNum, nota.CardCode, nota.cardName, filial, totalNota, itens.linhas,
+            selecao?.let { SelecaoPrevia(it.valorMercadoria, it.valorFrete, it.valorDevolucaoEstimado) },
+            apropriacao, fiscal, unicos, avisos.distinct(),
+            assinatura(selecao?.assinaturaSelecao ?: itens.versao, plano, conciliacaoNota?.ReconNum, valorDevolucao, valorLiberado, fiscal),
+        )
+        return AnaliseDevolucao(nota, previa, selecao, plano, reclassificacao, conciliacaoNota, fiscal)
+    }
+
+    /** Adiantamentos fechados do contrato, nao devolvidos, menos o que ja foi sacado. Falha = null (so aviso). */
+    private fun adiantamentoLivre(contrato: Int, nota: Invoice): BigDecimal? = try {
+        odbc.consultar(SqlResource.carregar("odbc/devolucao-entrega-adiantamento-livre.sql"),
+            mapOf("contrato" to contrato, "cliente" to nota.CardCode), 2).rows.single()["Livre"].toString().toBigDecimal()
+    } catch (e: Exception) {
+        logger.warn("Nao foi possivel somar os adiantamentos livres do contrato {}", contrato, e)
+        null
     }
 
     /**
-     * Uma operacao anterior que parou depois de reabrir a nota ou de gravar a ORIN tem que terminar antes
-     * de outra devolucao da mesma nota: ORIN do portal sem VFDV, ou nota/VFDV/VFET com saldo em aberto
-     * (a nota nao esta conciliada com a reclassificacao). Falha na consulta tambem bloqueia.
+     * Uma operacao anterior que parou no meio tem que terminar antes de outra devolucao da mesma nota: ORIN do
+     * portal sem VFDV, ou nota/VFDV/VFET com saldo em aberto. Falha na consulta tambem bloqueia.
      */
-    private fun pendencias(nota: Invoice, vfet: Int, naOperacao: Boolean): List<String> = try {
+    private fun pendencias(nota: Invoice, vfet: Int): List<Bloqueio> = try {
         val semEstorno = conciliacao.devolucoesSemEstorno(nota.docEntry!!)
-        val abertas = if (naOperacao) emptyList() else conciliacao.partidas(nota.docEntry!!, vfet)
+        val abertas = conciliacao.partidas(nota.docEntry!!, vfet)
         semEstorno.map {
-            "A devolucao Nº ${it.docNum ?: it.docEntry} desta nota ainda nao terminou (sem o estorno VFDV). Repita a operacao " +
-                "pendente com a mesma confirmacao${it.operacao?.let { op -> " ($op)" } ?: ""} ou procure o financeiro antes de outra devolucao"
-        } + if (abertas.isEmpty() || semEstorno.isNotEmpty()) emptyList() else listOf(
-            "A nota esta reaberta sem conciliacao com a reclassificacao (VFET) - recuperacao pendente de uma operacao anterior " +
-                "(${abertas.joinToString { "${it.origem} ${it.transId}" }}). Repita a operacao pendente ou procure o financeiro")
+            Bloqueio("DEVOLUCAO_PENDENTE", "A devolução Nº ${it.docNum ?: it.docEntry} desta nota ainda não terminou (sem o estorno VFDV). " +
+                "Repita a operação pendente com a mesma confirmação${it.operacao?.let { op -> " ($op)" } ?: ""} ou procure o financeiro.")
+        } + if (abertas.isEmpty() || semEstorno.isNotEmpty()) emptyList() else listOf(Bloqueio("RECUPERACAO_PENDENTE",
+            "A nota está reaberta sem conciliação com a reclassificação (VFET), recuperação pendente de uma operação anterior " +
+                "(${abertas.joinToString { "${it.origem} ${it.transId}" }}). Repita a operação pendente ou procure o financeiro."))
     } catch (e: Exception) {
         logger.warn("Nao foi possivel conferir pendencias de devolucao da nota {}", nota.docNum, e)
-        listOf("Nao foi possivel conferir se ha devolucao pendente desta nota; tente de novo")
+        listOf(Bloqueio("PENDENCIA_NAO_VERIFICADA", "Não foi possível conferir se há devolução pendente desta nota; tente de novo."))
     }
 
     /** Corpo do job (ExecutorOperacoesVendaFutura). Idempotente por [operacao]. */
-    fun executar(contrato: Int, docEntry: Int, pedido: PedidoDevolucaoEntrega, operacao: String, usuario: User): List<DocumentoGerado> =
+    fun executar(contrato: Int, docEntry: Int, pedido: PedidoDevolucaoEntrega, operacao: String, usuario: User): ResultadoOperacao =
         trava.executar(contrato) { verificar ->
             val nota = invoiceService.getById(docEntry).tryGetValue<Invoice>()
-            val devolucao = devolucaoDaOperacao(operacao) ?: emitir(contrato, nota, pedido, operacao, usuario, verificar)
+            if (nota.U_venda_futura != contrato)
+                throw IllegalArgumentException("A nota ${nota.docNum} nao pertence ao contrato $contrato")
+            exigirFilial(nota, usuario)
+            val emissao = devolucaoDaOperacao(operacao)?.let { Emissao(it, null, listOf()) }
+                ?: emitir(contrato, nota, pedido, operacao, usuario, verificar)
+            val devolucao = emissao.devolucao
             verificar()
             garantirNotaDevolucaoConciliadas(nota, devolucao)
-            val vfdv = estornoService.estornar(devolucao, listOf(docEntry))
-            val vfet = conciliacao.vfetAtivo(nota)
-            conciliacao.conciliar(docEntry, vfet)
+            // a apropriacao foi cancelada no changeset; uma ativa agora e a reapropriacao desta operacao
+            val vfdv = estornoService.estornar(devolucao, listOf(docEntry), semApropriacao = true)
+            verificar()
+            val reclassificacao = conciliacao.reclassificacao(nota)
+            conciliacao.conciliar(docEntry, reclassificacao.transId)
+            verificar()
+            val redutora = apropriacaoDevolucao.fecharRedutora(nota, reclassificacao.transId, operacao, emissao.originais,
+                devolucao.docNum ?: devolucao.docEntry.toString(), { conciliacao.reclassificacao(nota).codigo }, verificar)
             marcarDevolucaoConcluida(devolucao)
-            logger.info("Devolucao {} da entrega NF {} (contrato {}) emitida pelo portal por {}; VFDV {}",
-                devolucao.docNum, nota.docNum, contrato, usuario.name, vfdv.JdtNum)
+            logger.info("Devolucao {} da entrega NF {} (contrato {}) emitida pelo portal; VFDV {}; apropriacao cancelada {}; reapropriada {}",
+                devolucao.docNum, nota.docNum, contrato, vfdv.JdtNum, emissao.apropriacaoCancelada?.docEntry, redutora.apropriacao?.docEntry)
             historico?.registrar(contrato, TipoEventoContrato.ENTREGA_DEVOLVIDA,
                 DocumentoEvento("ORIN", devolucao.docEntry, devolucao.docNum?.toIntOrNull()),
                 valor = devolucao.DocTotal?.toBigDecimalOrNull(),
-                detalhe = "Devolucao da NF ${nota.docNum}; estorno da reclassificacao no lancamento ${vfdv.JdtNum}")
+                detalhe = (listOf("Devolucao da NF ${nota.docNum}; estorno da reclassificacao no lancamento ${vfdv.JdtNum}") +
+                    redutora.avisos).joinToString("; "))
+            redutora.apropriacao?.takeIf { redutora.valorReapropriado.signum() > 0 }?.let {
+                historico?.registrar(contrato, TipoEventoContrato.APROPRIACAO_REFEITA, DocumentoEvento("OINV", it.docEntry, it.docNum),
+                    valor = redutora.valorReapropriado, detalhe = "Saldo da NF ${nota.docNum} depois da devolucao ${devolucao.docNum}")
+            }
             reabrirContrato(contrato, devolucao)
-            listOfNotNull(
+            ResultadoOperacao(listOfNotNull(
                 DocumentoGerado("DEVOLUCAO", devolucao.docEntry!!, devolucao.docNum?.toIntOrNull()),
                 vfdv.JdtNum?.let { DocumentoGerado("VFDV", it, it) },
-            )
+                emissao.apropriacaoCancelada,
+                redutora.apropriacao,
+            ), redutora.avisos)
         }
 
     /**
@@ -230,96 +353,102 @@ class DevolucaoEntregaVendaFuturaService(
     }
 
     private fun emitir(contrato: Int, nota: Invoice, pedido: PedidoDevolucaoEntrega, operacao: String,
-                       usuario: User, verificar: () -> Unit): Invoice {
-        val previa = avaliar(contrato, nota, usuario, naOperacao = true)
+                       usuario: User, verificar: () -> Unit): Emissao {
+        val analise = analisar(contrato, nota, usuario, pedido)
+        val previa = analise.previa
         if (previa.bloqueios.isNotEmpty())
-            throw IllegalStateException(previa.bloqueios.joinToString("; "))
-        val linhas = linhasDaDevolucao(nota, previa, pedido)
-        val vfet = conciliacao.vfetAtivo(nota)
-        val anteriores = reconciliacoes.reconciliacaoEntre(nota.docEntry!!, DocumentTypes.oInvoices.value, vfet, DocumentTypes.oJournalEntries.value)
-        if (anteriores.size > 1)
-            throw IllegalStateException("Mais de uma conciliacao entre a nota ${nota.docNum} e a reclassificacao; resolva no SAP")
-        val marcas = "{ \"U_conciliar_automatico\" : \"${if (nota.U_vf_estornada == 1) "0" else "1"}\", \"U_vf_estornada\" : \"${nota.U_vf_estornada}\"}"
+            throw IllegalStateException(previa.bloqueios.joinToString(" ") { it.mensagem })
+        val esperada = pedido.previaEsperada
+            ?: throw PreviaDivergenteException("A confirmação veio sem a prévia; abra a devolução de novo.")
+        if (esperada.assinatura != previa.assinatura)
+            throw PreviaDivergenteException("A prévia mudou desde a confirmação (estoque, apropriação, valores ou dados fiscais); " +
+                "nada foi gravado. Abra a devolução de novo e confira.")
+        val selecao = analise.selecao ?: throw IllegalStateException("Seleção da devolução ausente")
+        val plano = analise.plano ?: throw IllegalStateException("Plano da apropriação ausente")
+        val reclassificacao = analise.reclassificacao ?: throw IllegalStateException("Reclassificação da entrega ausente")
+        val hoje = plano.dataHoje ?: throw IllegalStateException("Data do SAP indisponível")
 
-        // Tudo ate o POST da ORIN: qualquer falha que comprovadamente aconteceu antes dele (marca, cancelamento
-        // parcial da conciliacao, trava perdida no verificar, erro fora do SAP) ou a recusa do SAP no POST
-        // devolvem a nota ao estado anterior. Sem resposta do POST (timeout) nada e desfeito: a ORIN pode ter
-        // entrado e a nova tentativa com a mesma operacao a acha por U_operacao_portal.
-        var postSemResposta = false
-        val gravada = try {
-            // marca antes de reabrir: com U_conciliar_automatico = 1 o schedule de reclassificacao
-            // reconciliaria a nota aberta com o VFET de novo no meio da operacao
-            invoiceService.update("{ \"U_conciliar_automatico\" : \"0\", \"U_vf_estornada\" : \"1\"}", nota.docEntry.toString())
-            anteriores.forEach { cancelar(it) }
-            verificar()
-            val payload = DevolucaoEntregaPayload(nota.CardCode, linhas, nota.getBPL_IDAssignedToInvoice()).also {
-                it.U_venda_futura = contrato
-                it.U_operacao_portal = operacao
-                it.salesPersonCode = nota.salesPersonCode
-                it.comments = "Devolucao da entrega NF ${nota.docNum} do contrato $contrato pelo portal (${usuario.name})"
-            }
-            try {
-                creditNotesService.save(payload).tryGetValue<Invoice>()
-            } catch (e: Exception) {
-                if (e is SapGenericException || e is HttpClientErrorException)
-                    throw IllegalStateException("O SAP recusou a devolucao: ${e.message}.", e)
-                postSemResposta = true
-                throw e
-            }
-        } catch (e: Exception) {
-            if (postSemResposta) throw e
-            restaurar(nota, vfet, marcas)
-            throw IllegalStateException("${e.message ?: "A devolucao nao foi emitida"} A nota voltou ao estado anterior.", e)
+        // le os extras antes de gravar qualquer coisa: lancamento fora do formato conhecido para aqui
+        val estornos = plano.extras.map { estornoExtra(nota, it, hoje) }
+        val lote = BatchList().add(BatchMethod.PATCH, MarcasNotaDevolucao(nota.docEntry!!), invoiceService)
+        analise.conciliacaoNota?.let {
+            lote.add(BatchMethod.POST, AcoesDevolucaoServiceLayer.corpoCancelarConciliacao(it.ReconNum), acoes.cancelarConciliacao)
         }
-        return creditNotesService.getById(gravada.docEntry!!).tryGetValue<Invoice>()
-    }
+        val apropriacao = plano.apropriacao
+        if (plano.apropriada) {
+            val recon = plano.reconRedutora ?: throw IllegalStateException("Conciliação da apropriação não encontrada")
+            lote.add(BatchMethod.POST, AcoesDevolucaoServiceLayer.corpoCancelarConciliacao(recon), acoes.cancelarConciliacao)
+            lote.add(BatchMethod.POST, AcoesDevolucaoServiceLayer.corpoCancelarNota(apropriacao!!.docEntry, hoje), acoes.cancelarNotaComData)
+        }
+        estornos.forEach { lote.add(BatchMethod.POST, it, lancamentos) }
+        if (reclassificacao.apropriada)
+            lote.add(BatchMethod.PATCH, UpdateTransactionCode(reclassificacao.transId.toString(), TransactionCodeTypes.VFET), lancamentos)
+        lote.add(BatchMethod.POST, payload(contrato, nota, selecao, analise.fiscal, operacao, usuario), creditNotesService)
 
-    private fun restaurar(nota: Invoice, vfet: Int, marcas: String) {
+        verificar()
         try {
-            conciliacao.conciliar(nota.docEntry!!, vfet)
-            invoiceService.update(marcas, nota.docEntry.toString())
-        } catch (e: Exception) {
-            logger.error("Nao foi possivel refazer a conciliacao da nota {} depois da falha da devolucao", nota.docNum, e)
-            throw IllegalStateException("A devolucao nao foi emitida e a conciliacao anterior da nota ${nota.docNum} " +
-                "nao pode ser refeita (${e.message}); confira no SAP")
+            batch.run(lote)
+        } catch (e: BatchRecusadoException) {
+            throw IllegalStateException("O SAP recusou a devolução: ${e.message}; nada foi alterado.", e)
         }
+        val gravada = devolucaoDaOperacao(operacao)
+            ?: throw IllegalStateException("A devolução foi enviada ao SAP mas não foi encontrada pela operação $operacao; tente de novo.")
+        val cancelada = apropriacao?.takeIf { plano.apropriada }?.let {
+            historico?.registrar(contrato, TipoEventoContrato.APROPRIACAO_DESFEITA, DocumentoEvento("OINV", it.docEntry, it.docNum?.toIntOrNull()),
+                valor = plano.valorLiberado,
+                detalhe = "Cancelada em $hoje para a devolucao ${gravada.docNum} da NF ${nota.docNum}" +
+                    (if (plano.extras.isEmpty()) "" else "; estornados ${plano.extras.joinToString { "${it.tipo} ${it.transId}" }}"))
+            DocumentoGerado("APROPRIACAO_CANCELADA", it.docEntry, it.docNum?.toIntOrNull())
+        }
+        return Emissao(gravada, cancelada, plano.saques.map { it.adiantamento }.distinct())
     }
 
-    internal fun linhasDaDevolucao(nota: Invoice, previa: PreviaDevolucaoEntrega, pedido: PedidoDevolucaoEntrega): List<DocumentLines> {
-        val pedidas = pedido.linhas.filter { it.quantidade.signum() > 0 }
-        require(pedidas.isNotEmpty()) { "Informe a quantidade a devolver em pelo menos uma linha" }
-        require(pedidas.map { it.linha }.toSet().size == pedidas.size) { "Linha repetida no pedido de devolucao" }
-        return pedidas.map { pedida ->
-            val disponivel = previa.linhas.firstOrNull { it.linha == pedida.linha }
-                ?: throw IllegalArgumentException("A linha ${pedida.linha} nao existe na nota ${nota.docNum}")
-            require(pedida.quantidade <= disponivel.disponivel) {
-                "Linha ${pedida.linha} (${disponivel.item}): pedido ${pedida.quantidade.toPlainString()}, disponivel ${disponivel.disponivel.toPlainString()}"
+    private fun payload(contrato: Int, nota: Invoice, selecao: SelecaoValidada, fiscal: ParametrosFiscais, operacao: String,
+                        usuario: User): DevolucaoEntregaPayload {
+        val porLinha = fiscal.linhas.associateBy { it.linha }
+        selecao.linhasOrin.forEach { linha ->
+            porLinha[linha.BaseLine]?.let { f ->
+                f.utilizacao?.let { linha.Usage = it }
+                f.cfop?.let { linha.CFOPCode = it }
             }
-            val original = nota.DocumentLines.first { it.LineNum == pedida.linha }
-            Product(original.ItemCode!!, pedida.quantidade.toPlainString(), "", null).also {
-                it.BaseType = DocumentTypes.oInvoices.value
-                it.BaseEntry = nota.docEntry
-                it.BaseLine = pedida.linha
-                it.BatchNumbers = lotes(original, disponivel, pedida.quantidade)
-            }
+        }
+        return DevolucaoEntregaPayload(nota.CardCode, selecao.linhasOrin, nota.getBPL_IDAssignedToInvoice()).also {
+            it.U_venda_futura = contrato
+            it.U_operacao_portal = operacao
+            it.salesPersonCode = nota.salesPersonCode
+            it.comments = "Devolucao da entrega NF ${nota.docNum} do contrato $contrato pelo portal (${usuario.name})"
+            fiscal.sequencia?.let { s -> it.SequenceCode = s }
+            fiscal.modelo?.let { m -> it.sequenceModel = m }
         }
     }
 
     /**
-     * Lote: com um so lote, devolve dele. Com varios, so a linha inteira sem devolucao anterior (todos
-     * os lotes como estao); parcial de varios lotes nao da para escolher daqui e vai para o SAP.
+     * Lancamento oposto de HOJE para um ganho de sobra / perda de spread da R-RED (o Cancel do lancamento lanca na
+     * data do original, que pode estar em periodo fechado; conferido em HMG). Ref1 = NF, Ref2 = lancamento
+     * estornado e memo "Estorno lanc": e assim que PlanoApropriacao e a redutora o reconhecem depois.
      */
-    private fun lotes(original: DocumentLines, linha: LinhaDevolucaoEntrega, quantidade: BigDecimal) =
-        when {
-            original.BatchNumbers.isEmpty() -> listOf()
-            original.BatchNumbers.size == 1 -> original.BatchNumbers.map {
-                br.andrew.sap.model.producao.BatchStock(it.BatchNumber, quantidade.toPlainString(), null, linha.linha)
+    internal fun estornoExtra(nota: Invoice, extra: ExtraPlano, hoje: String): JournalEntry {
+        val original = lancamentos.getById(extra.transId.toString()).tryGetValue<JournalEntry>()
+        val linhas = original.journalEntryLines
+        val conciliada = linhas.firstOrNull { it.Line_ID == extra.linha }
+        val valorConciliada = conciliada?.let { BigDecimal.valueOf(if (extra.credito) it.Credit else it.debit) }
+        if (linhas.size != 2 || conciliada == null || conciliada.ShortName != nota.CardCode ||
+            valorConciliada == null || dinheiro(valorConciliada).compareTo(dinheiro(extra.valor.abs())) != 0)
+            throw IllegalStateException("O lançamento ${extra.transId} (${extra.tipo}) da apropriação não está no formato esperado; " +
+                "a devolução é feita manualmente.")
+        return JournalEntry(linhas.map { l ->
+            JournalEntryLines(l.AccountCode, l.Credit, l.debit, l.getBPLID(), l.costingCode, l.costingCode2).also {
+                it.ShortName = l.ShortName?.takeIf { s -> s.isNotBlank() && s != l.AccountCode }
             }
-            linha.devolvido.signum() == 0 && quantidade.compareTo(linha.entregue) == 0 -> original.BatchNumbers.map {
-                br.andrew.sap.model.producao.BatchStock(it.BatchNumber, it.Quantity, null, linha.linha)
-            }
-            else -> throw IllegalArgumentException("Linha ${linha.linha} (${linha.item}) tem mais de um lote: devolucao parcial dela e feita no SAP")
+        }, "Estorno lanc ${extra.transId} NF ${nota.docNum} devolucao".take(50)).also {
+            it.TransactionCode = TransactionCodeTypes.AROU.toString()
+            it.Reference = nota.docNum
+            it.Reference2 = extra.transId.toString()
+            it.ReferenceDate = hoje
+            it.taxDate = hoje
+            it.DueDate = hoje
         }
+    }
 
     /** Mesma marca que o schedule estorno() deixa nas devolucoes que ele processou. */
     private fun marcarDevolucaoConcluida(devolucao: Invoice) =
@@ -342,11 +471,4 @@ class DevolucaoEntregaVendaFuturaService(
             throw IllegalStateException("Mais de uma devolucao gravada para a operacao $operacao; confira no SAP")
         return achadas.firstOrNull()?.let { creditNotesService.getById(it.docEntry!!).tryGetValue<Invoice>() }
     }
-
-    private fun quantidadesDevolvidas(nota: Int): Map<Int, BigDecimal> =
-        odbc.consultar(SqlResource.carregar("odbc/devolucao-entrega-quantidade-devolvida.sql"), mapOf("nota" to nota), 500)
-            .rows.associate { it["Linha"].toString().toBigDecimal().intValueExact() to it["Devolvido"].toString().toBigDecimal() }
-
-    private fun cancelar(recon: RecomNum) =
-        reconciliacoes.serviceCancel("{ \"InternalReconciliationParams\": { \"ReconNum\": \"${recon.ReconNum}\"} }")
 }

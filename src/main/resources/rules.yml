@@ -540,6 +540,9 @@ roles:
       actions: ["get"]
     - url: "/contrato-venda-futura/*/entregas/*/devolucoes"
       actions: ["post"]
+    # previa com a selecao de linhas/lotes (somente leitura, POST por causa do corpo)
+    - url: "/contrato-venda-futura/*/entregas/*/devolucao/previa"
+      actions: ["post"]
 
   # Download em lote do DANFE e do XML das NF-e de saida (Financeiro > Notas e XML em lote).
   # Perfil proprio: quem baixa nota de todos os clientes nao precisa ser vendedor nem cobranca.

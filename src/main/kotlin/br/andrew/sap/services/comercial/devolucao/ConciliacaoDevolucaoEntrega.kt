@@ -32,6 +32,11 @@ data class PartidaAberta(
     }
 }
 
+/** Reclassificacao ativa da entrega: TransId e TransCode (VFET, ou VFEC quando apropriada). */
+data class Reclassificacao(val transId: Int, val codigo: String) {
+    val apropriada get() = codigo == "VFEC"
+}
+
 /** Devolucao do portal gravada sem o VFDV: a operacao parou no meio. */
 data class DevolucaoPendente(val docEntry: Int, val docNum: String?, val operacao: String?)
 
@@ -155,6 +160,23 @@ class ConciliacaoDevolucaoEntregaService(
             throw IllegalStateException("A conciliacao da devolucao foi gravada mas ainda ha partidas em aberto " +
                 "(${restante.joinToString { "${it.origem} ${it.transId}" }}); confira no SAP")
         return conciliacao
+    }
+
+    /**
+     * Reclassificacao ativa da entrega (VFET, ou VFEC quando apropriada), pela mesma chave do schedule.
+     * Nenhuma ou mais de uma = para.
+     */
+    fun reclassificacao(nota: Invoice): Reclassificacao {
+        val ativas = odbc.consultar(SqlResource.carregar("odbc/reclassificacao-entrega-ativa.sql"), mapOf(
+            "referencia" to (nota.docNum ?: throw IllegalStateException("Nota sem DocNum")),
+            "memo" to memoReclassificacaoEntrega(nota),
+        ), 10).rows
+        if (ativas.isEmpty())
+            throw IllegalStateException("A entrega NF ${nota.docNum} nao tem reclassificacao (VFET) ativa")
+        if (ativas.size > 1)
+            throw IllegalStateException("A entrega NF ${nota.docNum} tem mais de uma reclassificacao (VFET) ativa; resolva no SAP")
+        val ativa = ativas.single()
+        return Reclassificacao(ativa["TransId"].toString().toBigDecimal().intValueExact(), ativa["TransCode"].toString())
     }
 
     /** TransId do VFET ativo da entrega. VFEC = apropriada; nenhum ou mais de um = para. */

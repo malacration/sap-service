@@ -71,4 +71,17 @@ class DevolverEntregaRulesTest {
         // prova que a verificacao de handler acima enxerga os controllers de verdade
         assertTrue(handlersPara("POST", url).isNotEmpty())
     }
+
+    @Test
+    fun `previa com selecao e POST so para o papel de devolucao e o admin, e tem handler`() {
+        val url = "/contrato-venda-futura/658/entregas/270040/devolucao/previa"
+        assertTrue(autorizacao.isAuthorized(url, "post", usuario("vf_devolucao_entrega")))
+        assertTrue(autorizacao.isAuthorized(url, "post", usuario("admin")))
+        listOf("vendedor", "vendedor_admin", "cobranca").forEach { assertFalse(autorizacao.isAuthorized(url, "post", usuario(it)), it) }
+        // so a previa: outros POST na mesma arvore continuam negados
+        assertFalse(autorizacao.isAuthorized("/contrato-venda-futura/658/entregas/270040/devolucao/itens", "post",
+            usuario("vf_devolucao_entrega")))
+        assertTrue(handlersPara("POST", url).isNotEmpty())
+        assertTrue(handlersPara("GET", url).isNotEmpty())
+    }
 }

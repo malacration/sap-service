@@ -4,6 +4,9 @@ import br.andrew.sap.controllers.comercial.DevolucaoEntregaVendaFuturaController
 import br.andrew.sap.infrastructure.security.RoleBasedAuthorizationFilter
 import br.andrew.sap.model.authentication.User
 import br.andrew.sap.model.authentication.UserOriginEnum
+import br.andrew.sap.services.comercial.devolucao.v2.LinhaPedidoDevolucao
+import br.andrew.sap.services.comercial.devolucao.v2.PedidoDevolucaoEntrega
+import br.andrew.sap.services.comercial.devolucao.v2.PreviaEsperada
 import br.andrew.sap.services.comercial.operacao.ExecutorOperacoesVendaFutura
 import br.andrew.sap.services.comercial.operacao.OperacaoVendaFutura
 import br.andrew.sap.services.comercial.operacao.RedisOperacaoStore
@@ -36,18 +39,22 @@ class DevolucaoEntregaVendaFuturaControllerTest {
         RedisOperacaoStore(mock<ObjectProvider<StringRedisTemplate>>()))
     private val usuario = User("2", "Bia", UserOriginEnum.SalePerson, "bia", "", "", listOf(2), listOf("vf_devolucao_entrega"))
 
-    private fun pedido(qtd: Int) = PedidoDevolucaoEntrega("chave-0001", listOf(LinhaPedidoDevolucao(0, BigDecimal(qtd))))
+    private fun pedido(qtd: Int, previa: String? = "a".repeat(32)) = PedidoDevolucaoEntrega("chave-0001",
+        listOf(LinhaPedidoDevolucao(0, "RACAO", BigDecimal(qtd), listOf())),
+        previa?.let { PreviaEsperada(it, BigDecimal.TEN, BigDecimal.ZERO) })
 
     @Test
     fun `mesma chave com outras quantidades e conflito, mesmo corpo reenvia`() {
-        whenever(operacoes.iniciar(any(), any(), any(), any(), any())).doReturn(Submissao(
+        whenever(operacoes.iniciarComResultado(any(), any(), any(), any(), any())).doReturn(Submissao(
             OperacaoVendaFutura("devolucao-entrega:270040:chave-0001", "DEVOLUCAO_ENTREGA", 658, SituacaoOperacao.PENDENTE, "Bia"), true))
 
         assertEquals(HttpStatus.ACCEPTED, controller.devolver(658, 270040, pedido(25), usuario).statusCode)
         controller.devolver(658, 270040, pedido(25), usuario)
         assertThrows<IllegalStateException> { controller.devolver(658, 270040, pedido(30), usuario) }
+        // mesma chave com outra previa confirmada tambem e outro pedido
+        assertThrows<IllegalStateException> { controller.devolver(658, 270040, pedido(25, "b".repeat(32)), usuario) }
 
-        verify(operacoes, times(2)).iniciar(eq("devolucao-entrega:270040:chave-0001"), eq("DEVOLUCAO_ENTREGA"), eq(658), any(), any())
+        verify(operacoes, times(2)).iniciarComResultado(eq("devolucao-entrega:270040:chave-0001"), eq("DEVOLUCAO_ENTREGA"), eq(658), any(), any())
     }
 
     @Test
@@ -55,8 +62,17 @@ class DevolucaoEntregaVendaFuturaControllerTest {
         val vendedor = User("9", "Vic", UserOriginEnum.SalePerson, "vic", "", "", listOf(2), listOf("vendedor"))
         assertThrows<ResponseStatusException> { controller.devolver(658, 270040, pedido(1), vendedor) }
         assertThrows<IllegalArgumentException> {
-            controller.devolver(658, 270040, PedidoDevolucaoEntrega("x", listOf(LinhaPedidoDevolucao(0, BigDecimal.ONE))), usuario)
+            controller.devolver(658, 270040, PedidoDevolucaoEntrega("x", listOf(LinhaPedidoDevolucao(0, "RACAO", BigDecimal.ONE, listOf()))), usuario)
         }
+    }
+
+    @Test
+    fun `confirmacao sem a previa e 409 PREVIA_DIVERGENTE sem enfileirar`() {
+        val e = assertThrows<PreviaDivergenteException> { controller.devolver(658, 270040, pedido(1, null), usuario) }
+        val resposta = controller.conflito(e)
+        assertEquals(HttpStatus.CONFLICT, resposta.statusCode)
+        assertEquals("PREVIA_DIVERGENTE", resposta.body!!["codigo"])
+        verify(operacoes, org.mockito.kotlin.never()).iniciarComResultado(any(), any(), any(), any(), any())
     }
 
     @Test

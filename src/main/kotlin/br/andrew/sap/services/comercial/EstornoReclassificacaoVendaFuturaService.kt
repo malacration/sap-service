@@ -88,8 +88,13 @@ class EstornoReclassificacaoVendaFuturaService(
         }
     }
 
-    fun estornar(devolucao: Invoice, baseInvoiceEntries: List<Int>): JournalEntry {
-        val apropriacoes = apropriacoes(baseInvoiceEntries)
+    /**
+     * [semApropriacao]: a devolucao do portal ja cancelou a apropriacao no mesmo changeset da ORIN; uma
+     * apropriacao ativa que aparecer depois e a reapropriacao do saldo feita pela propria operacao, e o
+     * caminho antigo (VFDV contra o adiantamento + ODPI novo) creditaria o cliente de novo na nova tentativa.
+     */
+    fun estornar(devolucao: Invoice, baseInvoiceEntries: List<Int>, semApropriacao: Boolean = false): JournalEntry {
+        val apropriacoes = if (semApropriacao) listOf() else apropriacoes(baseInvoiceEntries)
 
         val filial = devolucao.getBPL_IDAssignedToInvoice()
         val docTotal = devolucao.DocTotal?.toDoubleOrNull() ?: throw Exception("valor Documento nao e valido")

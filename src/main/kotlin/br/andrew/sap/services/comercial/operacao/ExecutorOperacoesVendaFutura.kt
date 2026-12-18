@@ -49,7 +49,11 @@ class ExecutorOperacoesVendaFutura(
 
     fun consultar(id: String): OperacaoVendaFutura? = store.buscar(id)
 
-    fun iniciar(id: String, tipo: String, contrato: Int, usuario: String, acao: () -> List<DocumentoGerado>): Submissao {
+    fun iniciar(id: String, tipo: String, contrato: Int, usuario: String, acao: () -> List<DocumentoGerado>): Submissao =
+        iniciarComResultado(id, tipo, contrato, usuario) { ResultadoOperacao(acao()) }
+
+    /** Same as [iniciar], for actions that also report warnings ([ResultadoOperacao.avisos]). */
+    fun iniciarComResultado(id: String, tipo: String, contrato: Int, usuario: String, acao: () -> ResultadoOperacao): Submissao {
         val existente = store.buscar(id)
         if (existente != null && (existente.situacao == SituacaoOperacao.CONCLUIDO ||
                 (existente.situacao.ativa && !abandonada(existente))))
@@ -78,15 +82,16 @@ class ExecutorOperacoesVendaFutura(
         OffsetDateTime.parse(operacao.atualizadaEm).plus(ABANDONO).isBefore(OffsetDateTime.now()) &&
             !trava.ocupado(operacao.contrato)
 
-    private fun executar(operacao: OperacaoVendaFutura, acao: () -> List<DocumentoGerado>) {
+    private fun executar(operacao: OperacaoVendaFutura, acao: () -> ResultadoOperacao) {
         val executando = operacao.com(SituacaoOperacao.EXECUTANDO, "Em execucao")
         if (!store.substituir(operacao, executando)) {
             logger.info("Operacao {} foi assumida por outra execucao; esta nao roda", operacao.id)
             return
         }
         val final = try {
-            val documentos = acao()
-            executando.com(SituacaoOperacao.CONCLUIDO, "Concluido", documentos)
+            val resultado = acao()
+            executando.com(SituacaoOperacao.CONCLUIDO, if (resultado.avisos.isEmpty()) "Concluido" else "Concluido com avisos",
+                resultado.documentos, resultado.avisos)
         } catch (e: BatchRecusadoException) {
             executando.com(SituacaoOperacao.ERRO, "O SAP recusou a operacao e nada foi gravado: ${e.message}")
         } catch (e: ContratoOcupadoException) {
@@ -94,7 +99,7 @@ class ExecutorOperacoesVendaFutura(
         } catch (e: IllegalArgumentException) {
             executando.com(SituacaoOperacao.ERRO, e.message)
         } catch (e: IllegalStateException) {
-            executando.com(SituacaoOperacao.ERRO, e.message)
+            executando.com(SituacaoOperacao.ERRO, e.message).copy(codigo = (e as? ErroComCodigo)?.codigo)
         } catch (e: Exception) {
             logger.error("Operacao {} do contrato {} terminou sem resultado conhecido", operacao.id, operacao.contrato, e)
             executando.com(SituacaoOperacao.ERRO, "Resultado desconhecido (${e.message}). " +

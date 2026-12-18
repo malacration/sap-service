@@ -41,7 +41,7 @@ class EstornoDevolucaoPortalTest {
     fun `devolucao do portal fica com a operacao`() {
         noSap(devolucao("devolucao-entrega:273730:chave-0002"))
         schedule.estorno()
-        verify(estorno, never()).estornar(any(), any())
+        verify(estorno, never()).estornar(any(), any(), any())
         verify(creditNotes, never()).update(any<String>(), any<String>())
     }
 
