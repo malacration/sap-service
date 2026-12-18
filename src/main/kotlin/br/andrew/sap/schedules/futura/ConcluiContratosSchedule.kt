@@ -1,14 +1,13 @@
 package br.andrew.sap.schedules.futura
 
-import br.andrew.sap.model.self.vendafutura.TipoEventoContrato
 import br.andrew.sap.services.rastreio.HistoricoContratoService
-import br.andrew.sap.controllers.comercial.ContratoVendaFuturaController
 import br.andrew.sap.infrastructure.odata.NextLink
 import br.andrew.sap.model.sap.comercial.DocEntry
 import br.andrew.sap.model.dto.ContratoParaFinalizar
 import br.andrew.sap.model.self.vendafutura.Contrato
 import br.andrew.sap.model.self.vendafutura.Status
 import br.andrew.sap.services.comercial.ContratoVendaFuturaService
+import br.andrew.sap.services.comercial.StatusContratoVendaFuturaService
 import br.andrew.sap.services.abstracts.SqlQueriesService
 import br.andrew.sap.services.odbc.OdbcClient
 import br.andrew.sap.services.odbc.SqlResource
@@ -33,7 +32,7 @@ import java.util.concurrent.TimeUnit
 class ConcluiContratosSchedule(
     val sqlQueriesService : SqlQueriesService,
     val contratoService : ContratoVendaFuturaService,
-    val controller : ContratoVendaFuturaController,
+    val status : StatusContratoVendaFuturaService,
     val odbc : OdbcClient,
     @Value("\${venda-futura.adiantamento-item}") val itemConciliacaoVendaFutura : String,
     @Value("\${venda-futura.filiais:-2}") val filiais : List<Int>,
@@ -42,9 +41,6 @@ class ConcluiContratosSchedule(
     @Value("\${venda-futura.conta-controle}") val contaControle : String) {
 
     val logger: Logger = LoggerFactory.getLogger(ConcluiContratosSchedule::class.java)
-
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    var historico: HistoricoContratoService? = null
 
 
     @Scheduled(fixedDelay = 30, timeUnit = TimeUnit.MINUTES)
@@ -64,13 +60,7 @@ class ConcluiContratosSchedule(
         odbc.consultar(SqlResource.carregar("odbc/contratos-para-reabrir.sql"), mapOf("desde" to desde), 1000)
             .rows.map { it["DocEntry"].toString().toBigDecimal().intValueExact() }
             .forEach { docEntry ->
-                emCadaContrato(docEntry) {
-                    val contrato : Contrato = contratoService.getById(docEntry).tryGetValue<Contrato>()
-                    val novoStatus = contrato.statusRegredido(controller.entregas(docEntry)) ?: return@emCadaContrato
-                    logger.warn("Contrato $docEntry volta de ${contrato.U_status} para $novoStatus: " +
-                        "devolucao ou cancelamento desfez parte das entregas.")
-                    atualizarStatus(docEntry, novoStatus, contrato.U_status)
-                }
+                emCadaContrato(docEntry) { status.reabrirSeEntregaDesfeita(docEntry, HistoricoContratoService.SISTEMA) }
             }
     }
 
@@ -85,7 +75,7 @@ class ConcluiContratosSchedule(
             contratosIds?.content?.forEach {
                 emCadaContrato(it.docEntry) {
                     val contrato : Contrato = contratoService.getById(it.docEntry!!).tryGetValue<Contrato>()
-                    val entregas = controller.entregas(contrato.DocEntry!!)
+                    val entregas = status.entregas(contrato.DocEntry!!)
                     val apropriado = BigDecimal.valueOf(it.apropriado ?: 0.0).setScale(2, RoundingMode.HALF_UP)
                     if(contrato.tudoEntregue(entregas) && contrato.total().compareTo(apropriado) == 0){
                         atualizarStatus(contrato.DocEntry!!, Status.concluido, contrato.U_status)
@@ -107,7 +97,7 @@ class ConcluiContratosSchedule(
             contratosIds?.content?.forEach {
                 emCadaContrato(it.DocEntry) {
                     val contrato : Contrato = contratoService.getById(it.DocEntry!!).tryGetValue<Contrato>()
-                    val entregas = controller.entregas(contrato.DocEntry!!)
+                    val entregas = status.entregas(contrato.DocEntry!!)
                     if(contrato.tudoEntregue(entregas)){
                         atualizarStatus(contrato.DocEntry!!, Status.entregue, contrato.U_status)
                     }
@@ -116,17 +106,8 @@ class ConcluiContratosSchedule(
         }while (contratosIds?.hasNext() ?: false)
     }
 
-    /**
-     * Grava SO o status. Antes ia o contrato inteiro, linhas inclusive: sem o header
-     * B1S-ReplaceCollectionsOnPatch o Service Layer faz merge das linhas pelo LineId, e um PATCH
-     * de status nao tem motivo para tocar nelas.
-     */
-    private fun atualizarStatus(docEntry: Int, status: Status, anterior: Status) {
-        contratoService.update(mapOf("U_status" to status), docEntry.toString())
-        if (anterior != status)
-            historico?.registrar(docEntry, TipoEventoContrato.STATUS_ALTERADO, detalhe = "De $anterior para $status",
-                autor = HistoricoContratoService.SISTEMA)
-    }
+    private fun atualizarStatus(docEntry: Int, novo: Status, anterior: Status) =
+        status.atualizar(docEntry, novo, anterior, HistoricoContratoService.SISTEMA)
 
     /** Um contrato que falha nao impede os demais de serem processados nesta execucao. */
     private fun emCadaContrato(docEntry: Int?, bloco: () -> Unit) {

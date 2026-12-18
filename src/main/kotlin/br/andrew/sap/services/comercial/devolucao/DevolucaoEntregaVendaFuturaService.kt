@@ -108,6 +108,10 @@ class DevolucaoEntregaVendaFuturaService(
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     var historico: HistoricoContratoService? = null
 
+    /** Reabre o contrato entregue/concluido na hora; opcional so para os testes que montam o servico na mao. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    var statusContrato: br.andrew.sap.services.comercial.StatusContratoVendaFuturaService? = null
+
     private val logger = LoggerFactory.getLogger(DevolucaoEntregaVendaFuturaService::class.java)
 
     companion object {
@@ -230,11 +234,22 @@ class DevolucaoEntregaVendaFuturaService(
                 DocumentoEvento("ORIN", devolucao.docEntry, devolucao.docNum?.toIntOrNull()),
                 valor = devolucao.DocTotal?.toBigDecimalOrNull(),
                 detalhe = "Devolucao da NF ${nota.docNum}; estorno da reclassificacao no lancamento ${vfdv.JdtNum}")
+            reabrirContrato(contrato, devolucao)
             listOfNotNull(
                 DocumentoGerado("DEVOLUCAO", devolucao.docEntry!!, devolucao.docNum?.toIntOrNull()),
                 vfdv.JdtNum?.let { DocumentoGerado("VFDV", it, it) },
             )
         }
+
+    /**
+     * Sem isso o contrato entregue/concluido so voltava para aberto no proximo ConcluiContratosSchedule
+     * (ate 30 min). A devolucao ja foi gravada: falha aqui so fica no log, e o schedule reabre depois.
+     */
+    private fun reabrirContrato(contrato: Int, devolucao: Invoice) = try {
+        statusContrato?.reabrirSeEntregaDesfeita(contrato, motivo = "devolucao ${devolucao.docNum} pelo portal")
+    } catch (e: Exception) {
+        logger.warn("Contrato {}: status nao revisado apos a devolucao {}; o schedule revisa", contrato, devolucao.docNum, e)
+    }
 
     private fun emitir(contrato: Int, nota: Invoice, pedido: PedidoDevolucaoEntrega, operacao: String,
                        usuario: User, verificar: () -> Unit): Invoice {

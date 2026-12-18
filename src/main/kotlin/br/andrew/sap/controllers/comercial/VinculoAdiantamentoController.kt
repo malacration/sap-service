@@ -2,6 +2,8 @@ package br.andrew.sap.controllers.comercial
 
 import br.andrew.sap.model.authentication.User
 import br.andrew.sap.services.comercial.DevolucaoAdiantamentoService
+import br.andrew.sap.services.comercial.EqualizacaoTitulosVendaFuturaService
+import br.andrew.sap.services.comercial.PreviaEqualizacao
 import br.andrew.sap.services.comercial.PedidoVinculoAdiantamento
 import br.andrew.sap.services.comercial.PreviaVinculoAdiantamento
 import br.andrew.sap.services.comercial.VinculoAdiantamentoService
@@ -41,6 +43,7 @@ class VinculoAdiantamentoController(
     private val vinculo: VinculoAdiantamentoService,
     private val operacoes: ExecutorOperacoesVendaFutura,
     private val devolucao: DevolucaoAdiantamentoService,
+    private val equalizacao: EqualizacaoTitulosVendaFuturaService,
 ) {
 
     @GetMapping("/{id}/adiantamentos/candidatos")
@@ -71,6 +74,27 @@ class VinculoAdiantamentoController(
         return resposta(operacoes.iniciar(DevolucaoAdiantamentoService.operacao(id, docEntry), "DEVOLUCAO_ADIANTAMENTO", id, solicitante.nome) {
             devolucao.executar(id, docEntry, solicitante)
         })
+    }
+
+    /** Equalizar titulos financeiros: so admin (o papel vf_adiantamento nao basta). */
+    @GetMapping("/{id}/adiantamentos/equalizacao/previa")
+    fun previaEqualizacao(@PathVariable id: Int, auth: Authentication): PreviaEqualizacao {
+        exigirAdmin(auth)
+        return equalizacao.previa(id)
+    }
+
+    @PostMapping("/{id}/adiantamentos/equalizar")
+    fun equalizar(@PathVariable id: Int, auth: Authentication): ResponseEntity<OperacaoVendaFutura> {
+        exigirAdmin(auth)
+        val solicitante = LiberacaoContratoController.solicitante(auth)
+        return resposta(operacoes.iniciar(EqualizacaoTitulosVendaFuturaService.operacao(id), "EQUALIZACAO_TITULOS", id, solicitante.nome) {
+            equalizacao.executar(id, solicitante)
+        })
+    }
+
+    private fun exigirAdmin(auth: Authentication) {
+        if (auth !is User || !auth.isAdmin())
+            throw ResponseStatusException(HttpStatus.FORBIDDEN, "Somente administrador pode equalizar os titulos financeiros.")
     }
 
     @GetMapping("/{id}/adiantamentos/operacoes/{operacao}")
