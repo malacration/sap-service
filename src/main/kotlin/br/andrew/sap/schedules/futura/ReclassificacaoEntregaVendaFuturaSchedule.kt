@@ -200,6 +200,11 @@ class ReclassificacaoEntregaVendaFuturaSchedule(
         // try por devolucao: a que falha fica com U_conciliar_automatico = 1 e e tentada de novo na
         // proxima execucao, sem travar as demais.
         creditnotesservice.get(filter).tryGetValues<Invoice>().forEach { devolucao ->
+            // Devolucao do portal: a ORIN entra com U_conciliar_automatico = 1 so porque a TN 88 recusa 0
+            // na inclusao. O VFDV, as conciliacoes e a volta para 0 sao da propria operacao, que pode
+            // estar no meio (ou ser repetida); estornar aqui lancaria um segundo VFDV.
+            if (!devolucao.U_operacao_portal.isNullOrBlank())
+                return@forEach
             try {
                 if(!devolucao.DocumentLines.any {
                     it.BaseType != 13 ||

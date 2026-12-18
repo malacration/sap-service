@@ -74,9 +74,11 @@ data class PedidoDevolucaoEntrega(val chave: String = "", val linhas: List<Linha
 @JsonInclude(JsonInclude.Include.NON_EMPTY)
 class DevolucaoEntregaPayload(cardCode: String, linhas: List<DocumentLines>, filial: String) :
     CreditNotes(cardCode, null, linhas, filial) {
-    // o portal faz o VFDV e a conciliacao; com 1 o schedule estorno() faria o VFDV de novo
+    // A TN 88 (SBO_SP_VALIDACAO_VENDA_FUTURA) recusa ORIN incluida com 0 (conferido em HMG 2026-12-18).
+    // Entra com 1; o schedule estorno() deixa em paz a ORIN com U_operacao_portal (o VFDV e a conciliacao
+    // sao da operacao) e a operacao volta a marca para 0 no fim (marcarDevolucaoConcluida).
     @JsonProperty("U_conciliar_automatico")
-    var U_conciliar_automatico: String = "0"
+    var U_conciliar_automatico: String = "1"
     // correlacao da operacao: a nova tentativa acha a devolucao ja gravada em vez de duplicar
     @JsonProperty("U_operacao_portal")
     var U_operacao_portal: String? = null
@@ -203,6 +205,7 @@ class DevolucaoEntregaVendaFuturaService(
             val vfdv = estornoService.estornar(devolucao, listOf(docEntry))
             val vfet = conciliacao.vfetAtivo(nota)
             conciliacao.conciliar(docEntry, vfet)
+            marcarDevolucaoConcluida(devolucao)
             logger.info("Devolucao {} da entrega NF {} (contrato {}) emitida pelo portal por {}; VFDV {}",
                 devolucao.docNum, nota.docNum, contrato, usuario.name, vfdv.JdtNum)
             historico?.registrar(contrato, TipoEventoContrato.ENTREGA_DEVOLVIDA,
@@ -317,6 +320,10 @@ class DevolucaoEntregaVendaFuturaService(
             }
             else -> throw IllegalArgumentException("Linha ${linha.linha} (${linha.item}) tem mais de um lote: devolucao parcial dela e feita no SAP")
         }
+
+    /** Mesma marca que o schedule estorno() deixa nas devolucoes que ele processou. */
+    private fun marcarDevolucaoConcluida(devolucao: Invoice) =
+        creditNotesService.update("{ \"U_conciliar_automatico\" : \"0\"}", devolucao.docEntry.toString())
 
     private fun garantirNotaDevolucaoConciliadas(nota: Invoice, devolucao: Invoice) {
         if (reconciliacoes.reconciliacaoEntre(devolucao.docEntry!!, DocumentTypes.oCreditNotes.value,

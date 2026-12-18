@@ -128,7 +128,9 @@ class DevolucaoEntregaVendaFuturaServiceTest {
 
         val orin = enviado.firstValue as DevolucaoEntregaPayload
         assertEquals("devolucao-entrega:270040:chave-0001", orin.U_operacao_portal)
-        assertEquals("0", orin.U_conciliar_automatico)
+        // TN 88 recusa 0 na inclusao; volta para 0 no fim
+        assertEquals("1", orin.U_conciliar_automatico)
+        ordem.verify(creditNotes).update(eq("{ \"U_conciliar_automatico\" : \"0\"}"), eq("351225"))
         assertEquals(658, orin.U_venda_futura)
         val linha = orin.DocumentLines.single()
         assertEquals(13, linha.BaseType)
