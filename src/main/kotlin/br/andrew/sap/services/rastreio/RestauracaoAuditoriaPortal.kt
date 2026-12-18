@@ -2,6 +2,7 @@ package br.andrew.sap.services.rastreio
 
 import br.andrew.sap.infrastructure.configurations.RestTemplateConfig
 import br.andrew.sap.infrastructure.odata.OData
+import br.andrew.sap.model.sap.sistema.Session
 import br.andrew.sap.model.sistema.SapEnvrioment
 import br.andrew.sap.services.security.AuthService
 import org.slf4j.LoggerFactory
@@ -9,6 +10,7 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.http.MediaType
 import org.springframework.http.RequestEntity
 import org.springframework.stereotype.Component
+import org.springframework.web.client.HttpClientErrorException
 import org.springframework.web.client.RestTemplate
 import java.net.URI
 import java.time.Duration
@@ -32,6 +34,13 @@ import java.util.concurrent.TimeUnit
  *
  * So preenche o que esta vazio, por grupo (criado_* / alterado_*): le os campos atuais antes e, se outra
  * gravacao ja carimbou um grupo depois do PUT, aquele grupo fica como esta (o carimbo novo vence o antigo).
+ * A gravacao e atomica: PATCH com If-Match = ETag da leitura. 412 (alguem gravou entre a leitura e o PATCH)
+ * rele e reavalia uma vez; sem ETag nao grava nada (so loga): perder a auditoria antiga e melhor que
+ * sobrescrever um carimbo novo.
+ *
+ * Sessao: so usa a sessao do Service Layer que ja esta valida ([AuthService.sessaoValidaSemEspera]); nunca faz
+ * login, nunca invalida e nunca espera a trava do [AuthService], para nao disputar com o negocio. Sem sessao
+ * valida, ou sessao recusada (401/403), pula com log.
  */
 @Component
 class RestauracaoAuditoriaPortal internal constructor(
@@ -67,32 +76,72 @@ class RestauracaoAuditoriaPortal internal constructor(
 
     internal fun restaurar(path: String, id: String, guardados: Map<String, Any?>) {
         try {
-            val endpoint = "${env.host}$path($id)"
-            val atuais = authService.executeWithValidSession(env.getLogin()) { session ->
-                rest.exchange(RequestEntity.get(URI.create("$endpoint?\$select=${CarimboPortal.CAMPOS.joinToString(",")}"))
-                    .header("cookie", session.cookieHeader()).build(), OData::class.java).body
-            } ?: OData()
-            val faltando = GRUPOS.flatMap { grupo ->
-                if (grupo.any { !vazio(atuais[it]) }) emptyList()
-                else grupo.filter { guardados[it] != null }.map { it to guardados[it] }
-            }.toMap(LinkedHashMap())
-            if (faltando.isEmpty()) return
-            authService.executeWithValidSession(env.getLogin()) { session ->
-                rest.exchange(RequestEntity.patch(URI.create(endpoint))
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .header("cookie", session.cookieHeader())
-                    .body(faltando), String::class.java)
+            val session = authService.sessaoValidaSemEspera()
+            if (session == null) {
+                logger.warn("Auditoria do portal nao restaurada em {}({}): sem sessao valida do Service Layer agora " +
+                    "(a restauracao nao faz login para nao disputar a trava com o negocio)", path, id)
+                return
             }
-            logger.info("Auditoria do portal restaurada em {}({}): {}", path, id, faltando.keys)
+            val endpoint = "${env.host}$path($id)"
+            repeat(TENTATIVAS) {
+                val (atuais, etag) = ler(endpoint, session)
+                val faltando = GRUPOS.flatMap { grupo ->
+                    if (grupo.any { !vazio(atuais[it]) }) emptyList()
+                    else grupo.filter { guardados[it] != null }.map { it to guardados[it] }
+                }.toMap(LinkedHashMap())
+                if (faltando.isEmpty()) return
+                if (etag == null) {
+                    logger.warn("Auditoria do portal nao restaurada em {}({}): o Service Layer nao devolveu ETag e sem " +
+                        "If-Match a gravacao poderia sobrescrever um carimbo novo. Perdidos: {}", path, id, faltando.keys)
+                    return
+                }
+                if (gravarSeIgual(endpoint, session, etag, faltando)) {
+                    logger.info("Auditoria do portal restaurada em {}({}): {}", path, id, faltando.keys)
+                    return
+                }
+            }
+            logger.warn("Auditoria do portal nao restaurada em {}({}): o registro mudou entre a leitura e a gravacao " +
+                "(412) {} vezes; o carimbo mais novo fica", path, id, TENTATIVAS)
+        } catch (e: HttpClientErrorException) {
+            if (e.statusCode.value() == 401 || e.statusCode.value() == 403)
+                logger.warn("Auditoria do portal nao restaurada em {}({}): sessao recusada pelo Service Layer ({})",
+                    path, id, e.statusCode.value())
+            else logger.warn("Nao foi possivel restaurar os campos de auditoria do portal em {}({}) apos o PUT sem U_portal_*",
+                path, id, e)
         } catch (e: Exception) {
             logger.warn("Nao foi possivel restaurar os campos de auditoria do portal em {}({}) apos o PUT sem U_portal_*",
                 path, id, e)
         }
     }
 
+    /** GET enxuto; se o $select vier sem ETag tenta o GET completo (mesmo padrao do vinculo do carregamento). */
+    private fun ler(endpoint: String, session: Session): Pair<OData, String?> {
+        val enxuto = get(URI.create("$endpoint?\$select=${CarimboPortal.CAMPOS.joinToString(",")}"), session)
+        if (enxuto.headers.eTag != null) return (enxuto.body ?: OData()) to enxuto.headers.eTag
+        val completo = get(URI.create(endpoint), session)
+        return (completo.body ?: OData()) to completo.headers.eTag
+    }
+
+    private fun get(uri: URI, session: Session) =
+        rest.exchange(RequestEntity.get(uri).header("cookie", session.cookieHeader()).build(), OData::class.java)
+
+    /** PATCH com If-Match. false = 412: alguem gravou depois da leitura, nada foi gravado. */
+    private fun gravarSeIgual(endpoint: String, session: Session, etag: String, campos: Map<String, Any?>): Boolean = try {
+        rest.exchange(RequestEntity.patch(URI.create(endpoint))
+            .contentType(MediaType.APPLICATION_JSON)
+            .header("cookie", session.cookieHeader())
+            .header("If-Match", etag)
+            .body(campos), String::class.java)
+        true
+    } catch (e: HttpClientErrorException) {
+        if (e.statusCode.value() == 412) false else throw e
+    }
+
     private fun vazio(valor: Any?) = valor == null || (valor is String && valor.isBlank())
 
     private companion object {
+        /** Leitura + PATCH condicional; a segunda tentativa e a unica releitura depois de um 412. */
+        const val TENTATIVAS = 2
         val GRUPOS = listOf(CarimboPortal.CAMPOS - CarimboPortal.CAMPOS_ALTERADO.toSet(), CarimboPortal.CAMPOS_ALTERADO)
     }
 }

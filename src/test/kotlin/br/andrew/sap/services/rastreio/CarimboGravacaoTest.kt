@@ -43,6 +43,7 @@ import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.test.web.client.MockRestServiceServer
 import org.springframework.test.web.client.match.MockRestRequestMatchers.content
 import org.springframework.test.web.client.match.MockRestRequestMatchers.method
+import org.springframework.test.web.client.match.MockRestRequestMatchers.header
 import org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo
 import org.springframework.test.web.client.response.MockRestResponseCreators.withStatus
 import org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess
@@ -65,6 +66,7 @@ class CarimboGravacaoTest {
             @Suppress("UNCHECKED_CAST")
             (inv.arguments[1] as (Session) -> Any).invoke(Session("sess-1", "1000", 30))
         }
+        whenever(it.sessaoValidaSemEspera()).thenReturn(Session("sess-1", "1000", 30))
     }
     private val cotacoes = QuotationsService(env, restTemplate, auth)
     private val usuario = User("45", "Fulano", UserOriginEnum.SalePerson, "12345678900", "f@empresa.com.br",
@@ -173,7 +175,7 @@ class CarimboGravacaoTest {
     private fun leituraDaAuditoria(json: String = "{}") {
         server.expect(requestTo(org.hamcrest.Matchers.startsWith("http://sap.test/b1s/v1/AR_CONTRATO_FUTURO(658)?\$select=U_portal_")))
             .andExpect(method(HttpMethod.GET))
-            .andRespond(withSuccess(json, MediaType.APPLICATION_JSON))
+            .andRespond(withSuccess(json, MediaType.APPLICATION_JSON).header("ETag", "W/\"7\""))
     }
 
     private fun umItem() = BatchList().add(BatchMethod.POST,
@@ -211,6 +213,7 @@ class CarimboGravacaoTest {
         leituraDaAuditoria()
         server.expect(requestTo("http://sap.test/b1s/v1/AR_CONTRATO_FUTURO(658)"))
             .andExpect(method(HttpMethod.PATCH))
+            .andExpect(header("If-Match", "W/\"7\""))
             .andExpect(content().json("""{"U_portal_criado_por":"criador","U_portal_criado_sap":"E1",
                 "U_portal_criado_email":"c@e.com","U_portal_criado_em":"2026-01-01",
                 "U_portal_alterado_por":"anterior","U_portal_alterado_sap":"E2",
@@ -236,6 +239,7 @@ class CarimboGravacaoTest {
         leituraDaAuditoria()
         server.expect(requestTo("http://sap.test/b1s/v1/AR_CONTRATO_FUTURO(658)"))
             .andExpect(method(HttpMethod.PATCH))
+            .andExpect(header("If-Match", "W/\"7\""))
             .andExpect(corpoTem("\"U_portal_criado_por\":\"criador\""))
             .andRespond(withStatus(HttpStatus.BAD_REQUEST).contentType(MediaType.APPLICATION_JSON).body(recusaCarimbo))
         assertTrue(batchService().run(BatchList().add(BatchMethod.PUT, contrato, contratos)).single().success)

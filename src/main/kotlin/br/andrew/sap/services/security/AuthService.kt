@@ -34,6 +34,13 @@ open class AuthService(
         return ensureSession(login, forceRefresh = true)
     }
 
+    /**
+     * Sessao atual se ainda estiver valida, sem login e sem tocar na trava: null quando falta, esta vencendo
+     * ou vencida. Para trabalho de fundo (ex.: restauracao da auditoria do portal) que nao pode disputar a
+     * trava com o negocio nem ficar preso num login lento.
+     */
+    fun sessaoValidaSemEspera(): Session? = session?.takeIf { !shouldRefresh(it) }
+
     fun invalidateSession(sessionId: String? = null) {
         lock.withLock {
             if (sessionId == null || session?.sessionId == sessionId) {

@@ -22,6 +22,8 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.mockito.kotlin.any
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import org.springframework.http.HttpMethod
 import org.springframework.http.HttpStatus
@@ -40,6 +42,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * PUT tipado do contrato que sai sem os U_portal_* guardados (carimbo desligado, kill switch, nova tentativa)
@@ -53,6 +56,7 @@ class RestauracaoAuditoriaPortalTest {
             @Suppress("UNCHECKED_CAST")
             (inv.arguments[1] as (Session) -> Any).invoke(Session("sess-1", "1000", 30))
         }
+        whenever(it.sessaoValidaSemEspera()).thenReturn(Session("sess-1", "1000", 30))
     }
     private val usuario = User("45", "Fulano", UserOriginEnum.SalePerson, "12345678900", "f@empresa.com.br",
         bussinesPlace = listOf(2)).also { it.employeeId = 123; it.salesPersonCode = 45 }
@@ -61,12 +65,27 @@ class RestauracaoAuditoriaPortalTest {
         CarimboPortal.CRIADO_EM to "2026-01-01T10:00:00", CarimboPortal.ALTERADO_POR to "anterior",
         CarimboPortal.ALTERADO_SAP to "E2", CarimboPortal.ALTERADO_EMAIL to "a@e.com", CarimboPortal.ALTERADO_EM to "2026-02-01T10:00:00")
 
-    /** SAP falso de um contrato so (658). Cada requisicao cai no proximo no da fila; fila vazia = no saudavel. */
+    /**
+     * SAP falso de um contrato so (658). Cada requisicao cai no proximo no da fila; fila vazia = no saudavel.
+     * Concorrencia otimista do Service Layer: o GET devolve ETag (versao, que sobe a cada gravacao) e o PATCH
+     * com If-Match diferente da versao atual responde 412 sem gravar.
+     */
     private class SapFalso(inicial: Map<String, Any?>) {
         val estado = LinkedHashMap<String, Any?>(inicial)
         val nos = ArrayDeque<Boolean>()
         val metodos = mutableListOf<String>()
         val corpos = mutableListOf<String>()
+        val ifMatch = mutableListOf<String?>()
+        var versao = 1
+        var comEtag = true
+        /** Roda antes de cada PATCH ser avaliado: simula outra gravacao entre a leitura e o PATCH. */
+        var antesDoPatch: (() -> Unit)? = null
+
+        /** Gravacao de outro usuario/instancia: muda o registro e a versao. */
+        fun gravarFora(campos: Map<String, Any?>) {
+            estado.putAll(campos)
+            versao++
+        }
         private val mapper = JacksonMappers.kotlin()
         private val recusa = """{"error":{"code":-1000,"message":"Invalid property name: U_portal_criado_por"}}"""
 
@@ -87,18 +106,26 @@ class RestauracaoAuditoriaPortalTest {
                         estado.clear()
                         antes.forEach { estado[it] = null }
                         novo.forEach { (k, v) -> estado[k.toString()] = v }
+                        versao++
                         lote("204 No Content", "").createResponse(req)
                     }
                 }
                 req.method == HttpMethod.GET ->
                     if (!saudavel) withStatus(HttpStatus.BAD_REQUEST).body(recusa).createResponse(req)
                     else withSuccess(mapper.writeValueAsString(CarimboPortal.CAMPOS.associateWith { estado[it] }),
-                        MediaType.APPLICATION_JSON).createResponse(req)
+                        MediaType.APPLICATION_JSON).also { if (comEtag) it.header("ETag", "W/\"$versao\"") }.createResponse(req)
                 req.method == HttpMethod.PATCH -> {
+                    antesDoPatch?.invoke()
+                    val condicao = req.headers.getFirst("If-Match")
+                    ifMatch += condicao
                     if (!saudavel && corpo.contains("U_portal_"))
                         withStatus(HttpStatus.BAD_REQUEST).contentType(MediaType.APPLICATION_JSON).body(recusa).createResponse(req)
+                    else if (condicao != null && condicao != "W/\"$versao\"")
+                        withStatus(HttpStatus.PRECONDITION_FAILED).contentType(MediaType.APPLICATION_JSON)
+                            .body("""{"error":{"code":-2039,"message":"Optimistic concurrency check failed"}}""").createResponse(req)
                     else {
                         mapper.readValue(corpo, Map::class.java).forEach { (k, v) -> estado[k.toString()] = v }
+                        versao++
                         withStatus(HttpStatus.NO_CONTENT).createResponse(req)
                     }
                 }
@@ -111,6 +138,7 @@ class RestauracaoAuditoriaPortalTest {
                         estado.clear()
                         antes.forEach { estado[it] = null }
                         novo.forEach { (k, v) -> estado[k.toString()] = v }
+                        versao++
                         withStatus(HttpStatus.NO_CONTENT).createResponse(req)
                     }
                 }
@@ -176,6 +204,7 @@ class RestauracaoAuditoriaPortalTest {
         assertEquals(listOf("POST /b1s/v1/\$batch", "GET /b1s/v1/AR_CONTRATO_FUTURO(658)", "PATCH /b1s/v1/AR_CONTRATO_FUTURO(658)"),
             sap.metodos)
         assertEquals(guardados, sap.auditoria())
+        assertEquals(listOf("W/\"2\""), sap.ifMatch, "PATCH condicional, com o ETag lido depois do PUT")
     }
 
     @Test
@@ -267,6 +296,141 @@ class RestauracaoAuditoriaPortalTest {
         } finally {
             solta.countDown()
         }
+    }
+
+    @Test
+    fun `outra gravacao entre a leitura e o PATCH - 412, rele e so devolve o grupo que continua vazio`() {
+        val pendentes = mutableListOf<Runnable>()
+        executor = Executor { pendentes += it }
+        assertTrue(troca().single().success)
+        assertTrue(sap.auditoria().values.all { it == null })
+        var primeiro = true
+        // a restauracao le tudo vazio e planeja os dois grupos; antes do PATCH outra troca carimba o alterado
+        sap.antesDoPatch = {
+            if (primeiro) {
+                primeiro = false
+                sap.gravarFora(mapOf(CarimboPortal.ALTERADO_POR to "novo", CarimboPortal.ALTERADO_SAP to "E9",
+                    CarimboPortal.ALTERADO_EM to "2026-03-01T10:00:00"))
+            }
+        }
+        sap.metodos.clear()
+        sap.corpos.clear()
+
+        pendentes.single().run()
+
+        val contrato = "/b1s/v1/AR_CONTRATO_FUTURO(658)"
+        assertEquals(listOf("GET $contrato", "PATCH $contrato", "GET $contrato", "PATCH $contrato"), sap.metodos)
+        assertTrue(sap.ifMatch.all { it != null }, "todo PATCH da restauracao e condicional: ${sap.ifMatch}")
+        assertEquals("novo", sap.estado[CarimboPortal.ALTERADO_POR], "o carimbo novo nao e sobrescrito")
+        assertEquals("E9", sap.estado[CarimboPortal.ALTERADO_SAP])
+        assertNull(sap.estado[CarimboPortal.ALTERADO_EMAIL], "o e-mail do antigo nao se mistura com o novo alterado")
+        assertFalse(sap.corpos.last().contains(CarimboPortal.ALTERADO_POR), "o segundo PATCH so leva o criado")
+        assertEquals("criador", sap.estado[CarimboPortal.CRIADO_POR])
+        assertEquals("c@e.com", sap.estado[CarimboPortal.CRIADO_EMAIL])
+    }
+
+    @Test
+    fun `412 de novo depois da releitura - desiste sem gravar e o carimbo mais novo fica`() {
+        val pendentes = mutableListOf<Runnable>()
+        executor = Executor { pendentes += it }
+        assertTrue(troca().single().success)
+        val gravacoes = AtomicInteger()
+        sap.antesDoPatch = { sap.gravarFora(mapOf(CarimboPortal.ALTERADO_POR to "novo${gravacoes.incrementAndGet()}")) }
+        sap.metodos.clear()
+
+        pendentes.single().run()
+
+        assertEquals(2, sap.metodos.count { it.startsWith("PATCH") }, "uma releitura so, depois desiste")
+        assertEquals("novo2", sap.estado[CarimboPortal.ALTERADO_POR])
+        assertNull(sap.estado[CarimboPortal.CRIADO_POR], "nada da restauracao foi gravado")
+    }
+
+    @Test
+    fun `sem ETag a restauracao nao grava - so loga a perda`() {
+        sap.comEtag = false
+        assertTrue(troca().single().success)
+        val contrato = "/b1s/v1/AR_CONTRATO_FUTURO(658)"
+        assertEquals(listOf("POST /b1s/v1/\$batch", "GET $contrato", "GET $contrato"), sap.metodos,
+            "tenta o GET completo e nao manda PATCH sem If-Match")
+        assertTrue(sap.auditoria().values.all { it == null })
+    }
+
+    @Test
+    fun `sem sessao valida a restauracao pula sem login, sem invalidar e sem requisicao`() {
+        whenever(auth.sessaoValidaSemEspera()).thenReturn(null)
+        assertTrue(troca().single().success)
+        assertEquals(listOf("POST /b1s/v1/\$batch"), sap.metodos)
+        verify(auth, never()).refreshToken(any())
+        verify(auth, never()).getToken(any())
+        verify(auth, never()).invalidateSession(any())
+    }
+
+    /** AuthService de verdade com um Service Layer de login falso; [segura] para o login no meio. */
+    private class LoginFalso(val segura: CountDownLatch? = null) {
+        val logins = AtomicInteger()
+        val entrou = CountDownLatch(1)
+        val rest = RestTemplate(JacksonMappers.restTemplateConverters()).also { r ->
+            MockRestServiceServer.bindTo(r).build()
+                .expect(ExpectedCount.manyTimes(), requestTo("http://sap.test/b1s/v1/Login"))
+                .andRespond { req ->
+                    val n = logins.incrementAndGet()
+                    entrou.countDown()
+                    segura?.await(30, TimeUnit.SECONDS)
+                    withSuccess("""{"SessionId":"sess-$n","Version":"1000","SessionTimeout":30}""", MediaType.APPLICATION_JSON)
+                        .createResponse(req)
+                }
+        }
+    }
+
+    @Test
+    fun `login do negocio parado segurando a trava nao prende a restauracao`() {
+        val solta = CountDownLatch(1)
+        val login = LoginFalso(solta)
+        val authReal = AuthService(env, login.rest)
+        val negocio = Thread { runCatching { authReal.getToken(env.getLogin()) } }.apply { isDaemon = true; start() }
+        try {
+            assertTrue(login.entrou.await(5, TimeUnit.SECONDS), "o negocio esta no login, com a trava")
+            val inicio = System.nanoTime()
+            RestauracaoAuditoriaPortal(env, authReal, restTemplate, Unit).restaurar("/b1s/v1/AR_CONTRATO_FUTURO", "658", guardados)
+            val ms = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - inicio)
+            assertTrue(ms < 1_000, "a restauracao esperou a trava do login: ${ms}ms")
+            assertTrue(sap.metodos.isEmpty(), "sem sessao valida nao fala com o SAP: ${sap.metodos}")
+            assertEquals(1, login.logins.get(), "a restauracao nao faz login")
+        } finally {
+            solta.countDown()
+            negocio.join(5_000)
+        }
+    }
+
+    @Test
+    fun `restauracao parada no SAP nao prende o negocio que precisa renovar a sessao`() {
+        val login = LoginFalso()
+        val authReal = AuthService(env, login.rest)
+        assertEquals("sess-1", authReal.getToken(env.getLogin()).sessionId)
+        val lento = RestTemplate(JacksonMappers.restTemplateConverters())
+        val entrou = CountDownLatch(1)
+        val solta = CountDownLatch(1)
+        MockRestServiceServer.bindTo(lento).build()
+            .expect(ExpectedCount.manyTimes(), requestTo(org.hamcrest.Matchers.startsWith("http://sap.test/")))
+            .andRespond { req -> entrou.countDown(); solta.await(30, TimeUnit.SECONDS); withStatus(HttpStatus.UNAUTHORIZED).createResponse(req) }
+        val restauracaoReal = RestauracaoAuditoriaPortal(env, authReal, lento, Unit)
+        val fundo = Thread { restauracaoReal.restaurar("/b1s/v1/AR_CONTRATO_FUTURO", "658", guardados) }
+            .apply { isDaemon = true; start() }
+        try {
+            assertTrue(entrou.await(5, TimeUnit.SECONDS), "a restauracao esta parada no GET")
+            val inicio = System.nanoTime()
+            authReal.invalidateSession("sess-1")
+            assertEquals("sess-2", authReal.refreshToken(env.getLogin()).sessionId)
+            val ms = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - inicio)
+            assertTrue(ms < 1_000, "o negocio esperou a restauracao: ${ms}ms")
+        } finally {
+            solta.countDown()
+            fundo.join(5_000)
+        }
+        // o 401 da restauracao nao derruba nem renova a sessao do negocio
+        assertFalse(fundo.isAlive)
+        assertEquals("sess-2", authReal.sessaoValidaSemEspera()?.sessionId)
+        assertEquals(2, login.logins.get())
     }
 
     @Test
