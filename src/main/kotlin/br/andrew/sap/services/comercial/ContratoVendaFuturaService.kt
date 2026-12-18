@@ -61,10 +61,16 @@ class ContratoVendaFuturaService(restTemplate: RestTemplate,
 
         val clienteIsFilter = if(cliente == "-1") "~" else ""
 
+        // Busca por ID ignora o status: quem digita o numero do contrato nao sabe (nem deveria
+        // precisar saber) em que situacao ele esta. "~" e maior que qualquer status minusculo,
+        // entao U_status < '~' libera todos; "" nao libera nenhum e vale so o U_status = :status.
+        val statusIsFilter = if(idContrato == -1) "" else "~"
+
         val parameters = listOf(
             Parameter("superVendedor",auth.superVendedor()),
             Parameter("vendedor",auth.id),
             Parameter("status",status.toString()),
+            Parameter("statusIsFilter",statusIsFilter),
 
             Parameter("idContrato",idContrato),
             Parameter("idContratoIsFilter",idContratoIsFilter),
