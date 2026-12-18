@@ -434,12 +434,24 @@ class DownPaymentService(env: SapEnvrioment,
                                    /** Cada adiantamento ja gravado (e conferido), para o historico do contrato. */
                                    aoCriar: (Document) -> Unit = {},
                                    verificar: () -> Unit): List<String> {
-        val order = try {
-            orderService.getById(contrato.U_orderDocEntry).tryGetValue<OrderSales>()
-        } catch (e: Exception) {
-            throw Exception("O pedido do contrato nao foi encontrado")
-        }
-        val parcelas = parcelasEmissao(contrato, order, saldo, ultimoVencimento, carenciaDias)
+        val order = pedidoDoContrato(contrato)
+        return criarAdiantamentos(contrato, order, parcelasEmissao(contrato, order, saldo, ultimoVencimento, carenciaDias), aoCriar, verificar)
+    }
+
+    private fun pedidoDoContrato(contrato: Contrato): OrderSales = try {
+        orderService.getById(contrato.U_orderDocEntry).tryGetValue<OrderSales>()
+    } catch (e: Exception) {
+        throw Exception("O pedido do contrato nao foi encontrado")
+    }
+
+    /** Parcelas ja calculadas (equalizacao dos titulos). [aoFalharBoleto]: adiantamento gravado sem boleto no BankPlus. */
+    fun createAdiantamentosParcelas(contrato: Contrato, parcelas: List<PaymentDueDates>, aoCriar: (Document) -> Unit,
+                                    verificar: () -> Unit, aoFalharBoleto: (Document) -> Unit): List<String> =
+        criarAdiantamentos(contrato, pedidoDoContrato(contrato), parcelas, aoCriar, verificar, aoFalharBoleto)
+
+    private fun criarAdiantamentos(contrato: Contrato, order: OrderSales, parcelas: List<PaymentDueDates>,
+                                   aoCriar: (Document) -> Unit, verificar: () -> Unit,
+                                   aoFalharBoleto: (Document) -> Unit = {}): List<String> {
         val avisos = mutableListOf<String>()
         parcelas.forEach {
             val adiantamento = try {
@@ -461,6 +473,7 @@ class DownPaymentService(env: SapEnvrioment,
                     OrigemBoletoEnum.adiantamento)
             }catch (e : Exception){
                 logger.error("Erro ao gerar boleto",e)
+                aoFalharBoleto(adiantamento)
                 avisos += "Adiantamento Nº ${adiantamento.docNum} (DocEntry ${adiantamento.docEntry}) gerado, mas o boleto " +
                     "nao foi registrado no BankPlus (${e.message ?: e.javaClass.simpleName}). Gere o boleto pela cobranca."
             }

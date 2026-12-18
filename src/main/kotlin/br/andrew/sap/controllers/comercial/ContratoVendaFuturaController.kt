@@ -92,6 +92,7 @@ class ContratoVendaFuturaController(
     @Autowired lateinit var emissaoAdiantamento: EmissaoAdiantamentoVendaFuturaService
     @Autowired lateinit var devolucaoEntregaService: br.andrew.sap.services.comercial.devolucao.DevolucaoEntregaVendaFuturaService
     @Autowired lateinit var historico: HistoricoContratoService
+    @Autowired lateinit var statusContrato: br.andrew.sap.services.comercial.StatusContratoVendaFuturaService
 
     @GetMapping("")
     fun get(
@@ -153,21 +154,7 @@ class ContratoVendaFuturaController(
     }
 
     @GetMapping("/entregas/{idContrato}")
-    fun entregas(@PathVariable idContrato: Int): List<Document> {
-        val filter = Filter(
-            Predicate("Cancelled", Cancelled.tNO, Condicao.EQUAL),
-            Predicate("U_venda_futura", idContrato, Condicao.EQUAL),
-            Predicate("DownPaymentAmountSC", 0, Condicao.EQUAL))
-        return listOf(creditNotesService,invoiceService)
-            .map { it.getAll(Document::class.java,filter) }
-            .flatMap { it }
-            .filter{ it.DocumentLines.none { it.BaseType == 203}}
-            .onEach { it.preencheDesonerado(impostosDesonerados.ids) }
-            .sortedWith(compareBy(
-                { it.docDate },
-                { it.docObjectCode?.ordinal }
-            ))
-    }
+    fun entregas(@PathVariable idContrato: Int): List<Document> = statusContrato.entregas(idContrato)
 
     @PostMapping("pedido-retirada")
     fun pedidoRetirada(@RequestBody pedidoRetirada : PedidoRetirada, auth : Authentication) : ResponseEntity<Any> {
@@ -472,6 +459,13 @@ class ContratoVendaFuturaController(
         historico.registrar(contrato.DocEntry, TipoEventoContrato.DEVOLUCAO_VINCULADA,
             DocumentoEvento("ORIN", devolucao.docEntry, devolucao.docNum?.toIntOrNull()), valor = totalDev,
             detalhe = "Devolucao ${devolucao.docNum} da nota ${notaSaida.docNum}; estorno no lancamento ${vfdv.JdtNum}")
+        // A ORIN feita no SAP costuma ser mais antiga que a ultima alteracao do contrato, e o schedule
+        // (contratos-para-reabrir.sql) so olha devolucao posterior a ela: sem isto o contrato ficava concluido.
+        try {
+            statusContrato.reabrirSeEntregaDesfeita(docEntryContrato, motivo = "devolucao ${devolucao.docNum} vinculada")
+        } catch (e: Exception) {
+            logger.warn("Contrato {}: status nao revisado apos vincular a devolucao {}", docEntryContrato, devolucao.docNum, e)
+        }
     }
 
     @GetMapping("/emitir-boletos/{docEntry}")
