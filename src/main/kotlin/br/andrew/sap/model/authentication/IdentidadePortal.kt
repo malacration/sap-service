@@ -38,13 +38,32 @@ data class IdentidadePortal(
         fun nomeNeutro(empId: Int?, slpCode: Int?): String =
             IdentidadePortal("", "", empId, slpCode).codigoSap?.let { "Usuário do portal ($it)" } ?: "Usuário do portal"
 
-        /** Parece documento (CPF/CNPJ) ou o proprio login: nao serve de nome para quem nao e admin. */
+        /**
+         * Nome que nao serve para quem nao e admin: vazio, com cara de documento, CONTENDO um numero de CPF/CNPJ
+         * (11+ digitos, com ou sem pontos, tracos, barras ou espacos) ou CONTENDO o login. Ex.: login 12345678900
+         * e nome "Maria 123.456.789-00". Na duvida recusa: o nome neutro so perde a cortesia, nao o dado.
+         */
         fun nomeIdentifica(nome: String?, usuario: String?): Boolean {
             val n = nome?.trim().orEmpty()
-            return n.isEmpty() || n == usuario?.trim() || DOCUMENTO.matches(n)
+            if (n.isEmpty() || DOCUMENTO.matches(n) || contemDocumento(n)) return true
+            val login = compacto(usuario?.trim().orEmpty())
+            return login.isNotEmpty() && compacto(n).contains(login)
         }
 
+        /** Algum numero de CPF/CNPJ no texto, formatado ou nao. */
+        fun contemDocumento(texto: String?): Boolean = texto != null && DOCUMENTO_NO_TEXTO.containsMatchIn(texto)
+
+        /** O texto com cada numero de CPF/CNPJ trocado por [OCULTO]. */
+        fun ocultarDocumentos(texto: String): String = DOCUMENTO_NO_TEXTO.replace(texto, OCULTO)
+
+        const val OCULTO = "***"
+
+        // minusculo e sem separador entre digitos: "123.456.789-00" e "12345678900" comparam iguais
+        private fun compacto(texto: String) = SEPARADOR_DE_DIGITOS.replace(texto.lowercase(), "")
+
         private val DOCUMENTO = Regex("[\\d.\\-/\\s]{8,}")
+        private val DOCUMENTO_NO_TEXTO = Regex("\\d(?:[.\\-/\\s]*\\d){10,}")
+        private val SEPARADOR_DE_DIGITOS = Regex("(?<=\\d)[.\\-/\\s]+(?=\\d)")
 
         private val EMAIL = Regex("[^\\s@]+@[^\\s@]+\\.[^\\s@]+")
 

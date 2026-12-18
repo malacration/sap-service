@@ -123,4 +123,34 @@ class IdentidadePortalTest {
             assertEquals("12345678900", criador.usuario)
         }
     }
+
+    @Test
+    fun `nome que contem o login ou um CPF ou CNPJ, formatado ou nao, nao serve de nome`() {
+        val identificam = listOf(
+            "Maria 12345678900" to "12345678900",
+            "Maria 123.456.789-00" to "12345678900",
+            "Maria 123 456 789 00" to "12345678900",
+            "Maria (123.456.789-00)" to "outro.login",
+            "Loja 12.345.678/0001-90" to "outro.login",
+            "Joao joao.silva@empresa.com.br" to "joao.silva@empresa.com.br",
+            "JOAO.SILVA - vendas" to "joao.silva",
+            "12345678900" to "12345678900",
+            "123.456.789-00" to null,
+            "" to "x",
+        )
+        identificam.forEach { (nome, login) -> assertEquals(true, IdentidadePortal.nomeIdentifica(nome, login), "$nome / $login") }
+        listOf("Maria da Silva" to "12345678900", "Joao Silva" to "joao.silva", "Loja 2" to "12345678900",
+            "Ana Paula" to "ap@empresa.com.br").forEach { (nome, login) ->
+            assertEquals(false, IdentidadePortal.nomeIdentifica(nome, login), "$nome / $login")
+        }
+        assertEquals("solicitada por Maria ***; liberada por Joao ***",
+            IdentidadePortal.ocultarDocumentos("solicitada por Maria 123.456.789-00; liberada por Joao 12.345.678/0001-90"))
+    }
+
+    @Test
+    fun `nome do Keycloak com o CPF do login embutido cai no nome neutro`() {
+        val user = User("45", "Maria 123.456.789-00", UserOriginEnum.SalePerson, "12345678900", null, bussinesPlace = listOf())
+            .also { it.salesPersonCode = 45 }
+        assertEquals("Usuário do portal (V45)", IdentidadePortal.doLogin(user).nome)
+    }
 }

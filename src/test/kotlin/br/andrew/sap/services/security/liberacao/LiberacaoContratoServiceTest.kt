@@ -422,4 +422,32 @@ class LiberacaoContratoServiceTest {
         } finally { org.springframework.security.core.context.SecurityContextHolder.clearContext() }
     }
 
+
+    @Test
+    fun `nomes de quem pediu e de quem liberou que contem o login ou CPF saem neutros no detalhe e na resposta do historico`() {
+        val historico = br.andrew.sap.services.rastreio.HistoricoDeTeste()
+        service.historico = historico.service
+        val liberadorCpf = Solicitante("9", "Joao 987.654.321-00", origem = "EmployeesInfo", login = "98765432100")
+        val vendedoraCpf = Solicitante("19", "Maria 12345678900", origem = "SalePerson", login = "12345678900")
+        val vendedoraLogin = Solicitante("18", "Ana ana.vendas", origem = "SalePerson", login = "ana.vendas")
+        listOf(vendedoraCpf, vendedoraLogin).forEachIndexed { i, quem ->
+            val contrato = 700 + i
+            service.registrarEmissao(RegraLiberacaoContrato.FRETE_TROCA, contrato, janela, liberadorCpf, null, null,
+                java.math.BigDecimal("7.20"))
+            val n = service.trocarCodigo(contrato, "FRETE_TROCA", otp.gerar("FRETE_TROCA", janela, contrato.toString()), quem).nonce
+            service.executar(contrato, quem, listOf(n), setOf(RegraLiberacaoContrato.FRETE_TROCA)) { "ok" }
+        }
+        val linhas = historico.linhas().filter { it.U_Tipo == "LIBERACAO_USADA" }
+        assertEquals(2, linhas.size)
+        linhas.forEach { linha ->
+            val detalhe = linha.U_Detalhe!!
+            listOf("12345678900", "123.456.789", "987.654.321-00", "98765432100", "ana.vendas").forEach {
+                assertFalse(detalhe.contains(it, ignoreCase = true), "gravado: $detalhe")
+            }
+            assertTrue(detalhe.contains("liberada por Usuário do portal (E9)"), detalhe)
+            val resposta = br.andrew.sap.services.rastreio.EventoContratoDto.de(linha, admin = false).detalhe!!
+            assertTrue(resposta.contains("Regra FRETE_TROCA") && resposta.contains("Usuário do portal (V"), resposta)
+            assertFalse(resposta.contains("12345678900") || resposta.contains("ana.vendas"), resposta)
+        }
+    }
 }

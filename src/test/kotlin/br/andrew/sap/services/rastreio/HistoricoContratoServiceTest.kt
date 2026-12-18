@@ -310,4 +310,29 @@ class HistoricoContratoAcessoTest {
         assertTrue(listOf(primeiro, segundo).all { it.length <= 50 && it.endsWith("-C${Int.MAX_VALUE}") })
     }
 
+
+    @Test
+    fun `nome que contem o CPF do login nao vai para quem nao e admin`() {
+        val evento = EventoContrato(Code = "x", Name = "CRIADO", U_Contrato = 7, U_Tipo = "CRIADO",
+            U_Nome = "Maria 123.456.789-00", U_Usuario = "12345678900", U_SlpCode = 45)
+        assertEquals("Usuário do portal (V45)", EventoContratoDto.de(evento, admin = false).nome)
+        assertEquals("Maria 123.456.789-00", EventoContratoDto.de(evento, admin = true).nome)
+    }
+
+    @Test
+    fun `detalhe de liberacao v1 fica so com admin e o atual mascara CPF e login que tenham passado`() {
+        val v1 = EventoContrato(Code = "x", Name = "LIBERACAO_USADA", U_Contrato = 7, U_Tipo = "LIBERACAO_USADA",
+            U_Nome = "Maria", U_Usuario = "12345678900", U_Detalhe = HistoricoContratoService.DETALHE_LIBERACAO_NOMES_V1 +
+                "Regra FRETE_TROCA; solicitada por Maria 12345678900; liberada por Joao")
+        assertNull(EventoContratoDto.de(v1, admin = false).detalhe)
+        assertEquals("Regra FRETE_TROCA; solicitada por Maria 12345678900; liberada por Joao", EventoContratoDto.de(v1, admin = true).detalhe)
+
+        val atual = v1.copy(U_Detalhe = HistoricoContratoService.DETALHE_LIBERACAO_NOMES_SEGUROS +
+            "Regra FRETE_TROCA; solicitada por Maria 123.456.789-00; liberada por Joao 98765432100")
+        val naoAdmin = EventoContratoDto.de(atual, admin = false).detalhe!!
+        assertEquals("Regra FRETE_TROCA; solicitada por Maria ***; liberada por Joao ***", naoAdmin)
+        val comLogin = v1.copy(U_Usuario = "maria.login", U_Detalhe = HistoricoContratoService.DETALHE_LIBERACAO_NOMES_SEGUROS +
+            "Regra FRETE_TROCA; solicitada por Maria MARIA.LOGIN; liberada por Joao")
+        assertFalse(EventoContratoDto.de(comLogin, admin = false).detalhe!!.contains("maria.login", ignoreCase = true))
+    }
 }
