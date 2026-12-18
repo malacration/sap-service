@@ -33,4 +33,15 @@ class DisponibilidadeDevolucaoEntregaTest {
         assertTrue(result.bloqueios.any { it.codigo == "DEVOLUCAO_INDIRETA_NAO_VERIFICADA" })
         assertTrue(result.bloqueios.any { it.codigo == "IDENTIDADE_LOTE_NAO_VERIFICADA" })
     }
+
+    @Test fun `rejects wrong contract or branch before reading balances`() {
+        val invoice = Invoice("C1", null, listOf(), "2").also {
+            it.docEntry = 10; it.U_venda_futura = 30; it.U_entrega_vf = 1
+        }
+        whenever(invoices.getById(10)).thenReturn(OData(linkedMapOf("value" to OData().mapper.writeValueAsString(invoice))))
+        val otherBranch = User("2", "Bia", UserOriginEnum.SalePerson, "bia", "", "", listOf(4), listOf("vf_devolucao_entrega"))
+        assertThrows(IllegalArgumentException::class.java) { service.consultar(31, 10, admin) }
+        assertThrows(IllegalArgumentException::class.java) { service.consultar(30, 10, otherBranch) }
+        verifyNoInteractions(odbc)
+    }
 }

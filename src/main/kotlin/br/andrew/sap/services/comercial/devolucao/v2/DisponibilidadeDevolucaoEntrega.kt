@@ -37,6 +37,9 @@ class DisponibilidadeDevolucaoEntrega(private val invoices: InvoiceService, priv
         val retornos = consulta("devolucao-v2-retornos")
         require(linhas.isNotEmpty()) { "Não foi possível obter as linhas da nota" }
         val numeros = linhas.map { it.int("LineNum") }.toSet()
+        val numerosNota = invoice.DocumentLines.mapNotNull { it.LineNum }.toSet()
+        if (numerosNota != numeros)
+            bloqueios += Bloqueio("LINHAS_INCOMPLETAS", "Não foi possível conferir todas as linhas da nota.")
         if (numeros.size != linhas.size || retornos.any { it.int("BaseLine") !in numeros })
             bloqueios += Bloqueio("LINHAS_DIVERGENTES", "As linhas da nota ou das devoluções estão inconsistentes.")
         val disponiveis = linhas.map { row ->
