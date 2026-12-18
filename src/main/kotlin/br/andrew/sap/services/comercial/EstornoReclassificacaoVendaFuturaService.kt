@@ -68,14 +68,21 @@ class EstornoReclassificacaoVendaFuturaService(
      * a reclassificação inicial quando fizer sentido (fluxo avulso do controller).
      */
     /**
-     * Apropriações de adiantamento vinculadas às notas de saída [baseInvoiceEntries]. Se não
-     * estiver vazio, a reclassificação da entrega já foi apropriada (transcode VFEC).
+     * Apropriações de adiantamento ATIVAS vinculadas às notas de saída [baseInvoiceEntries]. Se não
+     * estiver vazio, a reclassificação da entrega está apropriada (transcode VFEC).
+     *
+     * Só `CancelStatus = csNo`: a apropriação cancelada (csYes) e o documento de cancelamento
+     * (csCancellation) copiam U_TX_DocEntryRef e SequenceCode, e sem o filtro uma entrega cuja
+     * apropriação foi desfeita (devolução v2, sanitização) cairia no caminho antigo do [estornar]
+     * (VFDV contra o adiantamento + novo ODPI), creditando o cliente duas vezes. Conferido em HMG:
+     * NF 75633 devolvia a cancelada 273634 e o cancelamento 275214 sem o filtro.
      */
     fun apropriacoes(baseInvoiceEntries: List<Int>): List<Invoice> {
         return baseInvoiceEntries.flatMap { baseEntry ->
             val filter = Filter(
                 Predicate("U_TX_DocEntryRef", baseEntry, Condicao.EQUAL),
                 Predicate("SequenceCode", sequenceCode, Condicao.EQUAL),
+                Predicate("CancelStatus", "csNo", Condicao.EQUAL),
             )
             this.inoviceService.get(filter).tryGetValues<Invoice>()
         }
