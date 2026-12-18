@@ -1,5 +1,9 @@
 package br.andrew.sap.services.comercial
 
+import br.andrew.sap.infrastructure.configurations.RestTemplateConfig
+import br.andrew.sap.model.sistema.SapEnvrioment
+import br.andrew.sap.services.security.AuthService
+import org.springframework.beans.factory.annotation.Autowired
 import br.andrew.sap.infrastructure.odata.Condicao
 import br.andrew.sap.infrastructure.odata.Filter
 import br.andrew.sap.infrastructure.odata.Predicate
@@ -18,15 +22,31 @@ import org.springframework.stereotype.Component
 /** Read-only diagnostic: metadata errors are reported separately from confirmed missing objects. */
 @Component
 @Profile("!test")
-class DiagnosticoObjetosVendaFutura(
+class DiagnosticoObjetosVendaFutura private constructor(
     private val fields: UserFieldsMDService,
     private val tables: UserTablesMDService,
     private val objects: UserObjectsMDService,
+    @Suppress("UNUSED_PARAMETER") marker: Unit,
 ) {
+    @Autowired
+    constructor(env: SapEnvrioment, config: RestTemplateConfig) : this(env, config.diagnosticoRestTemplate())
+
+    private constructor(env: SapEnvrioment, rest: org.springframework.web.client.RestTemplate) : this(
+        UserFieldsMDService(env, rest, AuthService(env, rest)),
+        UserTablesMDService(env, rest, AuthService(env, rest)),
+        UserObjectsMDService(rest, env, AuthService(env, rest)), Unit)
+
+    internal constructor(fields: UserFieldsMDService, tables: UserTablesMDService, objects: UserObjectsMDService) :
+        this(fields, tables, objects, Unit)
+
     private val log = LoggerFactory.getLogger(javaClass)
 
     @EventListener(ApplicationReadyEvent::class)
-    fun verificar() {
+    fun iniciar() {
+        Thread({ verificar() }, "diagnostico-metadados-vf").apply { isDaemon = true }.start()
+    }
+
+    internal fun verificar() {
         val ausentes = mutableListOf<String>()
         val falhas = mutableListOf<String>()
         fun consultar(nome: String, existe: () -> Boolean) {

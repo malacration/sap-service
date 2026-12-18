@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Assertions.assertDoesNotThrow
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.mockito.kotlin.any
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.times
@@ -36,4 +37,43 @@ class DiagnosticoObjetosVendaFuturaTest {
             "OINV" to "vencimento_original", "@AR_CF_LINHA" to "idTabela",
             "@AR_CONTRATO_FUTURO" to "tipoFrete", "@TRAVA_REGRA" to "Papel")))
     }
+    @Test
+    fun `evento pronto nao espera consulta bloqueada`() {
+        val started = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val fields = mock<UserFieldsMDService>()
+        val tables = mock<UserTablesMDService>()
+        val objects = mock<UserObjectsMDService>()
+        whenever(fields.get(any<br.andrew.sap.infrastructure.odata.Filter>())).thenAnswer {
+            started.countDown()
+            release.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            throw IllegalStateException("offline")
+        }
+        val diagnostic = DiagnosticoObjetosVendaFutura(fields, tables, objects)
+        try {
+            org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(java.time.Duration.ofSeconds(1)) { diagnostic.iniciar() }
+            assertTrue(started.await(1, java.util.concurrent.TimeUnit.SECONDS))
+        } finally { release.countDown() }
+    }
+
+    @Test
+    fun `cliente diagnostico encerra leitura de servidor que nao responde`() {
+        val server = java.net.ServerSocket(0)
+        val worker = Thread {
+            server.accept().use { socket ->
+                socket.getInputStream().read()
+                Thread.sleep(1000)
+            }
+        }.apply { isDaemon = true; start() }
+        try {
+            val rest = br.andrew.sap.infrastructure.configurations.RestTemplateConfig().diagnosticoRestTemplate(
+                java.time.Duration.ofMillis(250), java.time.Duration.ofMillis(250))
+            org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(java.time.Duration.ofSeconds(2)) {
+                assertThrows<org.springframework.web.client.ResourceAccessException> {
+                    rest.getForObject("http://127.0.0.1:${server.localPort}/", String::class.java)
+                }
+            }
+        } finally { server.close(); worker.join(2000) }
+    }
+
 }

@@ -126,6 +126,7 @@ class TrocaContratoService(
     private val batchService: BatchService,
     private val descontoTroca: DescontoTrocaService,
     private val liberacaoDesconto: LiberacaoDescontoService,
+    private val vencimentosOriginais: VencimentosOriginaisService,
 ) {
     private val log = LoggerFactory.getLogger(TrocaContratoService::class.java)
     internal var clock: Clock = Clock.systemDefaultZone()
@@ -388,6 +389,7 @@ class TrocaContratoService(
                 "remova uma quantidade menor, inclua produtos para compensar ou trate o credito com o financeiro."
             return
         }
+        val residual = acumulado.subtract(abatimento).setScale(2, RoundingMode.HALF_UP)
         val documentos = adiantamentoService.getByContratoVendaFutura(id).associateBy { it.docEntry }
         escolhidos.forEach { b ->
             val doc = documentos[b.DocEntry]
@@ -395,24 +397,43 @@ class TrocaContratoService(
             cancelar += doc
             previaCancelar += BoletoTroca(b.DocEntry, b.DocNum, b.DocTotal, data(b.DocDueDate).toString())
         }
-        val residual = acumulado.subtract(abatimento).setScale(2, RoundingMode.HALF_UP)
+        // Read HANA only when the batch emits a replacement that must carry overdue history.
+        val originais = if (residual >= CENTAVO) try {
+            vencimentosOriginais.consultar(escolhidos.map { it.DocEntry }).also { hana ->
+                escolhidos.forEach { b ->
+                    val sl = documentos[b.DocEntry] ?: throw IllegalStateException("ODPI ${b.DocEntry} ausente no Service Layer")
+                    val row = hana[b.DocEntry] ?: throw IllegalStateException("ODPI ${b.DocEntry} ausente no HANA")
+                    val mismatch = row.docEntry != sl.docEntry || row.cardCode != sl.CardCode ||
+                        row.docTotal.compareTo(java.math.BigDecimal(sl.DocTotal ?: "0")) != 0 ||
+                        row.docDueDate != data(sl.DocDueDate ?: throw IllegalStateException("ODPI ${b.DocEntry} sem DocDueDate no Service Layer")) ||
+                        (row.bplId != null && row.bplId.toString() != sl.getBPL_IDAssignedToInvoice())
+                    if (mismatch)
+                        throw IllegalStateException("ODPI ${b.DocEntry}: Service Layer e HANA apontam para documentos diferentes " +
+                            "(DocEntry ${sl.docEntry}/${row.docEntry}, CardCode ${sl.CardCode}/${row.cardCode}, " +
+                            "DocTotal ${sl.DocTotal}/${row.docTotal}, DocDueDate ${sl.DocDueDate}/${row.docDueDate}, " +
+                            "BPLId ${sl.getBPL_IDAssignedToInvoice()}/${row.bplId})")
+                }
+            }
+        } catch (e: Exception) {
+            log.error("Falha ao validar vencimentos originais das ODPIs do contrato {}", id, e)
+            erros += e.message?.takeIf { it.contains("apontam para documentos diferentes") }
+                ?: "Nao foi possivel confirmar os vencimentos originais no HANA; a troca foi bloqueada por seguranca."
+            return
+        } else emptyMap()
         if (residual >= CENTAVO) {
             // vencimento em vigor decide se precisa de liberacao/nova data (a troca nunca renova)
             val vigente = escolhidos.minOf { data(it.DocDueDate) }
             // adiantamento ja renegociado (troca anterior com liberacao) guarda o vencimento vencido de verdade:
             // o boleto novo leva o mais antigo, senao a inadimplencia (IFNULL(U_vencimento_original, DueDate))
             // deixaria de ver a divida na segunda troca
-            val renegociado = escolhidos.mapNotNull { b ->
-                documentos[b.DocEntry]?.U_vencimento_original?.takeIf { it.isNotBlank() }?.let { data(it) }
-            }.minOrNull()
+            val renegociado = escolhidos.mapNotNull { originais[it.DocEntry]?.original }.minOrNull()
             val decidido = vencimento(vigente, hoje, inadimplencia, regras, erros, avisos, detalhes) ?: run {
                 previaEmitir += BoletoTroca(null, null, residual, null, listOfNotNull(renegociado, vigente).min().toString())
                 return
             }
-            val original = if (renegociado != null) escolhidos.minOf { b ->
-                documentos[b.DocEntry]?.U_vencimento_original?.takeIf { it.isNotBlank() }?.let { data(it) }
-                    ?: data(b.DocDueDate)
-            } else decidido.original
+            val original = if (renegociado != null) escolhidos.map { b ->
+                originais[b.DocEntry]?.original ?: data(b.DocDueDate)
+            }.minOrNull() else decidido.original
             val venc = decidido.copy(original = original)
             emitir += novoBoleto(contrato, residual, venc)
             previaEmitir += BoletoTroca(null, null, residual, venc.data.toString(), venc.original?.toString())
