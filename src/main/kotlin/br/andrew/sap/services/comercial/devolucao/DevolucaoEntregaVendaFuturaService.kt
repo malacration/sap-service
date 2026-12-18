@@ -117,31 +117,6 @@ class DevolucaoEntregaVendaFuturaService(
         fun podeEmitir(auth: Any?): Boolean = auth is User && ("admin" in auth.roles || PAPEL in auth.roles)
     }
 
-    /**
-     * Fluxo antigo (botao "Devolver" + devolucao feita no SAP): reabre a nota cancelando so a
-     * conciliacao que tem a nota E o VFET exato. Antes exigia uma unica conciliacao na nota, e na
-     * segunda devolucao a conciliacao nota x primeira devolucao travava (ou seria cancelada).
-     */
-    fun liberarParaDevolucao(docEntry: Int, usuario: User): List<RecomNum> {
-        val nota = invoiceService.getById(docEntry).tryGetValue<Invoice>()
-        exigirFilial(nota, usuario)
-        if (estornoService.apropriacoes(listOf(docEntry)).isNotEmpty())
-            throw EntregaApropriadaException("A entrega NF ${nota.docNum} ja teve o adiantamento apropriado; a devolucao e feita manualmente no SAP")
-        val vfet = conciliacao.vfetAtivo(nota)
-        val alvo = reconciliacoes.reconciliacaoEntre(docEntry, DocumentTypes.oInvoices.value, vfet, DocumentTypes.oJournalEntries.value)
-        if (alvo.isEmpty())
-            throw IllegalStateException("Nao existe conciliacao entre a nota e a reclassificacao, proceda com a devolucao no SAP! [$docEntry]")
-        if (alvo.size > 1)
-            throw IllegalStateException("Mais de uma conciliacao entre a nota e a reclassificacao; resolva no SAP [$docEntry]")
-        invoiceService.update("{ \"U_conciliar_automatico\" : \"0\", \"U_vf_estornada\" : \"1\"}", docEntry.toString())
-        cancelar(alvo.single())
-        historico?.registrar(nota.U_venda_futura, TipoEventoContrato.CONCILIACAO_CANCELADA,
-            DocumentoEvento("OINV", nota.docEntry, nota.docNum?.toIntOrNull()),
-            detalhe = "Conciliacao ${alvo.single().ReconNum} da NF ${nota.docNum} com a reclassificacao $vfet cancelada para a devolucao no SAP",
-            chave = "CONCILIACAO_CANCELADA-${alvo.single().ReconNum}")
-        return alvo
-    }
-
     private fun exigirFilial(nota: Invoice, usuario: User): String {
         val filial = nota.getBPL_IDAssignedToInvoice()
         if ("admin" !in usuario.roles && filial.toIntOrNull() !in usuario.bussinesPlace)

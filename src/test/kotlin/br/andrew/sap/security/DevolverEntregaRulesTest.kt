@@ -10,22 +10,26 @@ import org.junit.jupiter.api.Test
 import org.springframework.core.io.DefaultResourceLoader
 
 /**
- * O /contrato-venda-futura/devolver/{nota} antigo cancela a conciliacao nota x VFET e marca a nota:
- * virou POST, so para vf_devolucao_entrega (e admin). O GET amplo de /contrato-venda-futura (curinga) do
- * vendedor nao chega mais nele (nao existe GET).
+ * O /contrato-venda-futura/devolver/{nota} antigo ("Cancelar Conciliacao": cancelava a conciliacao nota x
+ * VFET e deixava a devolucao para o SAP) foi removido (decisao 2026-12-18). So fica o "Emitir devolucao"
+ * (POST .../{contrato}/entregas/{nota}/devolucoes) para vf_devolucao_entrega.
  */
 class DevolverEntregaRulesTest {
     private val autorizacao = RoleBasedAuthorizationFilter(RegrasArquivoService(DefaultResourceLoader()), "")
     private fun usuario(vararg roles: String) =
         User("60", "Fulano", UserOriginEnum.SalePerson, "fulano", "", "", listOf(), roles.toList())
-    private val url = "/contrato-venda-futura/devolver/270040"
 
     @Test
-    fun `so o papel de devolucao e admin fazem o POST`() {
-        assertTrue(autorizacao.isAuthorized(url, "post", usuario("vf_devolucao_entrega")))
-        assertTrue(autorizacao.isAuthorized(url, "post", usuario("admin")))
-        listOf("vendedor", "vendedor_admin", "cobranca").forEach {
-            assertFalse(autorizacao.isAuthorized(url, "post", usuario(it)), "$it nao pode cancelar a conciliacao")
+    fun `o fluxo antigo nao tem mais regra`() {
+        listOf("vf_devolucao_entrega", "vendedor", "vendedor_admin", "cobranca").forEach {
+            assertFalse(autorizacao.isAuthorized("/contrato-venda-futura/devolver/270040", "post", usuario(it)), it)
         }
+    }
+
+    @Test
+    fun `emitir devolucao continua com o papel de devolucao`() {
+        val url = "/contrato-venda-futura/658/entregas/270040/devolucoes"
+        assertTrue(autorizacao.isAuthorized(url, "post", usuario("vf_devolucao_entrega")))
+        assertFalse(autorizacao.isAuthorized(url, "post", usuario("vendedor")))
     }
 }

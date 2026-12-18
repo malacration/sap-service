@@ -35,7 +35,6 @@ import br.andrew.sap.services.comercial.ResultadoEmissaoAdiantamento
 import br.andrew.sap.services.comercial.CondicaoPagamentoContratoService
 import br.andrew.sap.services.comercial.FreteContratoService
 import br.andrew.sap.services.financeiro.InternalReconciliationsService
-import br.andrew.sap.services.financeiro.RecomNum
 import br.andrew.sap.services.comercial.EstornoReclassificacaoVendaFuturaService
 import br.andrew.sap.services.journal.JournalEntriesService
 import br.andrew.sap.services.stock.ItemsService
@@ -57,7 +56,6 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.web.server.ResponseStatusException
-import br.andrew.sap.services.comercial.devolucao.DevolucaoEntregaVendaFuturaService
 import org.springframework.security.core.Authentication
 import org.springframework.web.bind.annotation.*
 import java.math.BigDecimal
@@ -90,7 +88,6 @@ class ContratoVendaFuturaController(
     val logger = LoggerFactory.getLogger(ContratoVendaFuturaController::class.java)
 
     @Autowired lateinit var emissaoAdiantamento: EmissaoAdiantamentoVendaFuturaService
-    @Autowired lateinit var devolucaoEntregaService: br.andrew.sap.services.comercial.devolucao.DevolucaoEntregaVendaFuturaService
     @Autowired lateinit var historico: HistoricoContratoService
 
     @GetMapping("")
@@ -240,21 +237,6 @@ class ContratoVendaFuturaController(
         service.update("{\"U_status\": \"cancelado\"}",docEntryVendaFutura.toString())
         historico.registrar(docEntryVendaFutura, TipoEventoContrato.CANCELADO,
             detalhe = "Situacao anterior: ${contrato.U_status}")
-    }
-
-
-    /**
-     * Libera a nota para a devolucao feita no SAP: cancela so a conciliacao nota x reclassificacao
-     * (VFET). Antes exigia uma unica conciliacao na nota e, na segunda devolucao, a conciliacao com a
-     * primeira devolucao travava o fluxo. Ver DevolucaoEntregaVendaFuturaService.liberarParaDevolucao.
-     */
-    @PostMapping("/devolver/{docEntry}")
-    fun devolver(@PathVariable docEntry : Int, auth: Authentication): List<RecomNum> {
-        // muda estado (cancela a conciliacao, marca a nota e desliga a apropriacao automatica): POST e
-        // o mesmo papel e filial do fluxo de devolucao do portal, nao o GET amplo de /contrato-venda-futura/**
-        if (!DevolucaoEntregaVendaFuturaService.podeEmitir(auth))
-            throw ResponseStatusException(HttpStatus.FORBIDDEN, "Cancelar a conciliacao para devolucao exige o papel ${DevolucaoEntregaVendaFuturaService.PAPEL}")
-        return devolucaoEntregaService.liberarParaDevolucao(docEntry, auth as User)
     }
 
     data class BaixaComSpreadRequest(val spread: Double)
