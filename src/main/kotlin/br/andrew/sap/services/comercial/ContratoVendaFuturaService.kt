@@ -34,6 +34,11 @@ class ContratoVendaFuturaService(restTemplate: RestTemplate,
 
     override val carimbo = TipoCarimbo.CONTRATO
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    internal var restauracao: br.andrew.sap.services.rastreio.RestauracaoAuditoriaPortal? = null
+
+    override fun restauracaoAuditoria() = restauracao
+
     override fun path(): String {
         return "/b1s/v1/AR_CONTRATO_FUTURO"
     }

@@ -8,6 +8,7 @@ import br.andrew.sap.model.sistema.SapEnvrioment
 import br.andrew.sap.model.sap.sistema.SapError
 import br.andrew.sap.model.sap.sistema.Session
 import br.andrew.sap.services.rastreio.CarimboPortal
+import br.andrew.sap.services.rastreio.RestauracaoAuditoriaPortal
 import br.andrew.sap.services.rastreio.TipoCarimbo
 import br.andrew.sap.services.security.AuthService
 import org.springframework.data.domain.Pageable
@@ -156,8 +157,13 @@ open abstract class EntitiesService<T>(protected val env: SapEnvrioment,
         }.body
     }
 
+    /** Restaura os U_portal_* que um PUT tipado omitiu (ver [put]); nulo = nao restaura. */
+    protected open fun restauracaoAuditoria(): RestauracaoAuditoriaPortal? = null
+
     fun put(entry : Any, id : String): OData?{
-        return comCarimbo(entry, criacao = false, substituicao = true) { corpo ->
+        var enviado: Any = entry
+        val resposta = comCarimbo(entry, criacao = false, substituicao = true) { corpo ->
+            enviado = corpo
             exchangeWithValidSession(OData::class.java) { session ->
                 RequestEntity
                     .put(env.host+this.path()+"($id)")
@@ -165,6 +171,10 @@ open abstract class EntitiesService<T>(protected val env: SapEnvrioment,
                     .body(corpo)
             }
         }.body
+        // o PUT zera o campo omitido: o que o model trazia e nao foi volta depois, fora do resultado
+        CarimboPortal.auditoriaOmitida(carimbo, entry, enviado).takeIf { it.isNotEmpty() }
+            ?.let { restauracaoAuditoria()?.agendar(path(), id, it) }
+        return resposta
     }
 
     fun cancel(id : String): OData? {

@@ -2,30 +2,25 @@ package br.andrew.sap.services.batch
 
 import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.model.sistema.SapEnvrioment
-import br.andrew.sap.model.self.vendafutura.Contrato
-import br.andrew.sap.services.rastreio.TipoCarimbo
 import br.andrew.sap.services.security.AuthService
 import br.andrew.sap.services.cadastro.BusinessPartnersService
-import br.andrew.sap.services.abstracts.EntitiesService
 import br.andrew.sap.services.rastreio.CarimboPortal
-import tools.jackson.databind.ObjectMapper
+import br.andrew.sap.services.rastreio.RestauracaoAuditoriaPortal
 import org.springframework.http.RequestEntity
 import org.springframework.stereotype.Service
 import org.springframework.web.client.RestTemplate
-import org.springframework.http.MediaType
-import java.net.URI
 import java.util.*
-import org.slf4j.LoggerFactory
 
 
 @Service
 class BatchService(val rest : RestTemplate,
                    val env: SapEnvrioment,
                    val bpService: BusinessPartnersService,
-                   val authService : AuthService
+                   val authService : AuthService,
+                   /** Restaura os U_portal_* que um PUT tipado omitiu; nulo (testes antigos) = nao restaura. */
+                   val restauracao: RestauracaoAuditoriaPortal? = null,
 ) {
     private val lineBreak = "\r\n"
-    private val log = LoggerFactory.getLogger(BatchService::class.java)
 
     // Um mapper pro servico todo: getChangeSet roda por operacao, e criar ObjectMapper a cada
     // item joga fora o cache de serializer por tipo (faturar um carregamento monta dezenas).
@@ -40,10 +35,17 @@ class BatchService(val rest : RestTemplate,
     }
 
     /** [semCarimbo] = nova tentativa depois de o SAP recusar os U_portal_*: nenhum vai no corpo. */
-    fun body(batchUUID: String, batchGroups: List<BatchList>, semCarimbo: Boolean = false): ByteArray {
+    fun body(batchUUID: String, batchGroups: List<BatchList>, semCarimbo: Boolean = false): ByteArray =
+        montar(batchUUID, batchGroups, semCarimbo, null)
+
+    /** PUT tipado que saiu sem os U_portal_* guardados no model: o que restaurar depois do sucesso. */
+    private class Omissao(val item: BatchItem, val campos: Map<String, Any?>)
+
+    private fun montar(batchUUID: String, batchGroups: List<BatchList>, semCarimbo: Boolean,
+                       omissoes: MutableList<Omissao>?): ByteArray {
         val body = batchGroups
             .filter { it.isNotEmpty() }
-            .map { getBatchGroup(batchUUID, it, semCarimbo) }
+            .map { getBatchGroup(batchUUID, it, semCarimbo, omissoes) }
             .fold(ByteArray(0)) { acc, byteArray ->
                 acc + byteArray
             }
@@ -51,26 +53,31 @@ class BatchService(val rest : RestTemplate,
         return body.plus(footer.toByteArray())
     }
 
-    private fun getBatchGroup(batchUUID: String, batchList: BatchList, semCarimbo: Boolean): ByteArray {
+    private fun getBatchGroup(batchUUID: String, batchList: BatchList, semCarimbo: Boolean,
+                              omissoes: MutableList<Omissao>?): ByteArray {
         val changesetUUID = "changeset_" + UUID.randomUUID().toString()
         val header = (
             "--batch_$batchUUID$lineBreak" +
                 "Content-Type: multipart/mixed;boundary=$changesetUUID$lineBreak$lineBreak"
             ).toByteArray()
         val content = batchList.mapIndexed { index, item ->
-            getChangeSet(changesetUUID, item, index + 1, semCarimbo).toByteArray()
+            getChangeSet(changesetUUID, item, index + 1, semCarimbo, omissoes).toByteArray()
         }.fold(ByteArray(0)) { acc, byteArray -> acc + byteArray }
         val footer = "--$changesetUUID--$lineBreak"
         return header.plus(content).plus(footer.toByteArray())
     }
 
-    private fun getChangeSet(changeSetUUID : String, item : BatchItem, contentId : Int, semCarimbo: Boolean) : String{
+    private fun getChangeSet(changeSetUUID : String, item : BatchItem, contentId : Int, semCarimbo: Boolean,
+                             omissoes: MutableList<Omissao>?) : String{
         val temCorpo = item.method.temCorpo()
         // o usuario do portal entra aqui tambem: o batch nao passa pelo save/update do servico
-        val json = if(!temCorpo) "" else if (semCarimbo) corpoJson(
-            CarimboPortal.semCampos(item.service.carimbo, item.payload))
-            else corpoJson(CarimboPortal.carimbar(item.service.carimbo, item.payload,
-                criacao = item.method == BatchMethod.POST, substituicao = item.method == BatchMethod.PUT))
+        val corpo = if(!temCorpo) null else if (semCarimbo) CarimboPortal.semCampos(item.service.carimbo, item.payload)
+            else CarimboPortal.carimbar(item.service.carimbo, item.payload,
+                criacao = item.method == BatchMethod.POST, substituicao = item.method == BatchMethod.PUT)
+        if (corpo != null && omissoes != null && item.method == BatchMethod.PUT)
+            CarimboPortal.auditoriaOmitida(item.service.carimbo, item.payload, corpo)
+                .takeIf { it.isNotEmpty() }?.let { omissoes += Omissao(item, it) }
+        val json = corpo?.let { corpoJson(it) } ?: ""
         val batchId : BatchId? = if(item.payload is BatchId) item.payload as BatchId else null
         return getChangeSet(
             changeSetUUID,
@@ -120,7 +127,7 @@ class BatchService(val rest : RestTemplate,
     }
 
     fun run(batchGroups: List<BatchList>): List<BatchResponse> {
-        val (corpo, resposta) = enviar(batchGroups, semCarimbo = false)
+        val (corpo, resposta, omissoes) = enviar(batchGroups, semCarimbo = false)
         val erros = resposta.filter { !it.success }
         // nao pare no primeiro: conferirRecusa desliga o carimbo
         val recusouCarimbo = erros.map { CarimboPortal.conferirRecusa(it.errorMessage ?: it.body) }.any { it }
@@ -128,51 +135,41 @@ class BatchService(val rest : RestTemplate,
         // Com varios, outro changeset pode ter gravado e a resposta nao diz qual falhou: nao repete (o carimbo ja
         // esta desligado para a proxima tentativa).
         if (recusouCarimbo && batchGroups.count { it.isNotEmpty() } == 1 && corpo.toString(Charsets.UTF_8).contains("U_portal_")) {
-            val (_, segunda) = enviar(batchGroups, semCarimbo = true)
+            val (_, segunda, omissoesSegunda) = enviar(batchGroups, semCarimbo = true)
             val errosSegunda = segunda.filter { !it.success }
             if (errosSegunda.isNotEmpty())
                 throw BatchRecusadoException(mensagemDeErro(errosSegunda, batchGroups.filter { it.isNotEmpty() }))
-            batchGroups.filter { it.isNotEmpty() }.flatMap { it.toList() }
-                .filter { it.method == BatchMethod.PUT && it.service.carimbo == TipoCarimbo.CONTRATO && it.payload is Contrato }
-                .forEach(::restaurarAuditoriaContrato)
+            restaurar(omissoesSegunda)
             return segunda
         }
         if (erros.isNotEmpty())
             throw BatchRecusadoException(mensagemDeErro(erros, batchGroups.filter { it.isNotEmpty() }))
+        restaurar(omissoes)
         return resposta
     }
 
-    /** Best-effort repair for typed contract PUTs: the safe retry omitted unknown fields, so restore stored values separately. */
-    private fun restaurarAuditoriaContrato(item: BatchItem) {
-        val contrato = item.payload as? Contrato ?: return
-        val campos = linkedMapOf(
-            CarimboPortal.CRIADO_POR to contrato.U_portal_criado_por,
-            CarimboPortal.CRIADO_SAP to contrato.U_portal_criado_sap,
-            CarimboPortal.CRIADO_EMAIL to contrato.U_portal_criado_email,
-            CarimboPortal.CRIADO_EM to contrato.U_portal_criado_em,
-            CarimboPortal.ALTERADO_POR to contrato.U_portal_alterado_por,
-            CarimboPortal.ALTERADO_SAP to contrato.U_portal_alterado_sap,
-            CarimboPortal.ALTERADO_EMAIL to contrato.U_portal_alterado_email,
-            CarimboPortal.ALTERADO_EM to contrato.U_portal_alterado_em,
-        )
-        if (campos.values.none { it != null }) return
-        try {
-            val endpoint = URI.create("${env.host}${item.service.path()}(${contrato.getId()})")
-            authService.executeWithValidSession(env.getLogin()) { session ->
-                val request = RequestEntity.patch(endpoint)
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .header("cookie", session.cookieHeader())
-                    .body(campos)
-                rest.exchange(request, String::class.java)
+    /**
+     * Depois do sucesso, todo PUT tipado que saiu sem os U_portal_* guardados (carimbo desligado ou nova
+     * tentativa sem eles) tem os valores devolvidos ao registro. So enfileira: a restauracao roda em outra
+     * thread e nunca segura nem muda o resultado (ver [RestauracaoAuditoriaPortal]).
+     */
+    private fun restaurar(omissoes: List<Omissao>) {
+        val restauracao = restauracao ?: return
+        omissoes.forEach { omissao ->
+            // o lote ja gravou: nada aqui pode virar erro para quem chamou
+            runCatching {
+                val id = (omissao.item.payload as? BatchId)?.getId() ?: return@runCatching
+                restauracao.agendar(omissao.item.service.path(), id, omissao.campos)
             }
-        } catch (e: Exception) {
-            log.warn("Nao foi possivel restaurar os campos de auditoria do contrato {} apos retry sem U_portal_*", contrato.getId(), e)
         }
     }
 
-    private fun enviar(batchGroups: List<BatchList>, semCarimbo: Boolean): Pair<ByteArray, List<BatchResponse>> {
+    private data class Envio(val corpo: ByteArray, val resposta: List<BatchResponse>, val omissoes: List<Omissao>)
+
+    private fun enviar(batchGroups: List<BatchList>, semCarimbo: Boolean): Envio {
         val batchUUID = UUID.randomUUID().toString()
-        val body = body(batchUUID, batchGroups, semCarimbo)
+        val omissoes = mutableListOf<Omissao>()
+        val body = montar(batchUUID, batchGroups, semCarimbo, omissoes)
         val retorno = authService.executeWithValidSession(env.getLogin()) { session ->
             val request = RequestEntity
                 .post(env.host+this.path())
@@ -182,7 +179,7 @@ class BatchService(val rest : RestTemplate,
                 .header("Content-Length",body.size.toString())
             rest.exchange(request.body(body), String::class.java).body
         }
-        return body to BatchRespondeHandler().parseBatchResponse(retorno!!)
+        return Envio(body, BatchRespondeHandler().parseBatchResponse(retorno!!), omissoes)
     }
 
     /**

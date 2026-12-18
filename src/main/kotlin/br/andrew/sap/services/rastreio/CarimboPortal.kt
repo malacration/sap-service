@@ -94,7 +94,8 @@ object CarimboPortal {
      * depois. Unica excecao: o PUT ([substituicao]) de um model tipado, que o servidor leu do SAP para
      * regravar inteiro (a troca grava o contrato assim, e o PUT zera o campo omitido): os criado_* dele sao
      * do SAP e ficam; os alterado_* ficam so se nao houver carimbo novo. Nenhum controller recebe Contrato
-     * do navegador (CarimboPortalTest confere).
+     * do navegador (CarimboPortalTest confere). Quando o PUT tipado sai sem os campos (carimbo desligado),
+     * [auditoriaOmitida] diz o que restaurar depois do sucesso.
      *
      * Sem nada a tirar nem a por, devolve o proprio corpo. Falha ao ler o corpo devolve o original: o
      * rastreio nao derruba a gravacao.
@@ -133,6 +134,26 @@ object CarimboPortal {
         } catch (e: Exception) {
             logger.error("Rastreio: campos do portal nao retirados do corpo", e)
             corpo
+        }
+    }
+
+    /**
+     * Os U_portal_* guardados num model tipado ([corpo], lido do SAP) que nao foram no corpo [enviado] de um
+     * PUT. O PUT zera o campo omitido: depois do sucesso quem gravou chama a [RestauracaoAuditoriaPortal] com
+     * estes valores. Vale para todo PUT que omitiu: carimbo desligado (kill switch ou desligado por um no velho)
+     * e nova tentativa sem os campos. Corpo do cliente (texto, Map, JsonNode) nao conta: o valor dele nunca e
+     * confiavel. Nunca lanca; na duvida devolve vazio.
+     */
+    fun auditoriaOmitida(tipo: TipoCarimbo?, corpo: Any, enviado: Any): Map<String, Any?> {
+        if (tipo == null || corpo is String || corpo is Map<*, *> || corpo is JsonNode) return emptyMap()
+        return try {
+            val guardado = arvore(corpo) ?: return emptyMap()
+            val foi = if (enviado === corpo) guardado else arvore(enviado) ?: return emptyMap()
+            CAMPOS.filter { guardado.has(it) && !guardado.get(it).isNull && !foi.has(it) }
+                .associateWith { guardado.get(it).asString() }
+        } catch (e: Exception) {
+            logger.error("Rastreio: campos do portal omitidos no PUT nao identificados", e)
+            emptyMap()
         }
     }
 

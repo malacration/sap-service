@@ -166,7 +166,15 @@ class CarimboGravacaoTest {
         "--batchresponse_r\r\nContent-Type: application/http\r\nContent-Transfer-Encoding: binary\r\nContent-ID: 1\r\n\r\n" +
             "HTTP/1.1 $http\r\nContent-Type: application/json\r\n\r\n$json\r\n--batchresponse_r--"
 
-    private fun batchService() = BatchService(restTemplate, env, mock(), auth)
+    private val restauracao = RestauracaoAuditoriaPortal(env, auth, restTemplate, Unit).also { it.executor = Executor { r -> r.run() } }
+
+    private fun batchService() = BatchService(restTemplate, env, mock(), auth, restauracao)
+
+    private fun leituraDaAuditoria(json: String = "{}") {
+        server.expect(requestTo(org.hamcrest.Matchers.startsWith("http://sap.test/b1s/v1/AR_CONTRATO_FUTURO(658)?\$select=U_portal_")))
+            .andExpect(method(HttpMethod.GET))
+            .andRespond(withSuccess(json, MediaType.APPLICATION_JSON))
+    }
 
     private fun umItem() = BatchList().add(BatchMethod.POST,
         br.andrew.sap.model.sap.documents.base.Document("C1", "2027-01-01", listOf(), "2"), cotacoes)
@@ -200,6 +208,7 @@ class CarimboGravacaoTest {
             .andExpect(corpoTem("PUT /b1s/v1/AR_CONTRATO_FUTURO(658)"))
             .andExpect(corpoSem("U_portal_"))
             .andRespond(withSuccess(respostaBatch("204 No Content", ""), MediaType.TEXT_PLAIN))
+        leituraDaAuditoria()
         server.expect(requestTo("http://sap.test/b1s/v1/AR_CONTRATO_FUTURO(658)"))
             .andExpect(method(HttpMethod.PATCH))
             .andExpect(content().json("""{"U_portal_criado_por":"criador","U_portal_criado_sap":"E1",
@@ -224,6 +233,7 @@ class CarimboGravacaoTest {
         server.expect(requestTo("http://sap.test/b1s/v1/\$batch"))
             .andExpect(corpoSem("U_portal_"))
             .andRespond(withSuccess(respostaBatch("204 No Content", ""), MediaType.TEXT_PLAIN))
+        leituraDaAuditoria()
         server.expect(requestTo("http://sap.test/b1s/v1/AR_CONTRATO_FUTURO(658)"))
             .andExpect(method(HttpMethod.PATCH))
             .andExpect(corpoTem("\"U_portal_criado_por\":\"criador\""))
