@@ -201,17 +201,20 @@ class HistoricoTrocaDetalheTest {
 
 class HistoricoTrocaChaveTest {
     private fun chave(contrato: Int = 658, assinatura: String = "abc", devolvidos: List<Int> = listOf(2),
-                      gerados: List<String> = listOf("oDownPayments:900"), liberacoes: List<String> = listOf()) =
-        HistoricoContratoService.chaveTroca(contrato, assinatura, devolvidos, gerados, liberacoes)
+                      gerados: List<String> = listOf("oDownPayments:900"), liberacoes: List<String> = listOf(),
+                      valores: List<BigDecimal> = listOf(BigDecimal("10.00"))) =
+        HistoricoContratoService.chaveTroca(contrato, assinatura, devolvidos, gerados, liberacoes, valores)
 
     @Test
     fun `chave da troca e a mesma na nova tentativa e muda entre trocas de verdade`() {
         org.junit.jupiter.api.Assertions.assertEquals(chave(), chave(gerados = listOf("oDownPayments:900")))
         org.junit.jupiter.api.Assertions.assertEquals(chave(gerados = listOf("a:1", "b:2")), chave(gerados = listOf("b:2", "a:1")))
         listOf(chave(contrato = 659), chave(assinatura = "abd"), chave(devolvidos = listOf(3)),
-            chave(gerados = listOf("oDownPayments:901")), chave(liberacoes = listOf("n1"))).forEach {
+            chave(gerados = listOf("oDownPayments:901")), chave(liberacoes = listOf("n1")),
+            chave(valores = listOf(BigDecimal("10.01")))).forEach {
             org.junit.jupiter.api.Assertions.assertNotEquals(chave(), it)
         }
+        org.junit.jupiter.api.Assertions.assertEquals(chave(), chave(valores = listOf(BigDecimal("10.000"))))
         val code = HistoricoContratoService.codigo(TipoEventoContrato.TROCA, null, chave(), Int.MAX_VALUE)
         org.junit.jupiter.api.Assertions.assertTrue(code.length <= 50 && code.startsWith("TROCA-") && code.endsWith("-C${Int.MAX_VALUE}"), code)
     }
