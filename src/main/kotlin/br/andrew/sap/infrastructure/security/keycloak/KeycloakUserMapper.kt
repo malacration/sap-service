@@ -102,7 +102,10 @@ class KeycloakUserMapper(
             _password = null,
             bussinesPlace = (filiaisSap + businessPlaces).distinct(),
             roles = appRoles,
-        )
+        ).also {
+            it.employeeId = employeeId
+            it.salesPersonCode = salesPersonCode
+        }
     }
 
     /**

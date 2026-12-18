@@ -27,7 +27,10 @@ class BaixaSpreadResultado(
     val DocEntryApropriado: Int?,
     val DocNumApropriado: String?,
     val Diferenca: BigDecimal,
-    val JdtNumAjuste: Int?
+    val JdtNumAjuste: Int?,
+    // so para o historico do contrato (o front nao usa)
+    val ContratoDocEntry: Int? = null,
+    val NotaDocNum: String? = null,
 )
 
 /**
@@ -169,7 +172,8 @@ class BaixaSpreadVendaFuturaService(
             notaAdicionalMemo = "Baixa manual com spread R$ $spread por $usuario"
         )
 
-        return BaixaSpreadResultado(apropriado.docEntry, apropriado.docNum, resultado.diferenca, jdtNumAjuste)
+        return BaixaSpreadResultado(apropriado.docEntry, apropriado.docNum, resultado.diferenca, jdtNumAjuste,
+            invoice.U_venda_futura, invoice.docNum)
     }
 
     private fun buscarVfet(invoice: Invoice): VfetLookup {

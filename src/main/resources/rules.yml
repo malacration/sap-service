@@ -57,12 +57,25 @@ roles:
       actions: ["get"]
     - url: "/contrato-venda-futura/troca"
       actions: ["post"]
+    - url: "/contrato-venda-futura/troca/previa"
+      actions: ["post"]
+    # teto de desconto da comissao da tabela (itens/desconto da venda e da troca). Sem isso o front
+    # nao le o limite e passa a bloquear o desconto (falha fechada).
+    - url: "/comissao/tabela/*"
+      actions: ["get"]
     # pre-requisito da troca: contrato antigo sem localidade e recusado no /troca e o erro manda
     # o usuario atribuir aqui. Sem esse put, quem pode trocar nao consegue destravar sozinho.
     - url: "/contrato-venda-futura/*/localidade"
       actions: ["put"]
     - url: "/contrato-venda-futura/emitir-boletos/*"
       actions: ["get"]
+    # Liberacao por codigo (OTP -> nonce) da troca: pedir o codigo, troca-lo por nonce e descartar.
+    - url: "/contrato-venda-futura/*/liberacao"
+      actions: ["post"]
+    - url: "/contrato-venda-futura/*/liberacao/solicitacao"
+      actions: ["post"]
+    - url: "/contrato-venda-futura/*/liberacao/*"
+      actions: ["delete"]
     - url: "/business-partners/cientes"
       actions: ["get"]
     - url: "/business-partners/*"
@@ -131,12 +144,25 @@ roles:
       actions: ["post"]
     - url: "/contrato-venda-futura/troca"
       actions: ["post"]
+    - url: "/contrato-venda-futura/troca/previa"
+      actions: ["post"]
+    # teto de desconto da comissao da tabela (itens/desconto da venda e da troca). Sem isso o front
+    # nao le o limite e passa a bloquear o desconto (falha fechada).
+    - url: "/comissao/tabela/*"
+      actions: ["get"]
     # mesmo motivo do vendedor: sem esse put, quem pode trocar nao consegue atribuir a
     # localidade que a propria troca exige
     - url: "/contrato-venda-futura/*/localidade"
       actions: ["put"]
     - url: "/contrato-venda-futura/emitir-boletos/*"
       actions: ["get"]
+    # Liberacao por codigo (OTP -> nonce) da troca: pedir o codigo, troca-lo por nonce e descartar.
+    - url: "/contrato-venda-futura/*/liberacao"
+      actions: ["post"]
+    - url: "/contrato-venda-futura/*/liberacao/solicitacao"
+      actions: ["post"]
+    - url: "/contrato-venda-futura/*/liberacao/*"
+      actions: ["delete"]
     - url: "/future-sales/pedidos/*"
       actions: ["get"]
     - url: "/business-partners/**"
@@ -472,6 +498,48 @@ roles:
       actions: ["get"]
     - url: "/trava/regras"
       actions: ["get"]
+    - url: "/trava/regras/permitidas"
+      actions: ["get"]
+
+  # Papeis que geram o codigo de UMA regra de contrato de venda futura (TRAVA_REGRA.U_Papel).
+  # O rules.yml so abre a tela e o endpoint; quem confere o papel da regra pedida e o TravaOtpController.
+  otp_frete_digitacao:
+    - url: "/trava/otp"
+      actions: ["get"]
+    - url: "/trava/regras/permitidas"
+      actions: ["get"]
+
+  libera_inadimplencia_contrato:
+    - url: "/trava/otp"
+      actions: ["get"]
+    - url: "/trava/regras/permitidas"
+      actions: ["get"]
+
+  libera_desconto_contrato:
+    - url: "/trava/otp"
+      actions: ["get"]
+    - url: "/trava/regras/permitidas"
+      actions: ["get"]
+
+  # Financeiro da venda futura: vincular/substituir e devolver adiantamento (ODPI) do contrato.
+  # Os controllers conferem o papel de novo (o GET /contrato-venda-futura/** do vendedor e amplo).
+  vf_adiantamento:
+    - url: "/contrato-venda-futura/**"
+      actions: ["get"]
+    - url: "/down-payment/contrato-venda-futura/*"
+      actions: ["get"]
+    - url: "/contrato-venda-futura/*/adiantamentos/vincular"
+      actions: ["post"]
+    - url: "/contrato-venda-futura/*/adiantamento/*/devolver"
+      actions: ["post"]
+
+  # Devolucao de nota de entrega de venda futura nao apropriada pelo portal (aba Entregas do contrato).
+  # O controller confere o papel e a filial da nota de novo.
+  vf_devolucao_entrega:
+    - url: "/contrato-venda-futura/**"
+      actions: ["get"]
+    - url: "/contrato-venda-futura/*/entregas/*/devolucoes"
+      actions: ["post"]
 
   # Download em lote do DANFE e do XML das NF-e de saida (Financeiro > Notas e XML em lote).
   # Perfil proprio: quem baixa nota de todos os clientes nao precisa ser vendedor nem cobranca.

@@ -16,7 +16,7 @@ import br.andrew.sap.model.enums.Cancelled.tYES as tYES
 @JsonNaming(PropertyNamingStrategies.UpperCamelCaseStrategy::class)
 @JsonIgnoreProperties(ignoreUnknown = true)
 @JsonInclude(JsonInclude.Include.NON_EMPTY)
-class CreditNotes(CardCode: String,
+open class CreditNotes(CardCode: String,
                   @JsonFormat(shape = JsonFormat.Shape.STRING, pattern = "YYY-MM-dd", timezone = "UTC")
                   DocDueDate: String?,
                   DocumentLines: List<DocumentLines> = listOf(),

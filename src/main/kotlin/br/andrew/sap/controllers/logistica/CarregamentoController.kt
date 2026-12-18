@@ -70,6 +70,10 @@ class CarregamentoController(val carregamentoServico: CarregamentoService,
 
     val logger = LoggerFactory.getLogger(CarregamentoController::class.java)
 
+    /** Historico do contrato de venda futura (NOTA_EMITIDA). Opcional so para os testes que montam o controller na mao. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    var historico: br.andrew.sap.services.rastreio.HistoricoContratoService? = null
+
     /*
      * carregamento.copiar-anexo=false: nota e entrega saem sem anexo. O Service Layer copia sozinho o
      * anexo do documento base (pedido/NF de venda futura) e recusa com 131-102 quando nao tem o mount
@@ -437,6 +441,8 @@ class CarregamentoController(val carregamentoServico: CarregamentoService,
             }
             throw e
         }
+
+        historico?.registrarNotasEmitidas(resposta, "Ordem de carregamento $docEntry")
 
         //Notas e entregas gravadas: a ordem fecha aqui, sem depender da tela nem do fechamento dos
         //pedidos. Fechar pedido e arrumacao: um por vez, porque o SAP as vezes ja fechou o pedido todo

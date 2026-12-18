@@ -57,6 +57,13 @@ class ReclassificacaoEntregaVendaFuturaSchedule(
 
     val logger: Logger = LoggerFactory.getLogger(ReclassificacaoEntregaVendaFuturaSchedule::class.java)
 
+    // propriedade (nao construtor) para nao mudar quem monta o schedule a mao nos testes
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    var conciliacaoDevolucao: br.andrew.sap.services.comercial.devolucao.ConciliacaoDevolucaoEntregaService? = null
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    var estornoNotaCancelada: br.andrew.sap.services.comercial.EstornoNotaCanceladaVendaFuturaService? = null
+
     companion object {
         val ZONA_VENCIMENTO: ZoneId = ZoneId.of("America/Porto_Velho")
 
@@ -88,6 +95,12 @@ class ReclassificacaoEntregaVendaFuturaSchedule(
             } catch (e: Exception) {
                 logger.error("Erro ao reclassificar a entrega NF ${invoice.docNum} do contrato [${invoice.U_venda_futura}]", e)
             }
+        }
+        // NF cancelada no SAP deixa o VFET ativo (perna solta no cliente): estorna aqui
+        try {
+            estornoNotaCancelada?.estornarPendentes(filiais)
+        } catch (e: Exception) {
+            logger.error("Erro ao estornar reclassificacoes de notas canceladas", e)
         }
     }
 
@@ -156,6 +169,26 @@ class ReclassificacaoEntregaVendaFuturaSchedule(
         }
     }
 
+    /**
+     * Devolucao de entrega nao apropriada: concilia nota + VFDV(s) x VFET pelos saldos em aberto. Antes
+     * so o VFDV era lancado e a nota ficava com saldo vencido no cliente (contrato 658). Falha aqui nao
+     * reprocessa a devolucao (o VFDV ja existe): fica no log e no diagnostico
+     * GET /diagnostico-venda-futura/devolucoes-entrega-pendentes.
+     */
+    private fun conciliarDevolucaoEntrega(devolucao: Invoice, bases: List<Int>) {
+        bases.distinct().forEach { base ->
+            try {
+                if (estornoService.apropriacoes(listOf(base)).isNotEmpty())
+                    return@forEach
+                val nota = inoviceService.getById(base).tryGetValue<Invoice>()
+                val conciliacao = conciliacaoDevolucao ?: return@forEach
+                conciliacao.conciliar(base, conciliacao.vfetAtivo(nota))
+            } catch (e: Exception) {
+                logger.warn("Devolucao NF ${devolucao.docNum}: nao foi possivel conciliar a entrega $base com a reclassificacao. ${e.message}")
+            }
+        }
+    }
+
     @Scheduled(fixedDelay = 10, timeUnit = TimeUnit.MINUTES)
     fun estorno() {
         val filter = Filter(
@@ -173,7 +206,9 @@ class ReclassificacaoEntregaVendaFuturaSchedule(
                     it.Usage == utilizacaoBaixa ||
                     it.ItemCode == this.itemConciliacaoVendaFutura}
                 ) {
-                    estornoService.estornar(devolucao, estornoService.baseInvoiceEntriesFromDevolucao(devolucao))
+                    val bases = estornoService.baseInvoiceEntriesFromDevolucao(devolucao)
+                    estornoService.estornar(devolucao, bases)
+                    conciliarDevolucaoEntrega(devolucao, bases)
                 }
                 creditnotesservice.update("{ \"U_conciliar_automatico\" : \"0\"}",devolucao.docEntry.toString())
             } catch (e: Exception) {

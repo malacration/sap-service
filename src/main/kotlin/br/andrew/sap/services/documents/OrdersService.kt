@@ -11,6 +11,7 @@ import br.andrew.sap.model.sap.documents.DocumentStatus
 import br.andrew.sap.model.sap.documents.OrderSales
 import br.andrew.sap.model.sap.documents.base.Document
 import br.andrew.sap.model.self.vendafutura.Contrato
+import br.andrew.sap.services.rastreio.TipoCarimbo
 import br.andrew.sap.services.security.AuthService
 import br.andrew.sap.services.abstracts.ClosableEntitiesService
 import br.andrew.sap.services.abstracts.EntitiesService
@@ -25,6 +26,8 @@ import org.springframework.web.client.RestTemplate
 class OrdersService(val sqlQueriesService : SqlQueriesService, env: SapEnvrioment, restTemplate: RestTemplate, authService: AuthService) :
         EntitiesService<Document>(env, restTemplate, authService), ClosableEntitiesService<OrderSales> {
     val logger = LoggerFactory.getLogger(OrdersService::class.java)
+
+    override val carimbo = TipoCarimbo.DOCUMENTO
 
     override fun path(): String {
         return "/b1s/v1/Orders"

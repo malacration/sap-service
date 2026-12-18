@@ -50,7 +50,9 @@ class ApropriacaoVendaFuturaService(
         journalReclassificado: JournalEntry,
         downPayments: List<DownPaymentsToDraw>,
         creditosExtras: List<ReconciliationRow> = listOf(),
-        notaAdicionalMemo: String? = null
+        notaAdicionalMemo: String? = null,
+        // lado do ganho: sobra de centavos sacada alem da nota (SobraAdiantamentoVendaFuturaService)
+        debitosExtras: List<ReconciliationRow> = listOf()
     ): Document {
         if (itemConciliacaoVendaFutura.isBlank() || contaControle.isBlank() || sequenceCode <= 0)
             throw Exception("Configuração de venda-futura (adiantamento-item/conta-controle/sequencia_adiantamento) ausente neste ambiente")
@@ -91,7 +93,7 @@ class ApropriacaoVendaFuturaService(
             .tryGetValue<Document>()
 
         val internalRecon = InternalReconciliationsBuilder(
-            journalReclassificado.getReconciliationRows(DebOrCredt.Debit),
+            journalReclassificado.getReconciliationRows(DebOrCredt.Debit) + debitosExtras,
             apropriado.getReconciliationRows(DebOrCredt.Credt) + creditosExtras,
         ).build()
         try {

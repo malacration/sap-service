@@ -2,14 +2,9 @@ package br.andrew.sap.services.comercial
 import br.andrew.sap.infrastructure.odata.Condicao
 import br.andrew.sap.infrastructure.odata.Filter
 import br.andrew.sap.infrastructure.odata.OData
-import br.andrew.sap.infrastructure.odata.Order
-import br.andrew.sap.infrastructure.odata.OrderBy
 import br.andrew.sap.infrastructure.odata.Parameter
 import br.andrew.sap.model.authentication.User
 import br.andrew.sap.model.sistema.SapEnvrioment
-import br.andrew.sap.model.payment.PaymentDueDates
-import br.andrew.sap.model.sap.documents.DocumentStatus
-import br.andrew.sap.model.sap.documents.base.Document
 import br.andrew.sap.model.self.vendafutura.Contrato
 import br.andrew.sap.model.self.vendafutura.Status
 import br.andrew.sap.services.abstracts.EntitiesService
@@ -20,8 +15,8 @@ import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Service
 import org.springframework.web.client.RestTemplate
-import java.math.BigDecimal
 import java.time.LocalDate
+import br.andrew.sap.services.rastreio.TipoCarimbo
 import br.andrew.sap.services.security.AuthService
 import br.andrew.sap.model.dto.TituloVencidoDto
 
@@ -36,6 +31,8 @@ class ContratoVendaFuturaService(restTemplate: RestTemplate,
 ) : EntitiesService<Contrato>(env,restTemplate, authService) {
 
     val logger = LoggerFactory.getLogger(ContratoVendaFuturaService::class.java)
+
+    override val carimbo = TipoCarimbo.CONTRATO
 
     override fun path(): String {
         return "/b1s/v1/AR_CONTRATO_FUTURO"
@@ -110,6 +107,9 @@ class ContratoVendaFuturaService(restTemplate: RestTemplate,
      * Verifica a inadimplencia somente nos titulos gerados pelo contrato informado. Titulos
      * vencidos de outros contratos ou de outras vendas do mesmo cliente nao bloqueiam a retirada.
      * A carencia de tres dias e a mesma usada pela regra geral de autorizacao de vendas.
+     *
+     * A v2 da view usa o U_vencimento_original do boleto quando existe: a troca liberada por
+     * inadimplencia emite o boleto novo com outro vencimento, mas o atraso original continua valendo.
      */
     fun temTituloVencidoNoContrato(cardCode: String, idContrato: Int): Boolean {
         if (!bloqueioRetiradaInadimplencia || cardCode.isBlank())
@@ -121,7 +121,7 @@ class ContratoVendaFuturaService(restTemplate: RestTemplate,
             Parameter("dataLimite", "'${LocalDate.now().minusDays(3)}'")
         )
         val resultado = sqlQueriesService
-            .execute("cliente-em-atraso-venda-futura.sql", parametros)
+            .execute(VIEW_TITULO_VENCIDO_CONTRATO, parametros)
             ?.tryGetValues<TituloVencidoDto>()
             ?: throw Exception("Não foi possível validar a inadimplência do contrato $idContrato.")
         return resultado.isNotEmpty()
@@ -140,33 +140,6 @@ class ContratoVendaFuturaService(restTemplate: RestTemplate,
             save(contrato).tryGetValue<Contrato>()
     }
 
-    fun adiantamentoComplementarVendaFuturaWithoutSave(contrato: Contrato, valor: BigDecimal): Document {
-        val boletos = adiantamentoService.getByContratoVendaFutura(
-            contrato.DocEntry?: throw Exception("O id do contrato nao pode ser n ullo"),
-            OrderBy(mapOf("DocDueDate" to Order.DESC,"DocEntry" to Order.DESC)))
-        val dataVencimento = boletos.first().calcularDataDeVencimento()
-        return adiantamentoService.adiantamentosVendaFuturaWithoutSave(contrato,PaymentDueDates(valor,dataVencimento.toLocalDate()))
-    }
-
-    fun adiantamentosAhCancelar(contrato: Contrato, resultado: BigDecimal): List<Document> {
-        if(resultado.compareTo(BigDecimal.ZERO) < 0)
-            throw Exception("Forneca o valor do resultado a ser reduzido em modulo")
-        val boletos = adiantamentoService.getByContratoVendaFutura(
-            contrato.DocEntry?: throw Exception("O id do contrato nao pode ser nullo"),
-            OrderBy(mapOf("DocDueDate" to Order.DESC,"DocTotal" to Order.ASC)))
-            .filter { it.DocumentStatus == DocumentStatus.bost_Open }
-        val boletosParaCancelar = mutableListOf<Document>()
-        var valorAcumulado = BigDecimal.ZERO
-        for (boleto in boletos) {
-            boletosParaCancelar.add(boleto)
-            valorAcumulado += BigDecimal(boleto.DocTotal ?: "0")
-            if (valorAcumulado >= resultado) {
-                break
-            }
-        }
-        return boletosParaCancelar
-    }
-
 }
 
 /**
@@ -181,3 +154,6 @@ class ContratoCabecalho(
     val OrderDocNum : String?,
     val Bplname : String?
 )
+
+/** v2: mesmos parametros da v1, mas considera o vencimento original do boleto reemitido pela troca. */
+const val VIEW_TITULO_VENCIDO_CONTRATO = "cliente-em-atraso-venda-futura-v2.sql"

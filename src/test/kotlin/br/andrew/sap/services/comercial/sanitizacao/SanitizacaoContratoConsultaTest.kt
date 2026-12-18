@@ -87,7 +87,7 @@ class SanitizacaoContratoConsultaTest {
 class SanitizacaoContratoControllerTest {
     @Test fun `ambas rotas exigem administrador inclusive acesso direto`() {
         val service = mock<SanitizacaoContratoService>()
-        val controller = SanitizacaoContratoController(service)
+        val controller = SanitizacaoContratoController(service, mock())
         val user = User("1", "Vendedor", UserOriginEnum.SalePerson, "vendedor", bussinesPlace = listOf(1), roles = listOf("vendedor"))
         assertEquals(403, assertThrows(ResponseStatusException::class.java) { controller.previa(user) }.statusCode.value())
         assertEquals(403, assertThrows(ResponseStatusException::class.java) {

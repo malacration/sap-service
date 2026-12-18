@@ -14,6 +14,12 @@ import br.andrew.sap.model.sap.documents.base.Document
 import br.andrew.sap.model.sap.documents.futura.PedidoRetirada
 import br.andrew.sap.model.sap.documents.DocumentTypes
 import br.andrew.sap.model.self.vendafutura.Contrato
+import br.andrew.sap.model.self.vendafutura.DocumentoEvento
+import br.andrew.sap.model.self.vendafutura.TipoEventoContrato
+import br.andrew.sap.model.dto.AutorizacaoPendenteDto
+import br.andrew.sap.services.rastreio.HistoricoContratoService
+import br.andrew.sap.services.rastreio.HistoricoContratoAcesso
+import br.andrew.sap.services.rastreio.EventoContratoDto
 import br.andrew.sap.model.self.vendafutura.Item
 import br.andrew.sap.model.self.vendafutura.PedidoTroca
 import br.andrew.sap.model.self.vendafutura.Status
@@ -24,10 +30,11 @@ import br.andrew.sap.services.comercial.BaixaSpreadVendaFuturaService
 import br.andrew.sap.services.comercial.EntregaPendenteBaixa
 import br.andrew.sap.model.sap.partner.AddresType
 import br.andrew.sap.services.comercial.ContratoVendaFuturaService
+import br.andrew.sap.services.comercial.EmissaoAdiantamentoVendaFuturaService
+import br.andrew.sap.services.comercial.ResultadoEmissaoAdiantamento
 import br.andrew.sap.services.comercial.CondicaoPagamentoContratoService
 import br.andrew.sap.services.comercial.FreteContratoService
 import br.andrew.sap.services.financeiro.InternalReconciliationsService
-import br.andrew.sap.services.financeiro.RecomNum
 import br.andrew.sap.services.comercial.EstornoReclassificacaoVendaFuturaService
 import br.andrew.sap.services.journal.JournalEntriesService
 import br.andrew.sap.services.stock.ItemsService
@@ -45,7 +52,10 @@ import br.andrew.sap.services.pricing.ComissaoService
 import br.andrew.sap.model.impostos.ImpostosDesonerados
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
+import org.springframework.web.server.ResponseStatusException
 import org.springframework.security.core.Authentication
 import org.springframework.web.bind.annotation.*
 import java.math.BigDecimal
@@ -77,6 +87,10 @@ class ContratoVendaFuturaController(
     val impostosDesonerados : ImpostosDesonerados){
     val logger = LoggerFactory.getLogger(ContratoVendaFuturaController::class.java)
 
+    @Autowired lateinit var emissaoAdiantamento: EmissaoAdiantamentoVendaFuturaService
+    @Autowired lateinit var historico: HistoricoContratoService
+    @Autowired lateinit var statusContrato: br.andrew.sap.services.comercial.StatusContratoVendaFuturaService
+
     @GetMapping("")
     fun get(
         auth : Authentication,
@@ -90,6 +104,7 @@ class ContratoVendaFuturaController(
 
         val resultado = service.getContratos(auth, status, idContrato, filial, cliente)?.tryGetNextValues<Contrato>()
         resultado?.let { condicaoPagamentoContratoService.preencheNomeAVista(it.content) }
+        resultado?.content?.forEach { it.semUsuarioPortal() }
         return ResponseEntity.ok(resultado)
     }
 
@@ -107,7 +122,22 @@ class ContratoVendaFuturaController(
     fun get(@PathVariable id : String, auth : Authentication): ResponseEntity<Contrato> {
         if(auth !is User)
             return ResponseEntity.noContent().build()
-        return ResponseEntity.ok(condicaoPagamentoContratoService.preencheNome(service.getByIdComCabecalho(id)))
+        return ResponseEntity.ok(condicaoPagamentoContratoService.preencheNome(service.getByIdComCabecalho(id)).semUsuarioPortal())
+    }
+
+    /**
+     * Historico do contrato (@AR_CF_EVENTO). Admin, ou na filial do contrato: vendedor_admin, papel vf_* ou o
+     * vendedor do contrato (HistoricoContratoAcesso). O login (as vezes o CPF) so aparece para admin.
+     * O GET /{id} continua sem essa conferencia (pendencia anotada no TODO dele).
+     */
+    @GetMapping("/{id}/historico")
+    fun historico(@PathVariable id : Int, auth : Authentication): List<EventoContratoDto> {
+        if (auth !is User)
+            throw ResponseStatusException(HttpStatus.FORBIDDEN, "Você não tem permissão para acessar este recurso.")
+        val contrato = service.getById(id).tryGetValue<Contrato>()
+        if (!HistoricoContratoAcesso.pode(auth, contrato))
+            throw ResponseStatusException(HttpStatus.FORBIDDEN, "Você não tem permissão para ver o histórico deste contrato.")
+        return historico.listar(id).map { EventoContratoDto.de(it, auth.isAdmin()) }
     }
 
     @PostMapping("/nextlink")
@@ -116,25 +146,12 @@ class ContratoVendaFuturaController(
         return ResponseEntity.ok(
             service.next(link).tryGetNextValues<Contrato>()
                 .also { condicaoPagamentoContratoService.preencheNomeAVista(it.content) }
+                .also { it.content.forEach { contrato -> contrato.semUsuarioPortal() } }
         )
     }
 
     @GetMapping("/entregas/{idContrato}")
-    fun entregas(@PathVariable idContrato: Int): List<Document> {
-        val filter = Filter(
-            Predicate("Cancelled", Cancelled.tNO, Condicao.EQUAL),
-            Predicate("U_venda_futura", idContrato, Condicao.EQUAL),
-            Predicate("DownPaymentAmountSC", 0, Condicao.EQUAL))
-        return listOf(creditNotesService,invoiceService)
-            .map { it.getAll(Document::class.java,filter) }
-            .flatMap { it }
-            .filter{ it.DocumentLines.none { it.BaseType == 203}}
-            .onEach { it.preencheDesonerado(impostosDesonerados.ids) }
-            .sortedWith(compareBy(
-                { it.docDate },
-                { it.docObjectCode?.ordinal }
-            ))
-    }
+    fun entregas(@PathVariable idContrato: Int): List<Document> = statusContrato.entregas(idContrato)
 
     @PostMapping("pedido-retirada")
     fun pedidoRetirada(@RequestBody pedidoRetirada : PedidoRetirada, auth : Authentication) : ResponseEntity<Any> {
@@ -155,7 +172,16 @@ class ContratoVendaFuturaController(
         val orderSales = orderService.getById(contrato.U_orderDocEntry).tryGetValue<OrderSales>()
         val cotacao = pedidoRetirada.parse(contrato,utilizacaoEntregaVendaFutura,vencimento,orderSales,numerosBoletos,
             entregasFaturadas(contrato.DocEntry!!), enderecoValidado)
-        return cotacaoController.saveForAngular(cotacao,auth)
+        return cotacaoController.saveForAngular(cotacao,auth).also { resposta ->
+            val corpo = resposta.body
+            if (corpo is Document)
+                historico.registrar(contrato.DocEntry, TipoEventoContrato.RETIRADA_SOLICITADA,
+                    DocumentoEvento("OQUT", corpo.docEntry, corpo.docNum?.toIntOrNull()), valor = BigDecimal.valueOf(corpo.total()),
+                    detalhe = "Cotacao de retirada ${corpo.docNum}")
+            else if (corpo is AutorizacaoPendenteDto)
+                historico.registrar(contrato.DocEntry, TipoEventoContrato.RETIRADA_SOLICITADA,
+                    detalhe = "Retirada retida para autorizacao ${corpo.autorizacaoId} (${corpo.motivo})")
+        }
     }
 
     /**
@@ -189,28 +215,15 @@ class ContratoVendaFuturaController(
         val boletosEmAberto = adiantamentoService.getByContratoVendaFutura(docEntryVendaFutura)
             .filter { it.DocumentStatus == DocumentStatus.bost_Open }
         if(boletosEmAberto.size > 0)
-            throw Exception("Existe boletos em abertos")
+            throw Exception("Existem adiantamentos em aberto")
 
         val adiantamentosPagos = adiantamentoService.adiantamentosAbertos(contrato.U_cardCode,docEntryVendaFutura)
         if(adiantamentosPagos.size > 0)
             throw Exception("Existe adiantamento pagos e não utilizado")
 
         service.update("{\"U_status\": \"cancelado\"}",docEntryVendaFutura.toString())
-    }
-
-
-    @GetMapping("/devolver/{docEntry}")
-    fun devolver(@PathVariable docEntry : Int): List<RecomNum> {
-        val recomNums = internalReconciliationsService.reconciliacaoByDocument(docEntry,13)
-
-        if(recomNums.isEmpty())
-            throw Exception("Nao existe conciliacao para o documento, proceda com a devolucao no SAP! [$docEntry]")
-        if(recomNums.size != 1)
-            throw Exception("Nao pode existir mais de uma reconciliacao para esse documento! [$docEntry]")
-        invoiceService.update("{ \"U_conciliar_automatico\" : \"0\", \"U_vf_estornada\" : \"1\"}",docEntry.toString())
-        internalReconciliationsService
-            .serviceCancel("{ \"InternalReconciliationParams\": { \"ReconNum\": \"${recomNums.first().ReconNum}\"} }")
-        return recomNums
+        historico.registrar(docEntryVendaFutura, TipoEventoContrato.CANCELADO,
+            detalhe = "Situacao anterior: ${contrato.U_status}")
     }
 
     data class BaixaComSpreadRequest(val spread: Double)
@@ -245,7 +258,12 @@ class ContratoVendaFuturaController(
     fun baixarComSpread(@PathVariable docEntry : Int, @RequestBody body : BaixaComSpreadRequest, auth : Authentication): BaixaSpreadResultado {
         exigirAdmin(auth)
         val spread = BigDecimal.valueOf(body.spread).setScale(2, RoundingMode.HALF_UP)
-        return baixaSpreadService.baixarComSpread(docEntry, spread, auth.name)
+        return baixaSpreadService.baixarComSpread(docEntry, spread, auth.name).also {
+            historico.registrar(it.ContratoDocEntry, TipoEventoContrato.SOBRA_BAIXADA,
+                DocumentoEvento("OINV", docEntry, it.NotaDocNum?.toIntOrNull()), valor = it.Diferenca,
+                detalhe = "Baixa manual com spread de R$ $spread" + (it.JdtNumAjuste?.let { jdt -> "; ajuste no lancamento $jdt" } ?: ""),
+                chave = "SPREAD-OINV-$docEntry")
+        }
     }
 
     /**
@@ -420,13 +438,21 @@ class ContratoVendaFuturaController(
         // idempotentes (setam o mesmo valor). U_vf_estornada só é setado aqui, no fim.
         creditNotesService.update("{\"U_conciliar_automatico\": \"0\"}", devolucao.docEntry.toString())
         invoiceService.update("{\"U_vf_estornada\": \"1\"}", notaSaida.docEntry.toString())
+        historico.registrar(contrato.DocEntry, TipoEventoContrato.DEVOLUCAO_VINCULADA,
+            DocumentoEvento("ORIN", devolucao.docEntry, devolucao.docNum?.toIntOrNull()), valor = totalDev,
+            detalhe = "Devolucao ${devolucao.docNum} da nota ${notaSaida.docNum}; estorno no lancamento ${vfdv.JdtNum}")
+        // A ORIN feita no SAP costuma ser mais antiga que a ultima alteracao do contrato, e o schedule
+        // (contratos-para-reabrir.sql) so olha devolucao posterior a ela: sem isto o contrato ficava concluido.
+        try {
+            statusContrato.reabrirSeEntregaDesfeita(docEntryContrato, motivo = "devolucao ${devolucao.docNum} vinculada")
+        } catch (e: Exception) {
+            logger.warn("Contrato {}: status nao revisado apos vincular a devolucao {}", docEntryContrato, devolucao.docNum, e)
+        }
     }
 
     @GetMapping("/emitir-boletos/{docEntry}")
-    fun emitirBoleto(@PathVariable docEntry : Int){
-        val contrato = service.getById(docEntry).tryGetValue<Contrato>()
-        adiantamentoService.createAdiantamentoBycontrato(contrato,1)
-    }
+    fun emitirBoleto(@PathVariable docEntry : Int): ResultadoEmissaoAdiantamento =
+        emissaoAdiantamento.emitir(docEntry)
 
     /**
      * A retirada pode sair para outro endereco do cliente, desde que caia na MESMA regiao de
@@ -485,7 +511,7 @@ class ContratoVendaFuturaController(
             mapOf("U_Localidade" to localidade,
                   "U_RegiaoCode" to freteContratoService.regiaoVigente(contrato.U_filial).Code),
             docEntry.toString())
-        return service.getById(docEntry).tryGetValue()
+        return service.getById(docEntry).tryGetValue<Contrato>().semUsuarioPortal()
     }
 
     /**
@@ -494,76 +520,8 @@ class ContratoVendaFuturaController(
      */
     @PostMapping("{docEntry}/condicao-pagamento/sanitizar")
     fun sanitizaCondicaoPagamento(@PathVariable docEntry : Int): Contrato {
-        return condicaoPagamentoContratoService.let { it.preencheNome(it.sanitiza(docEntry)) }
+        return condicaoPagamentoContratoService.let { it.preencheNome(it.sanitiza(docEntry)) }.semUsuarioPortal()
     }
 
-    @PostMapping("troca")
-    fun troca(@RequestBody pedidoTroca : PedidoTroca, auth : Authentication): List<BatchResponse> {
-        val bathcList = BatchList()
-        val contrato = service
-            .getById(pedidoTroca.docEntry)
-            .tryGetValue<Contrato>()
-
-        val entregas = this.pedidoService.getByContrato(contrato)
-        if(entregas.size > 0)
-            throw Exception("Existe entregas programadas para esse contrato, cancele elas para realizar a troca!")
-
-        garanteLocalidadeDoFrete(contrato)
-
-        //Produto novo tem que vir com o desconto/juros da condicao do pedido original. Contrato
-        //legado sem a condicao e recusado aqui - o front sanitiza ao abrir a troca.
-        condicaoPagamentoContratoService.validaPrecosDaTroca(contrato, pedidoTroca)
-
-        val resultado = contrato.troca(pedidoTroca,itemService,comissaoService,freteContratoService)
-        bathcList.add(BatchMethod.PUT,contrato,service)
-
-        if(resultado.compareTo(BigDecimal.ZERO) > 0.0){
-            val adiantamento = service.adiantamentoComplementarVendaFuturaWithoutSave(contrato,resultado)
-            bathcList.add(BatchMethod.POST,adiantamento,adiantamentoService)
-        }else if(resultado.compareTo(BigDecimal.ZERO) < 0.0){
-            val resultadoModulo = resultado.multiply(BigDecimal(-1))
-            val adiantamentoCancelar = service.adiantamentosAhCancelar(contrato,resultadoModulo)
-            val valorResidual = adiantamentoCancelar.sumOf { BigDecimal(it.total()) }.minus(resultadoModulo)
-            if(valorResidual.compareTo(BigDecimal.ZERO) < 0)
-                throw Exception("Erro na Troca de Produto: Valor insuficiente nos boletos pendentes para ajustar o pagamento.")
-
-            adiantamentoCancelar.forEach {
-                bathcList.add(BatchMethod.PATCH, DownPaymentUnsetVendaFutura(it),adiantamentoService)
-                bathcList.add(BatchMethod.POST,adiantamentoService.devolucaoAdiantamentoVendaFutura(it),creditNoteService)
-            }
-
-            if(valorResidual.compareTo(BigDecimal.ZERO) > 0){
-                val dataVencimento = adiantamentoCancelar.map { it.calcularDataDeVencimento() }.minBy { it }
-                val adiantamentoComplementar = adiantamentoService.adiantamentosVendaFuturaWithoutSave(contrato,
-                    PaymentDueDates(valorResidual,dataVencimento.toLocalDate())
-                )
-                bathcList.add(BatchMethod.POST,adiantamentoComplementar,adiantamentoService)
-            }
-        }
-        logger.info("Enviando ao sap o pedido de troca para o contrato ${contrato.getId()}")
-        return batchService.run(bathcList)
-    }
-
-    /**
-     * A troca recalcula o frete, e sem localidade nao ha destino para resolver a regiao.
-     *
-     * Contrato sem frete (U_valorFrete zero) nao trava: ele continua sem frete depois da troca.
-     * Contrato com frete e sem localidade nasceu assim porque o schedule engole a falha ao
-     * resolver o destino; aqui ele e resolvido do mesmo jeito (endereco de entrega do pedido
-     * original) e vai gravado pelo PUT do contrato no batch da troca.
-     */
-    fun garanteLocalidadeDoFrete(contrato: Contrato) {
-        if(contrato.U_valorFrete == 0.0 || contrato.U_Localidade != null)
-            return
-        try {
-            val pedido = orderService.getById(contrato.U_orderDocEntry).tryGetValue<OrderSales>()
-            val localidade = freteContratoService.localidadeDoEndereco(
-                contrato.U_cardCode, pedido.shipToCode, AddresType.bo_ShipTo)
-            contrato.U_RegiaoCode = freteContratoService.regiaoVigente(contrato.U_filial).Code
-            contrato.U_Localidade = localidade
-        } catch (e: Exception) {
-            throw Exception("O contrato ${contrato.DocEntry} nao possui localidade de entrega e nao foi " +
-                "possivel resolve-la pelo pedido ${contrato.U_orderDocEntry}: ${e.message}")
-        }
-    }
+    // A troca (POST troca e troca/previa) mora no TrocaContratoController / TrocaContratoService.
 }
