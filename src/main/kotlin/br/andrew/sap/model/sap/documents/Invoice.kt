@@ -28,6 +28,13 @@ class Invoice(CardCode: String,
     //TODO não achei onde fica esse propriedade
     var header : String? = null
 
+    /**
+     * Operacao do portal que gravou o documento (UDF de DevolucaoEntregaConfiguration, em OINV e ORIN):
+     * a devolucao de entrega (ORIN) e a reapropriacao do saldo da nota (OINV). A nova tentativa da mesma
+     * operacao acha o documento por aqui, e o schedule estorno() deixa a devolucao do portal em paz.
+     */
+    var U_operacao_portal: String? = null
+
     override fun toString(): String {
         return "OrderSales(CardCode='$CardCode', Branch='${getBPL_IDAssignedToInvoice()}', docEntry=$docEntry, docNum=$docNum, pedido_forca=$u_id_pedido_forca)"
     }

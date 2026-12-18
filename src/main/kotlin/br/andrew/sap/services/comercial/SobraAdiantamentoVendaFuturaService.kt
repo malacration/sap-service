@@ -114,7 +114,12 @@ class SobraAdiantamentoVendaFuturaService(
         return sobras.map { SobraAdiantamento(it.docEntry, it.docNum, it.adiantamentoDisponivel()) }
     }
 
-    private fun toleranciaPara(invoice: Invoice): BigDecimal {
+    /**
+     * Tolerancia de sobra para a apropriacao desta entrega: a configurada so quando ha conta de ganho e
+     * nenhuma outra entrega do contrato pode usar o saldo; 0 em qualquer duvida. Publica para a
+     * reapropriacao do saldo da devolucao seguir a mesma regra do schedule.
+     */
+    fun toleranciaPara(invoice: Invoice): BigDecimal {
         if (tolerancia.signum() == 0 || contaGanhoSpread.isBlank() || contaControle.isBlank())
             return BigDecimal.ZERO
         val contrato = invoice.U_venda_futura ?: return BigDecimal.ZERO
@@ -134,6 +139,34 @@ class SobraAdiantamentoVendaFuturaService(
         ).rows
 
     /**
+     * Lancamento de ganho da sobra (ainda nao gravado): debito na conta controle do cliente, credito na
+     * conta de ganho, Ref1 = nota. [memo] comeca sempre com "Sobra adt NF " (a devolucao do portal
+     * reconhece o lancamento por esse prefixo).
+     */
+    fun montarGanho(invoice: Invoice, sobra: BigDecimal, memo: String = memoGanho(invoice)): JournalEntry {
+        require(memo.startsWith("Sobra adt NF ")) { "Memo do ganho da sobra fora do padrao" }
+        val filial = invoice.getBPL_IDAssignedToInvoice().toIntOrNull()
+            ?: throw Exception("Nota ${invoice.docNum} sem filial")
+        val cc = invoice.DocumentLines.firstOrNull { !it.CostingCode.isNullOrBlank() && !it.CostingCode2.isNullOrBlank() }
+            ?: throw Exception("Nota ${invoice.docNum} sem centro de custo nas linhas; nao e possivel lancar o ganho da sobra")
+        if (contaGanhoSpread.isBlank() || contaControle.isBlank())
+            throw Exception("Conta de ganho de spread ou conta controle de venda futura nao configurada")
+        return JournalEntry(
+            listOf(
+                JournalEntryLines(contaControle, sobra.toDouble(), 0.0, filial, cc.CostingCode, cc.CostingCode2)
+                    .also { it.ShortName = invoice.CardCode },
+                JournalEntryLines(contaGanhoSpread, 0.0, sobra.toDouble(), filial, cc.CostingCode, cc.CostingCode2),
+            ),
+            memo
+        ).also {
+            it.TransactionCode = TransactionCodeTypes.AROU.toString()
+            it.Reference = invoice.docNum
+        }
+    }
+
+    fun memoGanho(invoice: Invoice) = "Sobra adt NF ${invoice.docNum} Cont ${invoice.U_venda_futura}"
+
+    /**
      * Debito na conta controle do cliente (entra na reconciliacao com a VFET) e credito na conta de
      * ganho. Recupera o lancamento de uma tentativa anterior (mesma referencia, memo e filial), como
      * a baixa com spread faz com o de perda; valor diferente para a operacao.
@@ -141,9 +174,7 @@ class SobraAdiantamentoVendaFuturaService(
     private fun lancarGanho(invoice: Invoice, sobra: BigDecimal): JournalEntry {
         val filial = invoice.getBPL_IDAssignedToInvoice().toIntOrNull()
             ?: throw Exception("Nota ${invoice.docNum} sem filial")
-        val cc = invoice.DocumentLines.firstOrNull { !it.CostingCode.isNullOrBlank() && !it.CostingCode2.isNullOrBlank() }
-            ?: throw Exception("Nota ${invoice.docNum} sem centro de custo nas linhas; nao e possivel lancar o ganho da sobra")
-        val memo = "Sobra adt NF ${invoice.docNum} Cont ${invoice.U_venda_futura}"
+        val memo = memoGanho(invoice)
 
         val anterior = journalEntriesService.getAll(
             JournalEntry::class.java,
@@ -155,17 +186,7 @@ class SobraAdiantamentoVendaFuturaService(
         if (anterior.size > 1)
             throw Exception("Mais de um lancamento de ganho de sobra para a nota ${invoice.docNum}; confira manualmente")
 
-        val ganho = anterior.firstOrNull() ?: journalEntriesService.save(JournalEntry(
-            listOf(
-                JournalEntryLines(contaControle, sobra.toDouble(), 0.0, filial, cc.CostingCode, cc.CostingCode2)
-                    .also { it.ShortName = invoice.CardCode },
-                JournalEntryLines(contaGanhoSpread, 0.0, sobra.toDouble(), filial, cc.CostingCode, cc.CostingCode2),
-            ),
-            memo
-        ).also {
-            it.TransactionCode = TransactionCodeTypes.AROU.toString()
-            it.Reference = invoice.docNum
-        }).tryGetValue<JournalEntry>()
+        val ganho = anterior.firstOrNull() ?: journalEntriesService.save(montarGanho(invoice, sobra, memo)).tryGetValue<JournalEntry>()
 
         val lancado = ganho.getReconciliationRows(DebOrCredt.Debit).sumOf { it.reconcileAmount() }
         if (BigDecimal.valueOf(lancado).compareTo(sobra) != 0)

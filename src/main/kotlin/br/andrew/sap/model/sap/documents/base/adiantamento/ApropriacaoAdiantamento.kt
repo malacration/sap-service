@@ -25,11 +25,16 @@ class ApropriacaoResultado(
 class ApropriacaoAdiantamento(
     val invoice : Invoice,
     val adiantamentos : List<DownPayment>,
-    val toleranciaSobra : BigDecimal = BigDecimal.ZERO
+    val toleranciaSobra : BigDecimal = BigDecimal.ZERO,
+    /**
+     * Quanto apropriar; padrao o total da nota. A devolucao pelo portal reapropria so o saldo que fica
+     * na nota (total - devolucoes).
+     */
+    val valorNecessario : BigDecimal = BigDecimal(invoice.DocTotal ?: "0"),
 ){
 
     fun calcular() : ApropriacaoResultado {
-        var totalNecessario = BigDecimal(invoice.DocTotal ?: "0")
+        var totalNecessario = valorNecessario
         var resultado = mutableListOf<DownPaymentsToDraw>()
         val disponiveis = adiantamentos.filter { it.adiantamentoDisponivel().compareTo(BigDecimal.ZERO) > 0}
         disponiveis.forEach { adiantamento ->

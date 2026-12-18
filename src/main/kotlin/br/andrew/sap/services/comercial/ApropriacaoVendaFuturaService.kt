@@ -67,26 +67,7 @@ class ApropriacaoVendaFuturaService(
                     "(${existentes.joinToString { it.DocNum }}). O lancamento ${journalReclassificado.JdtNum} nao sera apropriado de novo."
             )
 
-        val invoiceApropiacao = Invoice(
-            invoice.CardCode, null,
-            listOf(Product(itemConciliacaoVendaFutura, "1",
-                "0",
-                usage).also {
-                it.U_preco_base = 1.0
-            }),
-            invoice.getBPL_IDAssignedToInvoice()
-        ).also {
-            it.downPaymentsToDraw = downPayments
-            it.U_venda_futura = invoice.U_venda_futura
-            it.controlAccount = contaControle
-            it.SequenceCode = sequenceCode
-            it.salesPersonCode = invoice.salesPersonCode
-            it.journalMemo = "Apropriacao adt Com LC ${journalReclassificado.JdtNum} da entrega. NF ${invoice.docNum} | Cont ${invoice.U_venda_futura}" +
-                (notaAdicionalMemo?.let { " | $it" } ?: "")
-            it.U_TX_DocEntryRef = invoice.docEntry
-            it.paymentGroupCode = -1
-            //TODO coloocar a referencia da nf de forma estruturada.
-        }
+        val invoiceApropiacao = montarApropriacao(invoice, journalReclassificado.JdtNum, downPayments, notaAdicionalMemo)
 
         val apropriado = invoiceService
             .save(invoiceApropiacao)
@@ -117,6 +98,43 @@ class ApropriacaoVendaFuturaService(
             throw Exception("Não foi possivel realizar a reconciliação, fazendo o cancelamento da apropriação do adiantamento", e)
         }
         return apropriado
+    }
+
+    /**
+     * Nota de apropriacao (item de adiantamento a preco 0, saca [downPayments]) contra a entrega [invoice].
+     * [operacaoPortal]: a reapropriacao do saldo feita por uma devolucao do portal grava a operacao, para a
+     * nova tentativa achar a apropriacao em vez de fazer outra.
+     */
+    fun montarApropriacao(
+        invoice: Invoice,
+        lancamentoReclassificacao: Int?,
+        downPayments: List<DownPaymentsToDraw>,
+        notaAdicionalMemo: String? = null,
+        operacaoPortal: String? = null,
+    ): Invoice {
+        if (itemConciliacaoVendaFutura.isBlank() || contaControle.isBlank() || sequenceCode <= 0)
+            throw Exception("Configuração de venda-futura (adiantamento-item/conta-controle/sequencia_adiantamento) ausente neste ambiente")
+        return Invoice(
+            invoice.CardCode, null,
+            listOf(Product(itemConciliacaoVendaFutura, "1",
+                "0",
+                usage).also {
+                it.U_preco_base = 1.0
+            }),
+            invoice.getBPL_IDAssignedToInvoice()
+        ).also {
+            it.downPaymentsToDraw = downPayments
+            it.U_venda_futura = invoice.U_venda_futura
+            it.controlAccount = contaControle
+            it.SequenceCode = sequenceCode
+            it.salesPersonCode = invoice.salesPersonCode
+            it.journalMemo = "Apropriacao adt Com LC $lancamentoReclassificacao da entrega. NF ${invoice.docNum} | Cont ${invoice.U_venda_futura}" +
+                (notaAdicionalMemo?.let { " | $it" } ?: "")
+            it.U_TX_DocEntryRef = invoice.docEntry
+            it.paymentGroupCode = -1
+            it.U_operacao_portal = operacaoPortal
+            //TODO coloocar a referencia da nf de forma estruturada.
+        }
     }
 
     fun apropriacoesAtivas(invoice: Invoice): List<ApropriacaoAtiva> {
