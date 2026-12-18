@@ -28,8 +28,8 @@ class LiberacaoContratoServiceTest {
         it.clock = Clock.fixed(agora, ZoneOffset.UTC)
     }
     private val janela = otp.janelaAtual(agora.epochSecond)
-    private val liberador = Solicitante("L1", "Liberador")
-    private val vendedor = Solicitante("V1", "Vendedor")
+    private val liberador = Solicitante("L1", "Liberador", login = "login.liberador")
+    private val vendedor = Solicitante("V1", "Vendedor", login = "login.vendedor")
 
     private fun codigo(regra: RegraLiberacaoContrato, contrato: Int, j: Long = janela,
                        limite: Double? = if (regra == RegraLiberacaoContrato.DESCONTO_CONTRATO) 10.0 else null,
@@ -178,7 +178,9 @@ class LiberacaoContratoServiceTest {
         val usada = linhas.getValue("LIBERACAO_USADA")
         assertEquals(658, usada.U_Contrato)
         assertTrue(usada.U_Detalhe!!.contains("FRETE_TROCA") &&
-            usada.U_Detalhe!!.contains("Usuário do portal") && usada.U_Detalhe!!.contains("frete 7,20"), usada.U_Detalhe)
+            usada.U_Detalhe!!.contains("solicitada por Vendedor") && usada.U_Detalhe!!.contains("liberada por Liberador") &&
+            usada.U_Detalhe!!.contains("frete 7,20"), usada.U_Detalhe)
+        assertTrue(usada.U_Detalhe!!.startsWith(br.andrew.sap.services.rastreio.HistoricoContratoService.DETALHE_LIBERACAO_NOMES_SEGUROS))
         assertTrue(linhas.getValue("DESCONTO_LIBERADO").U_Detalhe!!.contains("teto 10.0%"))
         // nada derivado do nonce vai para o SAP
         historico.linhas().forEach { linha -> listOf(frete, desconto).forEach { assertFalse(linha.Code.contains(it.take(10))) } }

@@ -72,8 +72,8 @@ class LiberacaoContratoController(
         /** Mesmo id que amarra o nonce na emissao e no uso (troca). */
         fun solicitante(auth: Authentication): Solicitante {
             val user = auth as? User
-            return if (user != null) Solicitante(user.id, user._name, user.origin.name)
-            else Solicitante(auth.name ?: "anonimo", auth.name ?: "anonimo")
+            return if (user != null) Solicitante(user.id, user._name, user.origin.name, user.userName)
+            else Solicitante(auth.name ?: "anonimo", auth.name ?: "anonimo", login = auth.name)
         }
     }
 }

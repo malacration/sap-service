@@ -48,7 +48,7 @@ class LiberacaoContratoControllerTest {
         controller.solicitar(658, SolicitacaoLiberacaoDto("FRETE_TROCA"), usuario("7", "vendedor"))
         controller.solicitar(658, SolicitacaoLiberacaoDto("FRETE_TROCA"), usuario("3", "vendedor_admin"))
         verify(liberacao).solicitar(eq(658), anyOrNull(), eq("FRETE_TROCA"), anyOrNull(),
-            eq(br.andrew.sap.services.security.liberacao.Solicitante("7", "Fulano", "SalePerson")))
+            eq(br.andrew.sap.services.security.liberacao.Solicitante("7", "Fulano", "SalePerson", "f")))
         assertEquals("SalePerson:7", LiberacaoContratoController.solicitante(usuario("7")).chave)
     }
 }

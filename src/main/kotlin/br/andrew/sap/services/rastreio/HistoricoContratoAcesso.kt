@@ -62,11 +62,16 @@ data class EventoContratoDto(
             valor = evento.U_Valor,
             freteAntes = evento.U_FreteAntes,
             freteDepois = evento.U_FreteDepois,
-            // Legacy release details may contain either person's login; that identity is unavailable
-            // here, so no partial text filter can reliably remove it.
-            detalhe = evento.U_Detalhe.takeIf { admin || evento.U_Tipo !in setOf(
-                TipoEventoContrato.LIBERACAO_USADA.name, TipoEventoContrato.DESCONTO_LIBERADO.name,
-                TipoEventoContrato.LIBERACAO_CANCELADA.name) },
+            // Only details written with verified display names are exposed to non-admins. Legacy free-form
+            // release details can contain logins, so they remain hidden without suppressing new audit data.
+            detalhe = when {
+                admin -> evento.U_Detalhe?.removePrefix(HistoricoContratoService.DETALHE_LIBERACAO_NOMES_SEGUROS)
+                evento.U_Tipo in setOf(TipoEventoContrato.LIBERACAO_USADA.name, TipoEventoContrato.DESCONTO_LIBERADO.name,
+                    TipoEventoContrato.LIBERACAO_CANCELADA.name) -> evento.U_Detalhe
+                    ?.takeIf { it.startsWith(HistoricoContratoService.DETALHE_LIBERACAO_NOMES_SEGUROS) }
+                    ?.removePrefix(HistoricoContratoService.DETALHE_LIBERACAO_NOMES_SEGUROS)
+                else -> evento.U_Detalhe
+            },
         )
     }
 }

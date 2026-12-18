@@ -285,6 +285,21 @@ class HistoricoContratoAcessoTest {
     }
 
     @Test
+    fun `detalhe de liberacao com nomes verificados e visivel para admin e nao admin`() {
+        val texto = HistoricoContratoService.DETALHE_LIBERACAO_NOMES_SEGUROS +
+            "Regra FRETE_TROCA; solicitada por Vendedora Real; liberada por Aprovador Real"
+        val evento = EventoContrato(Code = "x", Name = "LIBERACAO_USADA", U_Contrato = 7,
+            U_Tipo = "LIBERACAO_USADA", U_Nome = "Vendedora Real", U_Usuario = "12345678900", U_Detalhe = texto)
+        val admin = EventoContratoDto.de(evento, admin = true)
+        val naoAdmin = EventoContratoDto.de(evento, admin = false)
+        assertTrue(admin.detalhe!!.contains("Regra FRETE_TROCA") && admin.detalhe.contains("Vendedora Real") &&
+            admin.detalhe.contains("Aprovador Real"))
+        assertEquals("Regra FRETE_TROCA; solicitada por Vendedora Real; liberada por Aprovador Real", naoAdmin.detalhe)
+        assertNull(naoAdmin.usuario)
+        assertFalse(naoAdmin.detalhe!!.contains("12345678900"))
+    }
+
+    @Test
     fun `codes longos diferem nos ultimos digitos do documento`() {
         val tipo = TipoEventoContrato.ADIANTAMENTO_SUBSTITUIDO
         fun codigo(id: Int) = HistoricoContratoService.codigo(tipo, DocumentoEvento("ODPI", id), null, Int.MAX_VALUE)

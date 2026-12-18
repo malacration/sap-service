@@ -85,7 +85,7 @@ class TrocaContratoServiceTest {
         DescontoTrocaService(LimiteDescontoService(comissaoService, prazos)), registroDesconto, originais).also {
         it.clock = Clock.fixed(Instant.parse("2026-12-16T15:00:00Z"), ZoneId.of("America/Porto_Velho"))
     }
-    private val vendedor = Solicitante("V1", "Vendedor")
+    private val vendedor = Solicitante("V1", "Vendedor", login = "login.vendedor")
 
     init {
         whenever(originais.consultar(any())).thenAnswer { call ->
@@ -135,7 +135,7 @@ class TrocaContratoServiceTest {
     private fun nonce(regra: RegraLiberacaoContrato, vencimento: LocalDate? = null, frete: String = "1.00",
                       limite: Double = 20.0): String {
         val janela = otp.janelaAtual()
-        liberacao.registrarEmissao(regra, 658, janela, Solicitante("L", "Liberador"),
+        liberacao.registrarEmissao(regra, 658, janela, Solicitante("L", "Liberador", login = "login.liberador"),
             limite = limite.takeIf { regra == RegraLiberacaoContrato.DESCONTO_CONTRATO }, vencimento = vencimento,
             frete = BigDecimal(frete).takeIf { regra == RegraLiberacaoContrato.FRETE_TROCA })
         return liberacao.trocarCodigo(658, regra.name, otp.gerar(regra.name, janela, "658"), vendedor).nonce

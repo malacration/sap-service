@@ -19,6 +19,8 @@ data class EmissaoOtp(
     val frete: java.math.BigDecimal? = null,
     /** Origem + id de quem gerou (Solicitante.chave): impede o proprio liberador de usar o codigo. */
     val geradoPorChave: String? = null,
+    /** Login only for checking the display name; never copied to history. */
+    val geradoPorLogin: String? = null,
 )
 
 /** O que um nonce libera. Imutavel depois de emitido. */
@@ -34,6 +36,11 @@ data class Liberacao(
     val limite: Double? = null,
     val vencimento: String? = null,
     val frete: java.math.BigDecimal? = null,
+    /** Verified display names are retained with the nonce so the audit event does not depend on request context. */
+    val usuarioNome: String? = null,
+    val usuarioLogin: String? = null,
+    val geradoPorChave: String? = null,
+    val geradoPorLogin: String? = null,
 ) {
     fun regraEnum(): RegraLiberacaoContrato = RegraLiberacaoContrato.exigir(regra)
 }

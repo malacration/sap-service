@@ -185,6 +185,8 @@ class HistoricoContratoService(private val eventos: EventoContratoService) {
     )
 
     companion object {
+        /** New release details only expose identities after both names have been checked as display names. */
+        const val DETALHE_LIBERACAO_NOMES_SEGUROS = "[portal-display-names-v1] "
         private val leitor = JacksonMappers.kotlin()
         val SISTEMA = IdentidadePortal(nome = "Sistema", usuario = "sistema")
         private val HORA = DateTimeFormatter.ofPattern("HH:mm:ss")
