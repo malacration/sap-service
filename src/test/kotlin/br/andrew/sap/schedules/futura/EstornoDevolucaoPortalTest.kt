@@ -8,6 +8,7 @@ import br.andrew.sap.services.comercial.EstornoReclassificacaoVendaFuturaService
 import br.andrew.sap.services.documents.CreditNotesService
 import org.junit.jupiter.api.Test
 import org.mockito.kotlin.any
+import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
@@ -32,10 +33,18 @@ class EstornoDevolucaoPortalTest {
         it.BaseType = 13; it.BaseEntry = 273730; it.BaseLine = 0
     }), "11").also { it.docEntry = 326673; it.docNum = "3177"; it.U_venda_futura = 627; it.U_operacao_portal = operacao }
 
-    private fun noSap(d: Invoice) {
-        val json = OData().mapper.writeValueAsString(listOf(d))
-        org.mockito.kotlin.whenever(creditNotes.get(any<Filter>())).doReturn(OData(linkedMapOf("value" to json)))
+    private fun noSap(vararg paginas: List<Invoice>) {
+        val odatas = paginas.mapIndexed { i, pagina ->
+            OData(linkedMapOf<String, Any?>("value" to OData().mapper.writeValueAsString(pagina)).also {
+                if (i < paginas.size - 1) it["odata.nextLink"] = "CreditNotes?\$skip=${(i + 1) * 20}"
+            })
+        }
+        org.mockito.kotlin.whenever(creditNotes.get(any<Filter>())).doReturn(odatas.first())
+        org.mockito.kotlin.whenever(creditNotes.getAllNextBy(any(), eq(Invoice::class.java)))
+            .doAnswer { odatas.flatMap { it.tryGetValues(Invoice::class.java) } }
     }
+
+    private fun noSap(d: Invoice) = noSap(listOf(d))
 
     @Test
     fun `devolucao do portal fica com a operacao`() {
@@ -50,5 +59,15 @@ class EstornoDevolucaoPortalTest {
         noSap(devolucao(null))
         schedule.estorno()
         verify(creditNotes).update(eq("{ \"U_conciliar_automatico\" : \"0\"}"), eq("326673"))
+    }
+
+    @Test
+    fun `uma pagina cheia de devolucoes do portal nao segura a devolucao manual seguinte`() {
+        val portal = (1..20).map { i -> devolucao("devolucao-entrega:273730:chave-$i").also { it.docEntry = 1000 + i } }
+        noSap(portal, listOf(devolucao(null)))
+        schedule.estorno()
+        verify(creditNotes).getAllNextBy(any(), eq(Invoice::class.java))
+        verify(creditNotes).update(eq("{ \"U_conciliar_automatico\" : \"0\"}"), eq("326673"))
+        verify(creditNotes, org.mockito.kotlin.times(1)).update(any<String>(), any<String>())
     }
 }
