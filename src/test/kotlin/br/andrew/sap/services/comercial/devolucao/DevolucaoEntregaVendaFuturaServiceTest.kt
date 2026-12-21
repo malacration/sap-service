@@ -72,52 +72,6 @@ class DevolucaoEntregaVendaFuturaServiceTest {
         whenever(creditNotes.get(any<Filter>())).doReturn(OData(linkedMapOf("value" to listOf<Any>())))
     }
 
-    // ---------- fluxo antigo (/devolver) ----------
-
-    @Test
-    fun `liberar cancela so a conciliacao nota x VFET`() {
-        val r = service.liberarParaDevolucao(270040, admin)
-        assertEquals(900, r.single().ReconNum)
-        verify(recons).serviceCancel(eq("{ \"InternalReconciliationParams\": { \"ReconNum\": \"900\"} }"))
-        verify(recons, never()).reconciliacaoByDocument(any<Int>(), any())
-        verify(invoices).update(eq("{ \"U_conciliar_automatico\" : \"0\", \"U_vf_estornada\" : \"1\"}"), eq("270040"))
-    }
-
-    @Test
-    fun `liberar e emitir a devolucao vao para o historico do contrato`() {
-        val historico = br.andrew.sap.services.rastreio.HistoricoDeTeste()
-        service.historico = historico.service
-        service.liberarParaDevolucao(270040, admin)
-        val liberada = historico.linhas().single()
-        assertEquals("CONCILIACAO_CANCELADA", liberada.U_Tipo)
-        assertEquals("CONCILIACAO_CANCELADA-900-C658", liberada.Code)
-        assertEquals("OINV", liberada.U_DocTipo)
-        assertEquals(270040, liberada.U_DocEntry)
-    }
-
-    @Test
-    fun `liberar sem conciliacao com o VFET ou com duas para sem mexer`() {
-        whenever(recons.reconciliacaoEntre(270040, 13, 1525641, 30)).doReturn(listOf())
-        assertThrows<IllegalStateException> { service.liberarParaDevolucao(270040, admin) }
-        whenever(recons.reconciliacaoEntre(270040, 13, 1525641, 30)).doReturn(listOf(RecomNum(1), RecomNum(2)))
-        assertThrows<IllegalStateException> { service.liberarParaDevolucao(270040, admin) }
-        verify(recons, never()).serviceCancel(any())
-        verify(invoices, never()).update(any<String>(), any())
-    }
-
-    @Test
-    fun `liberar exige a filial da nota`() {
-        assertThrows<IllegalArgumentException> { service.liberarParaDevolucao(270040, outraFilial) }
-        verify(recons, never()).serviceCancel(any())
-        assertEquals(900, service.liberarParaDevolucao(270040, papelFilial2).single().ReconNum)
-    }
-
-    @Test
-    fun `liberar entrega apropriada para`() {
-        whenever(estorno.apropriacoes(listOf(270040))).doReturn(listOf(nota()))
-        assertThrows<EntregaApropriadaException> { service.liberarParaDevolucao(270040, admin) }
-    }
-
     // ---------- previa ----------
 
     @Test

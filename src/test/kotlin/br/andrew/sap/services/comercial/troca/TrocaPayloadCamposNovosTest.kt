@@ -45,7 +45,7 @@ class TrocaPayloadCamposNovosTest {
     private val adiantamentos = mock<DownPaymentService>()
     private val batch = BatchService(mock(), env, mock(), mock())
     private val troca = TrocaContratoService(contratos, pedidos, mock(), mock(), mock(), mock(), mock(), mock(),
-        adiantamentos, mock(), mock(), mock(), batch, mock(), mock())
+        adiantamentos, mock(), mock(), mock(), batch, mock(), mock(), mock())
 
     @BeforeEach
     fun pedidoComRetirada() {

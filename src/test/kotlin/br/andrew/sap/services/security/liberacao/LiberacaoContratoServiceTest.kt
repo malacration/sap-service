@@ -28,8 +28,8 @@ class LiberacaoContratoServiceTest {
         it.clock = Clock.fixed(agora, ZoneOffset.UTC)
     }
     private val janela = otp.janelaAtual(agora.epochSecond)
-    private val liberador = Solicitante("L1", "Liberador")
-    private val vendedor = Solicitante("V1", "Vendedor")
+    private val liberador = Solicitante("L1", "Liberador", login = "login.liberador")
+    private val vendedor = Solicitante("V1", "Vendedor", login = "login.vendedor")
 
     private fun codigo(regra: RegraLiberacaoContrato, contrato: Int, j: Long = janela,
                        limite: Double? = if (regra == RegraLiberacaoContrato.DESCONTO_CONTRATO) 10.0 else null,
@@ -177,8 +177,10 @@ class LiberacaoContratoServiceTest {
         assertEquals(setOf("LIBERACAO_USADA", "DESCONTO_LIBERADO"), linhas.keys)
         val usada = linhas.getValue("LIBERACAO_USADA")
         assertEquals(658, usada.U_Contrato)
-        assertTrue(usada.U_Detalhe!!.contains("FRETE_TROCA") && usada.U_Detalhe!!.contains("Vendedor") &&
-            usada.U_Detalhe!!.contains("Liberador") && usada.U_Detalhe!!.contains("frete 7,20"), usada.U_Detalhe)
+        assertTrue(usada.U_Detalhe!!.contains("FRETE_TROCA") &&
+            usada.U_Detalhe!!.contains("solicitada por Vendedor") && usada.U_Detalhe!!.contains("liberada por Liberador") &&
+            usada.U_Detalhe!!.contains("frete 7,20"), usada.U_Detalhe)
+        assertTrue(usada.U_Detalhe!!.startsWith(br.andrew.sap.services.rastreio.HistoricoContratoService.DETALHE_LIBERACAO_NOMES_SEGUROS))
         assertTrue(linhas.getValue("DESCONTO_LIBERADO").U_Detalhe!!.contains("teto 10.0%"))
         // nada derivado do nonce vai para o SAP
         historico.linhas().forEach { linha -> listOf(frete, desconto).forEach { assertFalse(linha.Code.contains(it.take(10))) } }
@@ -404,4 +406,20 @@ class LiberacaoContratoServiceTest {
         service.cancelar(658, "FRETE_TROCA", vendedor)
         assertTrue(service.faltantes(658, "V1", listOf(n), setOf(RegraLiberacaoContrato.FRETE_TROCA)).isNotEmpty())
     }
+    @Test
+    fun `nome de login cpf nao vai para detalhe da liberacao`() {
+        val historico = br.andrew.sap.services.rastreio.HistoricoDeTeste()
+        service.historico = historico.service
+        val cpf = "12345678900"
+        val liberacao = Liberacao(658, cpf, "FRETE_TROCA", "TROCA", "", "", cpf, cpf)
+        val reserva = ReservaLiberacao("token", 658, mapOf("hash" to liberacao))
+        org.springframework.security.core.context.SecurityContextHolder.getContext().authentication =
+            br.andrew.sap.model.authentication.User("7", cpf, br.andrew.sap.model.authentication.UserOriginEnum.SalePerson,
+                cpf, bussinesPlace = listOf())
+        try {
+            service.consumir(reserva, cpf)
+            assertFalse(historico.linhas().single().U_Detalhe!!.contains(cpf))
+        } finally { org.springframework.security.core.context.SecurityContextHolder.clearContext() }
+    }
+
 }

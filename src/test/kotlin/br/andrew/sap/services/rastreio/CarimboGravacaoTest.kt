@@ -184,6 +184,55 @@ class CarimboGravacaoTest {
     }
 
     @Test
+    fun `retry do PUT omite campos desconhecidos e restaura auditoria depois do sucesso`() {
+        val contratos = br.andrew.sap.services.comercial.ContratoVendaFuturaService(restTemplate, mock(), mock(), env, auth)
+        val json = """{"DocEntry":658,"U_orderDocEntry":1,"U_cardCode":"C1","AR_CF_LINHACollection":[],
+            "U_vendedor":1,"U_cardName":"Cliente","U_filial":2,"U_portal_criado_por":"criador",
+            "U_portal_criado_sap":"E1","U_portal_criado_email":"c@e.com","U_portal_criado_em":"2026-01-01",
+            "U_portal_alterado_por":"anterior","U_portal_alterado_sap":"E2","U_portal_alterado_email":"a@e.com",
+            "U_portal_alterado_em":"2026-02-01"}"""
+        val contrato = br.andrew.sap.infrastructure.odata.OData(linkedMapOf("value" to json))
+            .tryGetValue<br.andrew.sap.model.self.vendafutura.Contrato>()
+        server.expect(requestTo("http://sap.test/b1s/v1/\$batch"))
+            .andExpect(corpoTem("PUT /b1s/v1/AR_CONTRATO_FUTURO(658)", "\"U_portal_alterado_por\":\"12345678900\""))
+            .andRespond(withSuccess(respostaBatch("400 Bad Request", recusaCarimbo), MediaType.TEXT_PLAIN))
+        server.expect(requestTo("http://sap.test/b1s/v1/\$batch"))
+            .andExpect(corpoTem("PUT /b1s/v1/AR_CONTRATO_FUTURO(658)"))
+            .andExpect(corpoSem("U_portal_"))
+            .andRespond(withSuccess(respostaBatch("204 No Content", ""), MediaType.TEXT_PLAIN))
+        server.expect(requestTo("http://sap.test/b1s/v1/AR_CONTRATO_FUTURO(658)"))
+            .andExpect(method(HttpMethod.PATCH))
+            .andExpect(content().json("""{"U_portal_criado_por":"criador","U_portal_criado_sap":"E1",
+                "U_portal_criado_email":"c@e.com","U_portal_criado_em":"2026-01-01",
+                "U_portal_alterado_por":"anterior","U_portal_alterado_sap":"E2",
+                "U_portal_alterado_email":"a@e.com","U_portal_alterado_em":"2026-02-01"}""", org.springframework.test.json.JsonCompareMode.STRICT))
+            .andRespond(withSuccess())
+        assertTrue(batchService().run(BatchList().add(BatchMethod.PUT, contrato, contratos)).single().success)
+        server.verify()
+        val tentativaSeguinte = batchService().body("later", BatchList().add(BatchMethod.PUT, contrato, contratos)).toString(Charsets.UTF_8)
+        assertFalse(tentativaSeguinte.contains("U_portal_"), "stamping stays off without retained fields")
+    }
+
+    @Test
+    fun `recusa do patch de restauracao e apenas registrada`() {
+        val contratos = br.andrew.sap.services.comercial.ContratoVendaFuturaService(restTemplate, mock(), mock(), env, auth)
+        val contrato = br.andrew.sap.infrastructure.odata.OData(linkedMapOf("value" to """{"DocEntry":658,"U_orderDocEntry":1,
+            "U_cardCode":"C1","AR_CF_LINHACollection":[],"U_vendedor":1,"U_cardName":"Cliente","U_filial":2,
+            "U_portal_criado_por":"criador"}""")).tryGetValue<br.andrew.sap.model.self.vendafutura.Contrato>()
+        server.expect(requestTo("http://sap.test/b1s/v1/\$batch"))
+            .andRespond(withSuccess(respostaBatch("400 Bad Request", recusaCarimbo), MediaType.TEXT_PLAIN))
+        server.expect(requestTo("http://sap.test/b1s/v1/\$batch"))
+            .andExpect(corpoSem("U_portal_"))
+            .andRespond(withSuccess(respostaBatch("204 No Content", ""), MediaType.TEXT_PLAIN))
+        server.expect(requestTo("http://sap.test/b1s/v1/AR_CONTRATO_FUTURO(658)"))
+            .andExpect(method(HttpMethod.PATCH))
+            .andExpect(corpoTem("\"U_portal_criado_por\":\"criador\""))
+            .andRespond(withStatus(HttpStatus.BAD_REQUEST).contentType(MediaType.APPLICATION_JSON).body(recusaCarimbo))
+        assertTrue(batchService().run(BatchList().add(BatchMethod.PUT, contrato, contratos)).single().success)
+        server.verify()
+    }
+
+    @Test
     fun `batch com outra recusa ou com varios changesets nao e repetido`() {
         server.expect(requestTo("http://sap.test/b1s/v1/\$batch"))
             .andRespond(withSuccess(respostaBatch("400 Bad Request", """{"error":{"code":-5002,"message":"Quantity"}}"""), MediaType.TEXT_PLAIN))

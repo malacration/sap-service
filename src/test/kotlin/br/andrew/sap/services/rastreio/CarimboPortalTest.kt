@@ -185,9 +185,9 @@ class CarimboPortalTest {
         assertEquals("V7", carimbado["U_portal_criado_sap"])
         assertEquals("12345678900", carimbado["U_portal_alterado_por"])
         assertEquals("2026-12-17T11:30:00", carimbado["U_portal_alterado_em"])
-        // desligado (ou schedule): o PUT regrava o que o SAP tinha, sem zerar nada
+        // desligado: campos desconhecidos nao voltam a bloquear o PUT.
         CarimboPortal.desativar(TipoCarimbo.CONTRATO)
-        assertSame(contrato, CarimboPortal.carimbar(TipoCarimbo.CONTRATO, contrato, criacao = false, substituicao = true))
+        assertTrue(valores(CarimboPortal.carimbar(TipoCarimbo.CONTRATO, contrato, criacao = false, substituicao = true)).isEmpty())
         // PATCH com o mesmo model nao leva o criador
         CarimboPortal.ativar(TipoCarimbo.CONTRATO)
         assertFalse(valores(CarimboPortal.carimbar(TipoCarimbo.CONTRATO, contrato, criacao = false)).containsKey("U_portal_criado_por"))

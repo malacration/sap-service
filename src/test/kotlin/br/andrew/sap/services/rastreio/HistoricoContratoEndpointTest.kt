@@ -52,4 +52,12 @@ class HistoricoContratoEndpointTest {
         }
         verify(historico, never()).listar(any())
     }
+    @Test
+    fun `historico omite detalhes antigos com cpf e login para vendedor`() {
+        whenever(historico.listar(700)).thenReturn(listOf(EventoContrato("x", U_Tipo = "LIBERACAO_USADA",
+            U_Nome = "Nome", U_Usuario = "usuario", U_Detalhe = "solicitada por 12345678900; liberada por login.aprovador")))
+        val linha = controller.historico(700, usuario(listOf("vendedor"), slp = 45)).single()
+        org.junit.jupiter.api.Assertions.assertNull(linha.detalhe)
+    }
+
 }
