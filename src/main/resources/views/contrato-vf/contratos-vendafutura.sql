@@ -30,7 +30,7 @@ where
     AND ("@AR_CONTRATO_FUTURO"."DocEntry" = :idContrato or "@AR_CONTRATO_FUTURO"."DocEntry" < :idContratoIsFilter)
     AND ("@AR_CONTRATO_FUTURO"."U_filial" = :filial or "@AR_CONTRATO_FUTURO"."U_filial" < :filialIsFilter)
     AND ("@AR_CONTRATO_FUTURO"."U_cardCode" = :cliente OR "@AR_CONTRATO_FUTURO"."U_cardCode" < :clienteIsFilter)
-    AND ("@AR_CONTRATO_FUTURO"."U_status" = :status)
+    AND ("@AR_CONTRATO_FUTURO"."U_status" = :status OR "@AR_CONTRATO_FUTURO"."U_status" < :statusIsFilter)
 group by
 	"@AR_CONTRATO_FUTURO"."DocEntry",
 	"@AR_CONTRATO_FUTURO"."U_orderDocEntry",
@@ -51,4 +51,4 @@ group by
 	"ORDR"."DocNum",
 	"OBPL"."BPLName",
     "@AR_CONTRATO_FUTURO"."U_valorProdutos"
-ORDER BY "@AR_CONTRATO_FUTURO"."U_dataCriacao" DESC
+ORDER BY "@AR_CONTRATO_FUTURO"."U_dataCriacao" DESC, "@AR_CONTRATO_FUTURO"."DocEntry" DESC

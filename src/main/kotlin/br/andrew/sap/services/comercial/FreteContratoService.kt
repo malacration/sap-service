@@ -7,7 +7,11 @@ import br.andrew.sap.model.sap.partner.BusinessPartner
 import br.andrew.sap.services.cadastro.BusinessPartnersService
 import br.andrew.sap.services.logistica.LocalidadeService
 import br.andrew.sap.services.logistica.RegiaoService
+import br.andrew.sap.services.comercial.troca.FreteTabela
+import br.andrew.sap.services.comercial.troca.LocalFrete
 import org.springframework.stereotype.Service
+import java.math.BigDecimal
+import java.math.RoundingMode
 
 /**
  * Dono unico da regra "regiao vigente da filial" e do calculo de frete a partir dela.
@@ -59,6 +63,53 @@ class FreteContratoService(
     }
 
     /**
+     * Frete POR UNIDADE da tabela vigente, com a faixa escolhida pela quantidade de referencia.
+     *
+     * Usado pela troca: so a quantidade liquida adicionada paga frete novo, mas a faixa e o minimo
+     * de entrega olham o contrato inteiro depois da troca (os itens novos vao nas mesmas cargas).
+     *
+     * Abaixo do minimo de entrega NAO lanca: devolve porUnidade nulo e quem chama decide (a troca
+     * mantem o frete por unidade do contrato e avisa). Cadastro faltando (regiao, localidade,
+     * distancia, faixa) lanca, como em calcula().
+     */
+    fun freteUnitario(filial: Int?, codLocalidade: Int, quantidadeReferencia: Double): FreteTabela {
+        val regiao = regiaoVigente(filial)
+        val local = codLocalidade.toString()
+        if(!regiao.temLocalidade(local))
+            throw Exception("A localidade ${descreve(codLocalidade)} nao esta vinculada a regiao de frete " +
+                "${regiao.Code} (a vigente da filial $filial) - vincule a localidade a regiao para calcular o frete")
+        val distancia = regiao.getDistancia(local)
+            ?: throw Exception("Falta a distancia da localidade ${descreve(codLocalidade)} na regiao ${regiao.Code}")
+        val minimo = regiao.quantidadeMinimaEntrega()
+        val custo = regiao.U_CustoTransporte ?: 0.0
+        if(minimo != null && quantidadeReferencia < minimo)
+            return FreteTabela(regiao.Code, codLocalidade, distancia, null, null, custo, quantidadeReferencia, minimo, null, regiao.nomeExibicao())
+        val faixa = regiao.encontraFaixa(quantidadeReferencia)
+            ?: throw Exception("A regiao ${regiao.Code} nao tem faixa de preco que cubra $quantidadeReferencia unidades")
+        val valorKm = faixa.U_ValorKm
+            ?: throw Exception("A faixa de ${faixa.U_QtdeAte} unidades da regiao ${regiao.Code} esta sem valor por km")
+        val porUnidade = BigDecimal(((distancia / 100.0) * valorKm + custo).toString()).setScale(4, RoundingMode.HALF_UP)
+        return FreteTabela(regiao.Code, codLocalidade, distancia, faixa.U_QtdeAte, valorKm, custo, quantidadeReferencia, minimo, porUnidade, regiao.nomeExibicao())
+    }
+
+    private fun Regiao.nomeExibicao(): String? = U_NomeRegiao?.takeIf { it.isNotBlank() } ?: Name?.takeIf { it.isNotBlank() }
+
+    /**
+     * Regiao e localidade so para exibir (previa da troca): regiao vigente da filial e nome da
+     * localidade. Melhor esforco: cadastro faltando vira nulo, nunca erro.
+     */
+    fun localParaExibicao(filial: Int?, codLocalidade: Int?): LocalFrete {
+        val regiao = try { regiaoVigente(filial) } catch (e: Exception) { null }
+        return LocalFrete(regiao?.Code, regiao?.nomeExibicao(), codLocalidade, codLocalidade?.let { nomeLocalidade(it) })
+    }
+
+    fun nomeLocalidade(codLocalidade: Int): String? = try {
+        localidadeService.getById("'$codLocalidade'").tryGetValue<Localidade>().Name?.takeIf { it.isNotBlank() }
+    } catch (e: Exception) {
+        null
+    }
+
+    /**
      * Endereco de entrega efetivamente usado e a localidade dele. Chave do endereco no SAP e
      * (nome, tipo).
      *
@@ -103,11 +154,7 @@ class FreteContratoService(
      * erro de verdade - por isso o catch amplo.
      */
     fun descreve(codLocalidade: Int): String {
-        val nome = try {
-            localidadeService.getById("'$codLocalidade'").tryGetValue<Localidade>().Name
-        } catch (e: Exception) {
-            null
-        }
-        return if(nome.isNullOrBlank()) "$codLocalidade" else "$codLocalidade - $nome"
+        val nome = nomeLocalidade(codLocalidade)
+        return if(nome == null) "$codLocalidade" else "$codLocalidade - $nome"
     }
 }

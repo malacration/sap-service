@@ -29,6 +29,10 @@ class Item(
         return BigDecimal(U_precoNegociado.toString()).multiply(BigDecimal(U_quantity))
     }
 
+    /** Tabela de preco da linha: fixa qual comissao (e qual teto de desconto) valia para ela. */
+    @JsonProperty("U_idTabela")
+    var U_idTabela : Int? = null
+
     @JsonProperty("LineId")
     var LineId : Int? = null
     val VisOrder get() = LineId
@@ -47,6 +51,7 @@ class Item(
                 "U_desconto",
                 "U_comissao",
                 "U_MeasureUnit",
+                "U_idTabela",
                 "LineId",
             )
         }

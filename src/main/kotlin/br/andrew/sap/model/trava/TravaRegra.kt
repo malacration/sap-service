@@ -17,5 +17,10 @@ class TravaRegra(
     var Code: String? = null,
     var U_Descricao: String? = null,
     var U_Ordem: Int? = null,
-    var U_Ativo: String? = "Y"
+    var U_Ativo: String? = "Y",
+    /**
+     * Papel que pode gerar o codigo desta regra. Vazio = `liberacao_trava` (comportamento antigo).
+     * As regras de contrato (RegraLiberacaoContrato) nunca aceitam `liberacao_trava`.
+     */
+    var U_Papel: String? = null,
 )

@@ -1,4 +1,5 @@
 package br.andrew.sap.services.logistica
+import br.andrew.sap.infrastructure.takeSemCortarSurrogate
 import br.andrew.sap.model.enums.Cancelled
 import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.infrastructure.odata.*
@@ -524,8 +525,8 @@ class CarregamentoService(val batchService: BatchService, val pedidoVendaService
         fun observacaoComOrdem(ordem: Int, original: String?, baseadoEm: String? = null): String {
             val ordemTexto = "Ordem de carregamento $ordem."
             val espaco = 254 - ordemTexto.length - (baseadoEm?.let { it.length + 1 } ?: 0) - 1
-            val meio = original?.trim()?.takeIf { it.isNotEmpty() }?.take(maxOf(espaco, 0))
-            return listOfNotNull(ordemTexto, meio, baseadoEm).joinToString(" ").take(254)
+            val meio = original?.trim()?.takeSemCortarSurrogate(espaco)?.takeIf { it.isNotEmpty() }
+            return listOfNotNull(ordemTexto, meio, baseadoEm).joinToString(" ").takeSemCortarSurrogate(254)
         }
 
         const val MAX_LOCALIDADES = 10

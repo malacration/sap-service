@@ -31,6 +31,7 @@ class ContratoParse {
                 it.U_Localidade = localidade
                 it.U_RegiaoCode = regiaoCode
                 it.U_condicaoPagamento = doc.paymentGroupCode
+                it.U_tipoFrete = TipoFrete.doIncoterms(doc.incotermsEfetivo()).name
             }
         }
 
@@ -44,7 +45,7 @@ class ContratoParse {
                 line.DiscountPercent  ?: throw Exception("A propriedade DiscountPercent nao pode ser null"),
                 line.CommisionPercent  ?: throw Exception("A propriedade CommisionPercent nao pode ser null"),
                 line.MeasureUnit  ?: throw Exception("A propriedade MeasureUnit nao pode ser null")
-            )
+            ).also { it.U_idTabela = line.U_idTabela ?: line.PriceList }
         }
 
 

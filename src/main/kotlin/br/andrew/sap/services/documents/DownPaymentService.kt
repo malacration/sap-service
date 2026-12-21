@@ -25,6 +25,7 @@ import br.andrew.sap.model.uzzipay.builder.RequestPixDueDateSemContaBuilder
 import JournalEntry
 import JournalEntryLines
 import br.andrew.sap.schedules.futura.Soma
+import br.andrew.sap.services.rastreio.TipoCarimbo
 import br.andrew.sap.services.security.AuthService
 import br.andrew.sap.services.cadastro.BusinessPartnersService
 import br.andrew.sap.services.bank.IncomingPaymentService
@@ -47,6 +48,7 @@ import org.springframework.web.client.RestClientResponseException
 import org.springframework.web.client.RestTemplate
 import br.andrew.sap.model.exceptions.SapGenericException
 import java.math.BigDecimal
+import java.time.LocalDate
 
 @Service
 class DownPaymentService(env: SapEnvrioment,
@@ -71,6 +73,8 @@ class DownPaymentService(env: SapEnvrioment,
     val vfFormaPagamento: String? = if(vfFormaPagamento == "none")  null else vfFormaPagamento
 
     val logger: Logger = LoggerFactory.getLogger(DownPaymentService::class.java)
+
+    override val carimbo = TipoCarimbo.DOCUMENTO
 
     override fun path(): String {
         return "/b1s/v1/DownPayments"
@@ -158,8 +162,7 @@ class DownPaymentService(env: SapEnvrioment,
      * Vencimento (yyyy-MM-dd) do ultimo boleto valido do contrato; nulo quando nao ha nenhum.
      * Ignora o cancelado (Cancelled == tYES) e o devolvido: o estorno de PIX expirado devolve
      * sem desligar do contrato.
-     * shortcut: olha so a primeira pagina (20 boletos, os de maior vencimento); com 20 devolvidos
-     * seguidos devolve nulo e o VFET vence no dia, como antes. Producao tem no maximo 5 por contrato.
+     * A consulta percorre todas as paginas, inclusive quando a primeira so tem titulos invalidos.
      */
     fun getLastInstallment(contratoId: Int): String? {
         return getByContratoVendaFutura(contratoId, OrderBy("DocDueDate",Order.DESC))
@@ -176,7 +179,7 @@ class DownPaymentService(env: SapEnvrioment,
         val filter = Filter(
             Predicate("U_venda_futura",id,Condicao.EQUAL)
         )
-        return get(filter,orderBy).tryGetValues()
+        return getAllNextBy(get(filter,orderBy), Document::class.java)
     }
 
     fun getByContratoVendaFuturaStatus(id: Int, jurosMoraPercent: Double = 0.0): List<BoletoVf> {
@@ -402,21 +405,66 @@ class DownPaymentService(env: SapEnvrioment,
             ?.mapNotNull { it.DocEntry } ?: listOf()
     }
 
-    fun createAdiantamentoBycontrato(contrato : Contrato, carenciaDias : Int){
-        val boletos = this.getByContratoVendaFutura(contrato.DocEntry?.toInt() ?: throw Exception("Contrato sem DocEntry"))
-        if(boletos.size > 0)
-            throw Exception("Não é possivel emitir boletos para um contrato que ja tem boletos")
+    /**
+     * Parcelas de [valor] pela condicao de pagamento do contrato (ou do pedido de origem) a partir de
+     * [inicio] - a mesma regra de "Gerar adiantamentos" quando o contrato nao tem adiantamento valido.
+     * Usada pela troca quando o contrato nao tem adiantamento em aberto para servir de referencia.
+     */
+    fun vencimentosPelaCondicao(contrato: Contrato, valor: BigDecimal, inicio: LocalDate): List<PaymentDueDates> {
+        val condicao = contrato.U_condicaoPagamento
+            ?: buscaPedidoOrigem(contrato)?.tryGetValue<OrderSales>()?.paymentGroupCode
+            ?: throw IllegalStateException("Contrato sem condicao de pagamento para calcular o vencimento")
+        return HandlePaymentTermsLines(paymentService.getParcelas(condicao)).calculaVencimentos(valor.toString(), inicio, 0)
+    }
 
-        val order = try {
-            orderService.getById(contrato.U_orderDocEntry).tryGetValue<OrderSales>()
-        } catch (e: Exception) {
-            throw Exception("O pedido do contrato nao foi encontrado")
+    fun parcelasEmissao(contrato: Contrato, order: OrderSales, saldo: BigDecimal, ultimoVencimento: LocalDate?,
+                        carenciaDias: Int): List<PaymentDueDates> =
+        if (ultimoVencimento != null)
+            listOf(PaymentDueDates(saldo, ultimoVencimento))
+        else {
+            val termos = HandlePaymentTermsLines(
+                paymentService.getParcelas(contrato.U_condicaoPagamento ?: order.paymentGroupCode
+                    ?: throw Exception("Erro ao pegar da condição de pagamento")))
+            termos.calculaVencimentos(saldo.toString(), LocalDate.now(), carenciaDias)
         }
-        val hanndlePaymentTerms = HandlePaymentTermsLines(
-            paymentService.getParcelas(order.paymentGroupCode?: throw Exception("Erro ao pegar da condição de pagamento"))
-        )
-        hanndlePaymentTerms.calculaVencimentos(contrato,carenciaDias).map {
-            val adiantamento = this.adiantamentosVendaFuturaSave(contrato,it,order)
+
+    /** Returns warnings for the user: an ODPI created whose boleto BankPlus did not register. */
+    fun createAdiantamentoBycontrato(contrato: Contrato, carenciaDias: Int, saldo: BigDecimal,
+                                   ultimoVencimento: LocalDate?,
+                                   /** Cada adiantamento ja gravado (e conferido), para o historico do contrato. */
+                                   aoCriar: (Document) -> Unit = {},
+                                   verificar: () -> Unit): List<String> {
+        val order = pedidoDoContrato(contrato)
+        return criarAdiantamentos(contrato, order, parcelasEmissao(contrato, order, saldo, ultimoVencimento, carenciaDias), aoCriar, verificar)
+    }
+
+    private fun pedidoDoContrato(contrato: Contrato): OrderSales = try {
+        orderService.getById(contrato.U_orderDocEntry).tryGetValue<OrderSales>()
+    } catch (e: Exception) {
+        throw Exception("O pedido do contrato nao foi encontrado")
+    }
+
+    /** Parcelas ja calculadas (equalizacao dos titulos). [aoFalharBoleto]: adiantamento gravado sem boleto no BankPlus. */
+    fun createAdiantamentosParcelas(contrato: Contrato, parcelas: List<PaymentDueDates>, aoCriar: (Document) -> Unit,
+                                    verificar: () -> Unit, aoFalharBoleto: (Document) -> Unit): List<String> =
+        criarAdiantamentos(contrato, pedidoDoContrato(contrato), parcelas, aoCriar, verificar, aoFalharBoleto)
+
+    private fun criarAdiantamentos(contrato: Contrato, order: OrderSales, parcelas: List<PaymentDueDates>,
+                                   aoCriar: (Document) -> Unit, verificar: () -> Unit,
+                                   aoFalharBoleto: (Document) -> Unit = {}): List<String> {
+        val avisos = mutableListOf<String>()
+        parcelas.forEach {
+            val adiantamento = try {
+                verificar()
+                this.adiantamentosVendaFuturaSave(contrato,it,order).also { verificar() }.also(aoCriar)
+            } catch (e: Exception) {
+                // an earlier installment may already exist without a boleto: do not lose that warning
+                if (avisos.isNotEmpty()) {
+                    logger.warn("Emissao do contrato {} interrompida; pendencias ja geradas: {}", contrato.DocEntry, avisos)
+                    e.addSuppressed(IllegalStateException("Pendencias ja geradas: " + avisos.joinToString(" | ")))
+                }
+                throw e
+            }
             try{
                 bankplus.geraBoletos(
                     adiantamento.getBPL_IDAssignedToInvoice().toInt(),
@@ -425,7 +473,11 @@ class DownPaymentService(env: SapEnvrioment,
                     OrigemBoletoEnum.adiantamento)
             }catch (e : Exception){
                 logger.error("Erro ao gerar boleto",e)
+                aoFalharBoleto(adiantamento)
+                avisos += "Adiantamento Nº ${adiantamento.docNum} (DocEntry ${adiantamento.docEntry}) gerado, mas o boleto " +
+                    "nao foi registrado no BankPlus (${e.message ?: e.javaClass.simpleName}). Gere o boleto pela cobranca."
             }
         }
+        return avisos
     }
 }

@@ -75,6 +75,13 @@ class ContratoVendaFuturaConfiguration(val userFieldsMDService: UserFieldsMDServ
             FieldMd("status","status","@AR_CONTRATO_FUTURO", DbType.db_Alpha).also {
                 it.defaultValue = "aberto"
             },
+            //Entrega ou retirada, a partir do Incoterms do pedido de origem (TipoFrete). Vazio em
+            //contrato antigo: a troca resolve pelo pedido. INDEFINIDO bloqueia a troca.
+            FieldMd("tipoFrete","Tipo de Frete","@AR_CONTRATO_FUTURO", DbType.db_Alpha).also {
+                it.size = 15
+                it.ValidValuesMD = listOf(ValuesMd("ENTREGA","Entrega"), ValuesMd("RETIRADA","Retirada"),
+                    ValuesMd("INDEFINIDO","Indefinido"))
+            },
         ).forEach {
             userFieldsMDService.findOrCreate(it)
         }
@@ -90,6 +97,8 @@ class ContratoVendaFuturaConfiguration(val userFieldsMDService: UserFieldsMDServ
             FieldMd("desconto","desconto vendedor","@AR_CF_LINHA", DbType.db_Float),
             FieldMd("comissao","comissão","@AR_CF_LINHA", DbType.db_Float),
             FieldMd("MeasureUnit","Unidade Medida","@AR_CF_LINHA", DbType.db_Alpha),
+            //tabela de preco da linha: sem ela nao da para saber depois qual comissao/teto valia
+            FieldMd("idTabela","Tabela de preco","@AR_CF_LINHA", DbType.db_Numeric),
         ).forEach {
             userFieldsMDService.findOrCreate(it)
         }
@@ -105,6 +114,10 @@ class ContratoVendaFuturaConfiguration(val userFieldsMDService: UserFieldsMDServ
         listOf(
             FieldMd("venda_futura","Contrato Venda Futura","OINV", DbType.db_Alpha)
                 .also { it.linkedUDO = udoProperties.Code },
+            //Vencimento do boleto que a troca substituiu, quando ele ja estava vencido e a troca foi
+            //liberada com novo vencimento. A checagem de inadimplencia do contrato usa esta data
+            //(cliente-em-atraso-venda-futura-v2.sql): renegociar na troca nao apaga o atraso.
+            FieldMd("vencimento_original","Vencimento original (troca VF)","OINV", DbType.db_Date),
         ).forEach { userFieldsMDService.findOrCreate(it) }
 
         val updatePedido = FieldMd("conciliar_automatico","Conciliar automaticamente?","OINV")

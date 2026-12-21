@@ -49,6 +49,23 @@ class EmployeesInfoService(restTemplate: RestTemplate,
             ?.takeIf { it > 0 }
     }
 
+    /** Colaborador ativo ligado ao vendedor; nulo sem nenhum ou com mais de um (nao da para saber qual). */
+    @Cacheable("colaborador-por-vendedor")
+    fun getEmployeeIdBySalesPersonCode(salesPersonCode: Int): Int? =
+        get(Filter(
+            Predicate("SalesPersonCode", salesPersonCode, Condicao.EQUAL),
+            Predicate("Active", YesNo.tYES, Condicao.EQUAL))
+        ).tryGetValues<EmployeesInfo>().singleOrNull()?.EmployeeID
+
+    /** Nome e e-mail do cadastro do colaborador (OHEM). */
+    @Cacheable("colaborador-contato")
+    fun getContatoByEmployeeId(employeeId: Int): ContatoColaborador? =
+        get(Filter(Predicate("EmployeeID", employeeId, Condicao.EQUAL)))
+            .tryGetValues<EmployeesInfo>().firstOrNull()?.let {
+                ContatoColaborador(listOfNotNull(it.FirstName, it.MiddleName, it.LastName)
+                    .filter { parte -> parte.isNotBlank() }.joinToString(" ") { parte -> parte.trim() }, it.eMail)
+            }
+
     override fun getByUserName(username: String): User {
         val filter = Filter(
             Predicate("eMail", username, Condicao.EQUAL),
@@ -67,3 +84,5 @@ class EmployeesInfoService(restTemplate: RestTemplate,
         return update(entry,user.id)
     }
 }
+
+data class ContatoColaborador(val nome: String, val email: String?)

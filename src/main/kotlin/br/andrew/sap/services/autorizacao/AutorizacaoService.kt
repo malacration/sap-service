@@ -12,6 +12,10 @@ import br.andrew.sap.infrastructure.odata.OData
 import br.andrew.sap.services.documents.OrdersService
 import br.andrew.sap.services.documents.QuotationsService
 import br.andrew.sap.services.security.AuthService
+import br.andrew.sap.model.authentication.IdentidadePortal
+import br.andrew.sap.services.rastreio.CamposPortal
+import br.andrew.sap.services.rastreio.CarimboPortal
+import br.andrew.sap.services.rastreio.IdentidadePortalService
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
 import org.springframework.http.RequestEntity
@@ -36,6 +40,25 @@ class AutorizacaoService(
     //Document/Quotation/OrderSales) que OData.tryGetValue ja usa pra desserializar
     //essas mesmas classes vindas do SAP - reaproveitado aqui pro round-trip do payload
     private val objectMapper = OData().mapper
+    private val logger = org.slf4j.LoggerFactory.getLogger(AutorizacaoService::class.java)
+
+    /** Venda retida por desconto acima da comissao grava o @LIB_DESCONTO antes do reenvio. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    var aprovacaoDesconto: AprovacaoDescontoService? = null
+
+    /** Rastreio: quem pediu a venda retida vira o criador do documento na aprovacao (CarimboPortal). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    var identidade: IdentidadePortalService? = null
+
+    private fun criadorDoPayload(payload: String): IdentidadePortal? = try {
+        identidade?.criadorDe(objectMapper.readValue(payload, CamposPortal::class.java))
+    } catch (e: Exception) {
+        logger.warn("Autorizacao: solicitante do rastreio nao lido do payload: {}", e.message)
+        null
+    }
+
+    private fun <T : Document> preparar(autorizacao: Autorizacao, documento: T, tipoDoc: String, usuario: String): T =
+        aprovacaoDesconto?.preparar(autorizacao, documento, tipoDoc, usuario) ?: documento
 
     override fun path() = "/b1s/v1/autorizacao"
 
@@ -68,7 +91,7 @@ class AutorizacaoService(
             U_tipoDocumento = tipoDocumento,
             U_motivo = motivo,
             U_cardCode = documento.CardCode,
-            U_payload = objectMapper.writeValueAsString(documento),
+            U_payload = CarimboPortal.guardarCriador(objectMapper.writeValueAsString(documento), CarimboPortal.atual()),
         ).also {
             it.U_cardName = documento.cardName
             it.U_valor = documento.total()
@@ -113,20 +136,36 @@ class AutorizacaoService(
         if (autorizacao.U_status != StatusAutorizacao.PENDENTE)
             throw Exception("Essa autorizacao ja foi decidida (status atual: ${autorizacao.U_status})")
 
-        val documentoCriado = when (autorizacao.U_tipoDocumento) {
-            TipoDocumentoAutorizacao.COTACAO ->
-                quotationsService.save(objectMapper.readValue(autorizacao.U_payload, Quotation::class.java))
-                    .tryGetValue<Document>()
-            TipoDocumentoAutorizacao.PEDIDO_VENDA ->
-                ordersService.save(objectMapper.readValue(autorizacao.U_payload, OrderSales::class.java))
-                    .tryGetValue<Document>()
+        var liberacaoDesconto: Pair<String, String>? = null
+        // criador = quem pediu; o aprovador (usuario logado) fica como ultimo a alterar
+        val documentoCriado = CarimboPortal.comCriador(criadorDoPayload(autorizacao.U_payload)) { when (autorizacao.U_tipoDocumento) {
+            TipoDocumentoAutorizacao.COTACAO -> {
+                val documento = preparar(autorizacao, objectMapper.readValue(autorizacao.U_payload, Quotation::class.java), "COTACAO", usuario)
+                liberacaoDesconto = documento.U_lib_desconto?.let { it to "COTACAO" }
+                quotationsService.save(documento).tryGetValue<Document>()
+            }
+            TipoDocumentoAutorizacao.PEDIDO_VENDA -> {
+                val documento = preparar(autorizacao, objectMapper.readValue(autorizacao.U_payload, OrderSales::class.java), "PEDIDO", usuario)
+                liberacaoDesconto = documento.U_lib_desconto?.let { it to "PEDIDO" }
+                ordersService.save(documento).tryGetValue<Document>()
+            }
             else -> throw Exception("Tipo de documento desconhecido: ${autorizacao.U_tipoDocumento}")
-        }
-
+        } }
+        // o documento ja existe: a autorizacao sai de PENDENTE antes de qualquer passo que possa falhar,
+        // senao uma nova aprovacao criaria um segundo pedido
         autorizacao.U_status = StatusAutorizacao.APROVADO
         autorizacao.U_autorizador = usuario
         autorizacao.U_docEntryCriado = documentoCriado.docEntry
         update(autorizacao, "'$id'")
+
+        // liga o @LIB_DESCONTO ao documento criado (uso unico, conferido pela TN da venda). Falha aqui nao
+        // desfaz nada: a liberacao fica ATIVA e sem documento, e a TN aceita so um documento nessa janela.
+        liberacaoDesconto?.let { (codigo, tipo) ->
+            runCatching { aprovacaoDesconto?.vincular(codigo, tipo, documentoCriado) }.onFailure {
+                logger.error("Autorizacao {}: documento {} criado, mas a liberacao de desconto {} nao foi ligada a ele; ligue no SAP",
+                    id, documentoCriado.docEntry, codigo, it)
+            }
+        }
         return get(id)
     }
 

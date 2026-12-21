@@ -26,6 +26,7 @@ import br.andrew.sap.model.uzzipay.RequestPixDueDate
 import br.andrew.sap.model.uzzipay.Transaction
 import br.andrew.sap.model.uzzipay.builder.RequestPixDueDateSemContaBuilder
 import br.andrew.sap.schedules.AutoApprovalPaymentCondition
+import br.andrew.sap.services.rastreio.TipoCarimbo
 import br.andrew.sap.services.security.AuthService
 import br.andrew.sap.services.fiscal.BankPlusService
 import br.andrew.sap.services.cadastro.BusinessPartnersService
@@ -68,6 +69,8 @@ class InvoiceService(env: SapEnvrioment, restTemplate: RestTemplate, authService
                      val sqlQueriesService: SqlQueriesService
 ) :
         EntitiesService<Document>(env, restTemplate, authService), ServiceOriginalJournal {
+
+    override val carimbo = TipoCarimbo.DOCUMENTO
 
     override fun path(): String {
         return "/b1s/v1/Invoices"

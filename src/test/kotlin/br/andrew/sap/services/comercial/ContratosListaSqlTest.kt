@@ -37,4 +37,14 @@ class ContratosListaSqlTest {
         assertFalse(sql.contains("--"))
         assertFalse(sql.contains("/*"))
     }
+
+    @Test
+    fun `busca por ID nao fica presa ao status selecionado`() {
+        assertTrue(sql.contains("\"U_status\" = :status OR \"@AR_CONTRATO_FUTURO\".\"U_status\" < :statusIsFilter"))
+    }
+
+    @Test
+    fun `ordem estavel entre paginas - data desc e depois DocEntry desc`() {
+        assertTrue(sql.contains("ORDER BY \"@AR_CONTRATO_FUTURO\".\"U_dataCriacao\" DESC, \"@AR_CONTRATO_FUTURO\".\"DocEntry\" DESC"))
+    }
 }

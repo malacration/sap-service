@@ -57,6 +57,13 @@ class ReclassificacaoEntregaVendaFuturaSchedule(
 
     val logger: Logger = LoggerFactory.getLogger(ReclassificacaoEntregaVendaFuturaSchedule::class.java)
 
+    // propriedade (nao construtor) para nao mudar quem monta o schedule a mao nos testes
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    var conciliacaoDevolucao: br.andrew.sap.services.comercial.devolucao.ConciliacaoDevolucaoEntregaService? = null
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    var estornoNotaCancelada: br.andrew.sap.services.comercial.EstornoNotaCanceladaVendaFuturaService? = null
+
     companion object {
         val ZONA_VENCIMENTO: ZoneId = ZoneId.of("America/Porto_Velho")
 
@@ -88,6 +95,12 @@ class ReclassificacaoEntregaVendaFuturaSchedule(
             } catch (e: Exception) {
                 logger.error("Erro ao reclassificar a entrega NF ${invoice.docNum} do contrato [${invoice.U_venda_futura}]", e)
             }
+        }
+        // NF cancelada no SAP deixa o VFET ativo (perna solta no cliente): estorna aqui
+        try {
+            estornoNotaCancelada?.estornarPendentes(filiais)
+        } catch (e: Exception) {
+            logger.error("Erro ao estornar reclassificacoes de notas canceladas", e)
         }
     }
 
@@ -156,6 +169,41 @@ class ReclassificacaoEntregaVendaFuturaSchedule(
         }
     }
 
+    /**
+     * Devolucao de entrega nao apropriada: concilia nota + VFDV(s) x VFET pelos saldos em aberto. Antes
+     * so o VFDV era lancado e a nota ficava com saldo vencido no cliente (contrato 658). Falha aqui nao
+     * reprocessa a devolucao (o VFDV ja existe): fica no log e no diagnostico
+     * GET /diagnostico-venda-futura/devolucoes-entrega-pendentes.
+     */
+    private fun conciliarDevolucaoEntrega(devolucao: Invoice, bases: List<Int>) {
+        bases.distinct().forEach { base ->
+            try {
+                if (estornoService.apropriacoes(listOf(base)).isNotEmpty())
+                    return@forEach
+                val nota = inoviceService.getById(base).tryGetValue<Invoice>()
+                val conciliacao = conciliacaoDevolucao ?: return@forEach
+                conciliacao.conciliar(base, conciliacao.vfetAtivo(nota))
+            } catch (e: Exception) {
+                logger.warn("Devolucao NF ${devolucao.docNum}: nao foi possivel conciliar a entrega $base com a reclassificacao. ${e.message}")
+            }
+        }
+    }
+
+    /**
+     * Sem apropriacao ativa, o VFDV credita a redutora do cliente contra o VFET da entrega. Exige um VFET
+     * ativo e unico ANTES de lancar: a sanitizacao estorna o VFET e o VFEC juntos, e sem esta checagem a
+     * devolucao de uma entrega sanitizada (ou nunca reclassificada) postaria um VFDV sem contrapartida.
+     * Falha = a ORIN fica com U_conciliar_automatico = 1 e aparece no log a cada execucao.
+     */
+    internal fun exigirReclassificacaoAtiva(bases: List<Int>) {
+        val conciliacao = conciliacaoDevolucao ?: return
+        if (estornoService.apropriacoes(bases).isNotEmpty()) return
+        bases.distinct().forEach { base ->
+            val ativa = conciliacao.reclassificacaoComLegado(inoviceService.getById(base).tryGetValue<Invoice>())
+            check(!ativa.apropriada) { "A entrega $base tem VFEC ativo sem apropriacao ativa; resolva no SAP" }
+        }
+    }
+
     @Scheduled(fixedDelay = 10, timeUnit = TimeUnit.MINUTES)
     fun estorno() {
         val filter = Filter(
@@ -166,14 +214,24 @@ class ReclassificacaoEntregaVendaFuturaSchedule(
 
         // try por devolucao: a que falha fica com U_conciliar_automatico = 1 e e tentada de novo na
         // proxima execucao, sem travar as demais.
-        creditnotesservice.get(filter).tryGetValues<Invoice>().forEach { devolucao ->
+        // Le todas as paginas antes de processar: as ORINs do portal sao puladas sem zerar a marca e, lendo
+        // so a primeira pagina, podiam ocupa-la para sempre e deixar as devolucoes manuais sem estorno.
+        creditnotesservice.getAllNextBy(creditnotesservice.get(filter), Invoice::class.java).forEach { devolucao ->
+            // Devolucao do portal: a ORIN entra com U_conciliar_automatico = 1 so porque a TN 88 recusa 0
+            // na inclusao. O VFDV, as conciliacoes e a volta para 0 sao da propria operacao, que pode
+            // estar no meio (ou ser repetida); estornar aqui lancaria um segundo VFDV.
+            if (!devolucao.U_operacao_portal.isNullOrBlank())
+                return@forEach
             try {
                 if(!devolucao.DocumentLines.any {
                     it.BaseType != 13 ||
                     it.Usage == utilizacaoBaixa ||
                     it.ItemCode == this.itemConciliacaoVendaFutura}
                 ) {
-                    estornoService.estornar(devolucao, estornoService.baseInvoiceEntriesFromDevolucao(devolucao))
+                    val bases = estornoService.baseInvoiceEntriesFromDevolucao(devolucao)
+                    exigirReclassificacaoAtiva(bases)
+                    estornoService.estornar(devolucao, bases)
+                    conciliarDevolucaoEntrega(devolucao, bases)
                 }
                 creditnotesservice.update("{ \"U_conciliar_automatico\" : \"0\"}",devolucao.docEntry.toString())
             } catch (e: Exception) {

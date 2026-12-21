@@ -3,12 +3,16 @@ package br.andrew.sap.services.comercial
 import br.andrew.sap.infrastructure.odata.OData
 import br.andrew.sap.infrastructure.odata.Parameter
 import br.andrew.sap.services.abstracts.SqlQueriesService
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.doThrow
+import org.mockito.kotlin.times
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.verifyNoInteractions
@@ -30,9 +34,21 @@ class InadimplenciaRetiradaVendaFuturaTest {
         val nome = argumentCaptor<String>()
         val parametros = argumentCaptor<List<Parameter>>()
         verify(sqlQueriesService).execute(nome.capture(), parametros.capture())
-        assertTrue(nome.firstValue == "cliente-em-atraso-venda-futura.sql")
+        assertTrue(nome.firstValue == "cliente-em-atraso-venda-futura-v2.sql")
         assertTrue(parametros.firstValue.any { it.toString() == "cardCode='CLI001'" })
         assertTrue(parametros.firstValue.any { it.toString() == "idContrato=42" })
+    }
+
+    @Test
+    fun `sempre a v2 - se ela falhar (ex - coluna U_vencimento_original ausente) a retirada fica bloqueada`() {
+        doThrow(RuntimeException("invalid column name U_vencimento_original")).`when`(sqlQueriesService)
+            .execute(any<String>(), any<List<Parameter>>())
+
+        assertThrows<RuntimeException> { service.temTituloVencidoNoContrato("CLI001", 42) }
+
+        val nome = argumentCaptor<String>()
+        verify(sqlQueriesService, times(1)).execute(nome.capture(), any<List<Parameter>>())
+        assertEquals(listOf("cliente-em-atraso-venda-futura-v2.sql"), nome.allValues, "nunca cai na v1")
     }
 
     @Test
@@ -67,6 +83,19 @@ class InadimplenciaRetiradaVendaFuturaTest {
         assertTrue(sql.contains("p.\"DueDate\" <= :dataLimite"))
         assertFalse(sql.contains("--"))
         assertFalse(sql.contains("/*"))
+    }
+
+    /** A v2 tem os mesmos parametros da v1 e troca o vencimento da parcela pelo original, quando houver. */
+    @Test
+    fun `v2 usa o vencimento original do boleto reemitido pela troca`() {
+        val v1 = Files.readString(Path.of("src/main/resources/views/cliente-em-atraso-venda-futura.sql"))
+        val v2 = Files.readString(Path.of("src/main/resources/views/cliente-em-atraso-venda-futura-v2.sql"))
+        val parametros = Regex(":[a-zA-Z]+")
+        assertTrue(parametros.findAll(v1).map { it.value }.toSet() == parametros.findAll(v2).map { it.value }.toSet())
+        assertTrue(v2.contains("IFNULL(dp.\"U_vencimento_original\", p.\"DueDate\") <= :dataLimite"))
+        assertTrue(v2.contains("dp.\"U_venda_futura\" = :idContrato"))
+        assertFalse(v2.contains("--"))
+        assertFalse(v2.contains("/*"))
     }
 
     private fun odataComTitulo() = OData(linkedMapOf(

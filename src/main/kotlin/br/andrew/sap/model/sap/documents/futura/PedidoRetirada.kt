@@ -1,5 +1,8 @@
 package br.andrew.sap.model.sap.documents.futura
 
+import br.andrew.sap.infrastructure.takeSemCortarSurrogate
+import br.andrew.sap.services.comercial.troca.FreteResidualContrato
+
 import br.andrew.sap.model.sap.documents.DocumentTypes
 import br.andrew.sap.model.sap.documents.Quotation
 import br.andrew.sap.model.sap.documents.base.Document
@@ -51,7 +54,7 @@ class PedidoRetirada(
             it.U_entrega_vf = 1
             it.paymentGroupCode = -1
             it.journalMemo = "Entrega de mercadoria ref a contrato Nº ${contrato.DocEntry}"
-            it.comments = it.journalMemo
+            it.comments = observacaoComPedido(it.journalMemo!!, order.comments)
             it.ClosingRemarks = observacaoFooter(contrato, numerosBoletos)
             it.shipToCode = enderecoValidado ?: shipToCode
             it.frete = freteResidual(contrato, it.quantidadeProdutos(), entregasFaturadas)
@@ -89,32 +92,11 @@ class PedidoRetirada(
     fun freteResidual(contrato: Contrato, quantidadeRetirada: BigDecimal, entregasFaturadas: List<Document>): Double? {
         if(contrato.U_valorFrete <= 0)
             return null
-
-        // Devolucao de adiantamento tem so linhas com BaseType 203. Em producao (24/11/2026): 799 notas de
-        // credito com linha base-203, todas puras, nenhuma mista, e nenhuma nota de saida com base-203.
-        // O filtro e por DOCUMENTO para casar com a SBO_SP_VALIDACAO_VENDA_FUTURA (NOT EXISTS em RIN1
-        // BaseType = 203, sap-sql-sovis#241). Se surgirem devolucoes mistas, SP e filtro devem passar
-        // a ser por linha juntos.
-        val entregas = entregasFaturadas.filter { doc ->
-            doc.DocumentLines.none { it.BaseType == DocumentTypes.oDownPayments.value }
-        }
-        val freteJaFaturado = entregas.fold(BigDecimal.ZERO) { acc, doc ->
-            acc.plus(doc.freteDespesaAdicional().multiply(BigDecimal(doc.sinalNoContrato())))
-        }
-        val quantidadeJaFaturada = entregas.fold(BigDecimal.ZERO) { acc, doc ->
-            acc.plus(doc.quantidadeProdutos().multiply(BigDecimal(doc.sinalNoContrato())))
-        }
-
-        val freteResidual = BigDecimal(contrato.U_valorFrete.toString()).minus(freteJaFaturado)
-        val quantidadeResidual = BigDecimal(contrato.quantidadeTotal().toString()).minus(quantidadeJaFaturada)
-
-        if(freteResidual.signum() <= 0 || quantidadeResidual.signum() <= 0)
-            return null
-
-        return freteResidual
-            .multiply(quantidadeRetirada)
-            .divide(quantidadeResidual, 2, RoundingMode.HALF_DOWN)
-            .toDouble()
+        // Mesma base que a troca usa para abater frete (FreteResidualContrato). Devolucao de
+        // adiantamento (base 203) fica de fora la, por documento, como na SBO_SP_VALIDACAO_VENDA_FUTURA.
+        return FreteResidualContrato.saldo(contrato.U_valorFrete, contrato.quantidadeTotal(), entregasFaturadas)
+            .freteDe(quantidadeRetirada)
+            ?.toDouble()
     }
 
     fun parse(itemContrato: Item, usage :Int, lineOriginal : DocumentLines?): DocumentLines {
@@ -140,6 +122,22 @@ class PedidoRetirada(
     }
 
     /**
+     * Comments da retirada: a referencia ao contrato e, depois, a observacao do pedido original (o campo
+     * "Observacao" da tela de pedido, que grava em Comments). Segue da cotacao para o pedido e a nota.
+     * Comments tem 254 caracteres no SAP B1: se nao couber, corta a observacao do pedido, nunca a
+     * referencia ao contrato. Pedido sem observacao mantem so a referencia.
+     */
+    fun observacaoComPedido(referencia: String, observacaoPedido: String?): String {
+        val separador = " - "
+        val espaco = LIMITE_COMMENTS - referencia.length - separador.length
+        val observacao = observacaoPedido?.trim()?.takeIf { it.isNotEmpty() }
+        if (observacao == null || espaco <= 0)
+            return referencia.take(LIMITE_COMMENTS)
+        val cortada = observacao.takeSemCortarSurrogate(espaco)
+        return "$referencia$separador${cortada.trimEnd()}"
+    }
+
+    /**
      * Sem numero de boleto - retirada lancada antes de os boletos existirem, ou BankPlus fora - a
      * observacao cita so o contrato. Ela segue da cotacao para o pedido e a nota, e "nao encontrados"
      * ficava impresso na nota mesmo depois de os boletos serem emitidos.
@@ -152,6 +150,11 @@ class PedidoRetirada(
         val base = "Faturamento referente a entrega de mercadorias do contrato Nº ${contrato.DocEntry}"
         return if (boletos.isBlank()) "$base, com referencia aos boletos do contrato."
             else "$base com referencia aos boletos numero $boletos."
+    }
+
+    companion object {
+        /** Tamanho de Comments (OQUT/ORDR/OINV) no SAP B1. */
+        const val LIMITE_COMMENTS = 254
     }
 }
 

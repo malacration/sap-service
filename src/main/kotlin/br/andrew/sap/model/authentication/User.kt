@@ -18,6 +18,15 @@ class User(val id : String,
     private var authenticated = true
     var otp : Int? = null
 
+    /**
+     * Colaborador (OHEM.empID) e vendedor (OSLP.SlpCode) por tras do login SSO. O [id] guarda so um deles:
+     * quem tem vendedor vinculado opera com o SlpCode e o colaborador se perdia. Usados no rastreio.
+     */
+    @get:JsonIgnore
+    var employeeId : Int? = null
+    @get:JsonIgnore
+    var salesPersonCode : Int? = null
+
     fun getIdInt() : Int{
         return id.toIntOrNull() ?: throw Exception("O ID do seu login contem algum erro ${id}")
     }
