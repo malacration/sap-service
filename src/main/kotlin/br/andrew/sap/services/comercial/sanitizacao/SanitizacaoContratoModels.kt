@@ -6,7 +6,7 @@ data class DocumentoSanitizacao(val docEntry: Int, val docNum: Int, val valor: B
 data class ApropriacaoSanitizacao(
     val docEntry: Int, val docNum: Int, val transId: Int, val cancelada: Boolean,
     val valor: BigDecimal, val adiantamento: BigDecimal,
-    val contrato: Int, val cliente: String, val filial: Int,
+    val contrato: Int, val cliente: String, val filial: Int, val dataLancamento: String? = null,
 )
 data class PernaSanitizacao(
     val linha: Int, val conta: String, val parceiro: String, val filial: Int,
@@ -32,6 +32,7 @@ data class ReclassificacaoSanitizacao(
     val devolucoes: List<DocumentoSanitizacao>, val pernas: List<PernaSanitizacao>,
     val apropriacoes: List<ApropriacaoSanitizacao>, val reconciliacoes: List<ReconciliacaoSanitizacao>,
     val impedimentos: List<String>, val acoes: List<String>,
+    val tipo: String = "VFEC", val dataLancamento: String? = null,
 ) {
     val podeAplicar: Boolean get() = impedimentos.isEmpty()
 }

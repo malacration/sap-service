@@ -16,7 +16,8 @@ internal fun exemploSanitizacao(): ReclassificacaoSanitizacao {
         emptyList(), pernas, listOf(ApropriacaoSanitizacao(50, 60, 70, false, BigDecimal.ZERO, valor, 20, "C001", 1)),
         listOf(ReconciliacaoSanitizacao(9, 0, "2026-01-01", listOf(
             ParticipanteSanitizacao(10, 1, 30, 10, valor), ParticipanteSanitizacao(70, 0, 13, 50, valor)))),
-        emptyList(), listOf("Cancelar reconciliação interna 9", "Cancelar apropriação 60", "Estornar 10"))
+        emptyList(), listOf("Cancelar reconciliação interna 9", "Cancelar apropriação 60", "Estornar 10"),
+        dataLancamento = "2026-01-13")
 }
 
 class SanitizacaoContratoRegrasTest {
@@ -56,13 +57,14 @@ class SanitizacaoContratoServiceTest {
     private val consulta = mock<SanitizacaoContratoConsulta>()
     private val lancamentos = mock<SanitizacaoContratoLancamentos>()
     private val service = SanitizacaoContratoService(consulta, lancamentos)
-    private val item = exemploSanitizacao()
     private val data = "2026-09-24"
+    private val item = exemploSanitizacao().copy(dataLancamento = data,
+        apropriacoes = exemploSanitizacao().apropriacoes.map { it.copy(dataLancamento = data) })
 
     private fun previa(): PreviaSanitizacao {
         whenever(consulta.dataCorrente()).thenReturn(data)
-        whenever(consulta.buscar()).thenReturn(listOf(item))
-        whenever(consulta.buscar(10)).thenReturn(listOf(item))
+        whenever(consulta.buscar(0, data)).thenReturn(listOf(item))
+        whenever(consulta.buscar(10, data)).thenReturn(listOf(item))
         whenever(consulta.verificar(item, data)).thenReturn(ResultadoSanitizacao(10, "APLICADO", "ok", 11))
         return service.previa("admin")
     }
@@ -86,7 +88,7 @@ class SanitizacaoContratoServiceTest {
     }
     @Test fun `mudanca nos vinculos desde a previa impede lancamentos`() {
         val p = previa()
-        whenever(consulta.buscar(10)).thenReturn(listOf(item.copy(reconciliacoes = emptyList())))
+        whenever(consulta.buscar(10, data)).thenReturn(listOf(item.copy(reconciliacoes = emptyList())))
         assertEquals("REJEITADO", service.aplicar("admin", AplicarSanitizacao(p.id, 10)).status)
         verifyNoInteractions(lancamentos)
     }
@@ -105,15 +107,30 @@ class SanitizacaoContratoServiceTest {
         assertEquals("REJEITADO", service.aplicar("admin", AplicarSanitizacao(p.id, 10)).status)
         verifyNoInteractions(lancamentos)
     }
+    @Test fun `mudanca de dia entre revalidacao e lote impede qualquer lancamento`() {
+        val p = previa()
+        whenever(consulta.dataCorrente()).thenReturn(data, "2026-09-25")
+        val resultado = service.aplicar("admin", AplicarSanitizacao(p.id, 10))
+        assertEquals("REJEITADO", resultado.status)
+        verifyNoInteractions(lancamentos)
+    }
+    @Test fun `periodo fechado impede qualquer cancelamento`() {
+        val p = previa()
+        doThrow(IllegalStateException("Período fechado")).whenever(consulta).validarPeriodo(item, data)
+        val resultado = service.aplicar("admin", AplicarSanitizacao(p.id, 10))
+        assertEquals("REJEITADO", resultado.status)
+        assertTrue(resultado.mensagem.contains("Período fechado"))
+        verifyNoInteractions(lancamentos)
+    }
     @Test fun `item estornado apos previa nao executa novamente`() {
         val p = previa()
-        whenever(consulta.buscar(10)).thenReturn(emptyList())
+        whenever(consulta.buscar(10, data)).thenReturn(emptyList())
         assertEquals("REJEITADO", service.aplicar("admin", AplicarSanitizacao(p.id, 10)).status)
         verifyNoInteractions(lancamentos)
     }
     @Test fun `item bloqueado nao pode ser forjado pelo cliente`() {
         whenever(consulta.dataCorrente()).thenReturn(data)
-        whenever(consulta.buscar()).thenReturn(listOf(item.copy(impedimentos = listOf("Parcial"))))
+        whenever(consulta.buscar(0, data)).thenReturn(listOf(item.copy(impedimentos = listOf("Parcial"))))
         val p = service.previa("admin")
         assertThrows(IllegalArgumentException::class.java) { service.aplicar("admin", AplicarSanitizacao(p.id, 10)) }
         verifyNoInteractions(lancamentos)
