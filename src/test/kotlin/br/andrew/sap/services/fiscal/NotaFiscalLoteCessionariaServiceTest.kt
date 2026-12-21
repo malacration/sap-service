@@ -167,7 +167,7 @@ class NotaFiscalLoteCessionariaServiceTest {
         }
         servico.editar("00000000000191", CessionariaEditRequest("Novo", "Novo Ltda"))
         val patch = enviados.single { it.method == org.springframework.http.HttpMethod.PATCH }
-        assertEquals("http://host-falso" + servico.path() + "('00000000000191')", (patch as org.springframework.http.RequestEntity.UriTemplateRequestEntity<*>).uriTemplate)
+        assertEquals("http://host-falso" + servico.path() + "('00000000000191')", patch.url.toString())
         assertEquals(mapOf("Name" to "Novo", "U_NomePdf" to "Novo Ltda"), patch.body)
     }
 

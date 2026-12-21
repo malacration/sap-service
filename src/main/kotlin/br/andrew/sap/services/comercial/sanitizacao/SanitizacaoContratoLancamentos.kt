@@ -28,9 +28,8 @@ class SanitizacaoContratoLancamentos(
         item.reconciliacoes.filter { it.cancelavel }.map { it.numero }.distinct().forEach { numero ->
             lote.add(BatchMethod.POST, mapOf("InternalReconciliationParams" to mapOf("ReconNum" to numero)), destino)
         }
-        // As ações nativas Cancel não aceitam data. Em HMG lançaram na data do documento
-        // original; a conferência aceita essa ou a data do SAP no momento da operação
-        // (ver SanitizacaoContratoConsulta.verificar).
+        // O serviço de sanitização só envia estes Cancel quando as datas originais
+        // coincidem com a data corrente do SAP e o período está aberto.
         item.apropriacoes.filter { !it.cancelada }.forEach {
             lote.add(BatchMethod.CANCEL, ChaveSanitizacao(it.docEntry), invoices)
         }

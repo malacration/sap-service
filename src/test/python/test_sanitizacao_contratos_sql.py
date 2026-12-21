@@ -58,10 +58,10 @@ class SanitizacaoSqlTest(unittest.TestCase):
         self.db.execute('INSERT INTO ORIN (DocEntry,DocNum,DocTotal,CANCELED) VALUES (50,60,?,?)', (quantidade * 10, cancelada))
         self.db.execute('INSERT INTO RIN1 VALUES (50,20,13,0,?)', (quantidade,))
 
-    def test_cancelada_e_vfec_elegivel_para_analise(self):
+    def test_cancelada_vfec_e_vfet_entram_na_previa(self):
         self.assertEqual([10], [r['TransId'] for r in self.query()])
         self.db.execute("UPDATE OJDT SET TransCode='VFET'")
-        self.assertEqual([], self.query())
+        self.assertEqual([('VFET', 10)], [(r['TransCode'], r['TransId']) for r in self.query()])
 
     def test_origem_ativa_sem_devolucao_nao_entra(self):
         self.db.execute("UPDATE OINV SET CANCELED='N'")

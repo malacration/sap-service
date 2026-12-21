@@ -1,3 +1,5 @@
+-- Adiantamentos (ODPI) do contrato com pago, apropriado e devolvido: base do AdiantamentoContratoService.
+-- Pelo sap-odbc: como view (SQLQueries) o Service Layer recusa o CASE e as subconsultas (Invalid SQL syntax).
 SELECT D."DocEntry", D."DocNum", D."DocDueDate", D."DocTotal", D."CANCELED" AS "Cancelado",
        D."DocStatus", COALESCE(P."Pago", 0) AS "Pago", COALESCE(P."PagamentosInvalidos", 0) AS "PagamentosInvalidos", COALESCE(A."Apropriado", 0) AS "Apropriado", COALESCE(A."ApropriacoesInvalidas", 0) AS "ApropriacoesInvalidas",
        CASE WHEN R."BaseEntry" IS NULL THEN 0 ELSE 1 END AS "Devolvido"
