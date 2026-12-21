@@ -88,6 +88,7 @@ class ContratoVendaFuturaController(
     val logger = LoggerFactory.getLogger(ContratoVendaFuturaController::class.java)
 
     @Autowired lateinit var emissaoAdiantamento: EmissaoAdiantamentoVendaFuturaService
+    @Autowired lateinit var conciliacaoDevolucaoEntrega: br.andrew.sap.services.comercial.devolucao.ConciliacaoDevolucaoEntregaService
     @Autowired lateinit var historico: HistoricoContratoService
     @Autowired lateinit var statusContrato: br.andrew.sap.services.comercial.StatusContratoVendaFuturaService
 
@@ -387,12 +388,20 @@ class ContratoVendaFuturaController(
         // nota está aberta e nunca foi reclassificada, não há o que reverter. Localiza aqui,
         // ainda na validação, para falhar ANTES de qualquer lançamento — do contrário o
         // vínculo, a conciliação do cliente e o VFDV já teriam sido postados sem rollback.
+        // So a reclassificacao ATIVA (nao estornada) e unica serve: a sanitizacao estorna o VFET e o VFEC
+        // juntos, e escolher pelo transcode pegaria o lancamento ja estornado e postaria um VFDV contra a
+        // redutora do cliente. VFEC ativo sem apropriacao ativa e estado inconsistente: tambem para.
+        val ativa = try { conciliacaoDevolucaoEntrega.reclassificacao(notaSaida) } catch (e: IllegalStateException) {
+            throw Exception("A nota de saída ${notaSaida.docNum} não possui uma única reclassificação (VFET) ativa a reverter; " +
+                "confira no SAP (ela pode ter sido sanitizada)")
+        }
+        if (ativa.apropriada)
+            throw Exception("A nota de saída ${notaSaida.docNum} tem reclassificação VFEC ativa sem apropriação ativa; " +
+                "resolva no SAP antes de vincular a devolução")
         val reclassificacao = journalEntriesService
             .getAll(JournalEntry::class.java, Filter(Predicate("Reference", notaSaida.docNum ?: "", Condicao.EQUAL)))
-            .firstOrNull {
-                it.TransactionCode == TransactionCodeTypes.VFET.toString() ||
-                it.TransactionCode == TransactionCodeTypes.VFEC.toString()
-            } ?: throw Exception("A nota de saída ${notaSaida.docNum} não possui reclassificação (VFET/VFEC) a reverter")
+            .firstOrNull { it.JdtNum == ativa.transId }
+            ?: throw Exception("A reclassificação ativa ${ativa.transId} da nota ${notaSaida.docNum} não foi encontrada")
 
         // ---- Execução (cada passo é idempotente: um retry após falha parcial é seguro) ----
         // 3. Vincular a devolução ao contrato (pula se já vinculada).
