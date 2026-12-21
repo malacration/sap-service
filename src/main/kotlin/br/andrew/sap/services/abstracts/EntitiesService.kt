@@ -14,7 +14,9 @@ import org.springframework.data.domain.Pageable
 import org.springframework.http.RequestEntity
 import org.springframework.web.client.HttpClientErrorException
 import org.springframework.web.client.RestTemplate
+import java.net.URI
 import java.net.URLDecoder
+import java.net.URLEncoder
 
 open abstract class EntitiesService<T>(protected val env: SapEnvrioment,
                                   protected val restT: RestTemplate,
@@ -73,15 +75,15 @@ open abstract class EntitiesService<T>(protected val env: SapEnvrioment,
         }
     }
 
+    /** Chave OData segura: numero passa, texto vira 'texto' (aspas dobradas) e tudo e codificado para nao escapar do segmento. */
+    private fun uri(id: String, sufixo: String = ""): URI =
+        URI.create(env.host + this.path() + "(" + chaveOData(id) + ")" + sufixo)
+
     fun update(entry : Any, id : String): OData?{
-        val idNew = if(id.toIntOrNull() == null && id[0] != "'"[0])
-            "'$id'"
-        else
-            id
         return comCarimbo(entry, criacao = false) { corpo ->
             exchangeWithValidSession(OData::class.java) { session ->
                 RequestEntity
-                    .patch(env.host+this.path()+"($idNew)")
+                    .patch(uri(id))
                     .header("cookie", session.cookieHeader())
                     .body(corpo)
             }
@@ -121,7 +123,7 @@ open abstract class EntitiesService<T>(protected val env: SapEnvrioment,
             comCarimbo(entry, criacao = false) { corpo ->
                 exchangeWithValidSession(OData::class.java) { session ->
                     val requisicao = RequestEntity
-                        .patch(env.host+this.path()+"($id)")
+                        .patch(uri(id))
                         .header("cookie", session.cookieHeader())
                     if (etag != null) requisicao.header("If-Match", etag)
                     requisicao.body(corpo)
@@ -141,14 +143,10 @@ open abstract class EntitiesService<T>(protected val env: SapEnvrioment,
      * descoberto primeiro).
      */
     fun updateReplacingCollections(entry : Any, id : String): OData?{
-        val idNew = if(id.toIntOrNull() == null && id[0] != "'"[0])
-            "'$id'"
-        else
-            id
         return comCarimbo(entry, criacao = false) { corpo ->
             exchangeWithValidSession(OData::class.java) { session ->
                 RequestEntity
-                    .patch(env.host+this.path()+"($idNew)")
+                    .patch(uri(id))
                     .header("cookie", session.cookieHeader())
                     .header("B1S-ReplaceCollectionsOnPatch", "true")
                     .body(corpo)
@@ -160,7 +158,7 @@ open abstract class EntitiesService<T>(protected val env: SapEnvrioment,
         return comCarimbo(entry, criacao = false, substituicao = true) { corpo ->
             exchangeWithValidSession(OData::class.java) { session ->
                 RequestEntity
-                    .put(env.host+this.path()+"($id)")
+                    .put(uri(id))
                     .header("cookie", session.cookieHeader())
                     .body(corpo)
             }
@@ -170,7 +168,7 @@ open abstract class EntitiesService<T>(protected val env: SapEnvrioment,
     fun cancel(id : String): OData? {
         return exchangeWithValidSession(OData::class.java) { session ->
             RequestEntity
-                .post(env.host+this.path()+"($id)/Cancel")
+                .post(uri(id, "/Cancel"))
                 .header("cookie", session.cookieHeader())
                 .build()
         }.body
@@ -191,13 +189,9 @@ open abstract class EntitiesService<T>(protected val env: SapEnvrioment,
     //Se nao for int adicionar aspas! Se ja existir aspas nao fazer nada.
     open fun getById(id : String) : OData {
         try{
-            val idNew = if(id.toIntOrNull() == null && id[0] != "'"[0])
-                "'$id'"
-            else
-                id
             return exchangeWithValidSession(OData::class.java) { session ->
                 RequestEntity
-                    .get(env.host+this.path()+"(${idNew})")
+                    .get(uri(id))
                     .header("cookie", session.cookieHeader())
                     .build()
             }.body!!
@@ -210,10 +204,12 @@ open abstract class EntitiesService<T>(protected val env: SapEnvrioment,
         return getById(id.toString())
     }
 
-    fun delete(id : String) : OData? {
+    fun delete(id : String) : OData? = excluir(uri(id))
+
+    private fun excluir(uri: URI) : OData? {
         return exchangeWithValidSession(OData::class.java) { session ->
             RequestEntity
-                .delete(env.host+this.path()+"(${id})")
+                .delete(uri)
                 .header("cookie", session.cookieHeader())
                 .build()
         }.body
@@ -288,7 +284,7 @@ open abstract class EntitiesService<T>(protected val env: SapEnvrioment,
     fun cruUp(body: String, id : String): OData{
         return exchangeWithValidSession(OData::class.java) { session ->
             RequestEntity
-                .patch(env.host+this.path()+"($id)")
+                .patch(uri(id))
                 .header("cookie", session.cookieHeader())
                 .body(body)
         }.body!!
@@ -333,10 +329,28 @@ open abstract class EntitiesService<T>(protected val env: SapEnvrioment,
         }.body ?: OData()
     }
 
+    companion object {
+        private fun codifica(chave: String) = URLEncoder.encode(chave, "UTF-8").replace("+", "%20")
+            .replace("%27", "'").replace("%3D", "=").replace("%2C", ",")
 
+        private fun literal(texto: String) = "'" + texto.replace("'", "''") + "'"
+
+        /** Chave de entidade OData: 12 | 'ABC' | ABC | 'A''B'. Numero (cabe em Int) passa cru; o resto vira literal escapado. */
+        fun chaveOData(id: String): String {
+            require(id.isNotBlank()) { "id nao pode ser vazio" }
+            val chave = when {
+                id.toIntOrNull() != null -> id
+                id.length > 1 && id.startsWith("'") && id.endsWith("'") -> literal(id.substring(1, id.length - 1).replace("''", "'"))
+                else -> literal(id)
+            }
+            return codifica(chave)
+        }
+
+        /** Chave composta tipada: nomes vem do codigo; Int/Long cru, o resto literal escapado. */
+        fun chaveComposta(vararg partes: Pair<String, Any>): String = partes.joinToString(",") { (campo, valor) ->
+            campo + "=" + codifica(if (valor is Int || valor is Long) valor.toString() else literal(valor.toString()))
+        }
+    }
+
+    fun deleteChave(vararg partes: Pair<String, Any>): OData? = excluir(URI.create(env.host + this.path() + "(" + chaveComposta(*partes) + ")"))
 }
-
-
-
-
-

@@ -44,7 +44,7 @@ class UserFieldsMDService(env: SapEnvrioment, restTemplate: RestTemplate,
         if(result.tryGetValues<FieldMd>().isNotEmpty()){
             result.tryGetValues<FieldMd>().forEach {
                 logger.info("Deletando o campo ${field.name}")
-                delete("TableName='${field.tableName}', FieldID=${it.FieldID}")
+                deleteChave("TableName" to field.tableName, "FieldID" to it.FieldID!!.toInt())
             }
         }
         logger.info("Recriando o campo ${field.name}")
