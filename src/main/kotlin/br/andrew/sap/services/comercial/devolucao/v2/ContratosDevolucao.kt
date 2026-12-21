@@ -1,6 +1,7 @@
 package br.andrew.sap.services.comercial.devolucao.v2
 
 import br.andrew.sap.model.sap.documents.base.DocumentLines
+import com.fasterxml.jackson.annotation.JsonIgnore
 import java.math.BigDecimal
 
 data class Bloqueio(val codigo: String, val mensagem: String)
@@ -15,9 +16,21 @@ data class LinhaDisponivelDevolucao(
     val disponivel: BigDecimal, val precoUnitario: BigDecimal, val lotes: List<LoteDisponivelDevolucao>,
 )
 
+/** Whole-line amounts of the invoice (for the full INV1 quantity), at the SAP amount precision. */
+data class ValorLinhaDevolucao(
+    val linha: Int, val mercadoria: BigDecimal, val frete: BigDecimal, val tributos: BigDecimal,
+)
+
+/** Estimation inputs; server-side only. Null on the snapshot when they could not be read. */
+data class BaseValoresDevolucao(
+    val casas: Int, val freteNota: BigDecimal, val freteSemLinha: BigDecimal, val ajusteTributos: BigDecimal,
+    val linhas: List<ValorLinhaDevolucao>,
+)
+
 data class ItensDevolucao(
     val contrato: Int, val nota: Int, val notaNum: String?, val versao: String,
     val linhas: List<LinhaDisponivelDevolucao>, val bloqueios: List<Bloqueio>,
+    @get:JsonIgnore val valores: BaseValoresDevolucao? = null,
 )
 
 data class LotePedidoDevolucao(val lote: String, val quantidade: BigDecimal)
@@ -34,6 +47,7 @@ data class PedidoDevolucaoEntrega(
 data class SelecaoValidada(
     val linhasOrin: List<DocumentLines>, val valorMercadoria: BigDecimal, val valorFrete: BigDecimal,
     val valorDevolucaoEstimado: BigDecimal, val assinaturaSelecao: String, val bloqueios: List<Bloqueio>,
+    val avisos: List<String> = emptyList(),
 )
 
 data class SelecaoPrevia(

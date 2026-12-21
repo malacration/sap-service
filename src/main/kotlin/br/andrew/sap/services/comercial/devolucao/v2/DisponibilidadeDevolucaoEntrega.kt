@@ -14,6 +14,8 @@ import java.security.MessageDigest
 /** Read-only snapshot. Any provenance not established by the queries is explicitly blocked. */
 @Service
 class DisponibilidadeDevolucaoEntrega(private val invoices: InvoiceService, private val odbc: OdbcClient) {
+    private companion object { const val LIMITE = 10000 }
+
     fun casasQuantidade(): Int {
         val rows = odbc.consultar(SqlResource.carregar("odbc/devolucao-v2-precisao.sql"), emptyMap(), 2).rows
         require(rows.size == 1) { "Não foi possível determinar a precisão de quantidade do SAP" }
@@ -28,13 +30,17 @@ class DisponibilidadeDevolucaoEntrega(private val invoices: InvoiceService, priv
         val bloqueios = mutableListOf<Bloqueio>()
         if (invoice.U_entrega_vf != 1) bloqueios += Bloqueio("NAO_ENTREGA_VF", "A nota não é uma entrega de venda futura.")
         if (invoice.Cancelled == Cancelled.tYES) bloqueios += Bloqueio("NOTA_CANCELADA", "A nota está cancelada.")
-        // Direct RIN1 links cannot rule out an indirect or unbased return in SAP.
-        bloqueios += Bloqueio("DEVOLUCAO_INDIRETA_NAO_VERIFICADA", "Não foi possível excluir devoluções indiretas ou sem vínculo com a nota.")
         val params = mapOf("nota" to nota)
-        fun consulta(nome: String) = odbc.consultar(SqlResource.carregar("odbc/$nome.sql"), params, 10000).rows
+        fun consulta(nome: String) = odbc.consultar(SqlResource.carregar("odbc/$nome.sql"), params, LIMITE).let {
+            check(!it.truncated && it.rows.size < LIMITE) { "Consulta $nome truncada" }
+            it.rows
+        }
         val linhas = consulta("devolucao-v2-linhas")
         val movimentos = consulta("devolucao-v2-lotes-nota")
         val retornos = consulta("devolucao-v2-retornos")
+        val identidades = consulta("devolucao-v2-identidade-lotes")
+            .associate { (it.string("ItemCode") to it.string("BatchNum")) to it.int("Identidades") }
+        bloqueios += devolucoesIndiretas { consulta("devolucao-v2-devolucoes-indiretas") }
         require(linhas.isNotEmpty()) { "Não foi possível obter as linhas da nota" }
         val numeros = linhas.map { it.int("LineNum") }.toSet()
         val numerosNota = invoice.DocumentLines.mapNotNull { it.LineNum }.toSet()
@@ -82,8 +88,6 @@ class DisponibilidadeDevolucaoEntrega(private val invoices: InvoiceService, priv
             }
             val originais = mutableMapOf<String, BigDecimal>()
             if (gerenciado) {
-                // SAP batch identity and cancellation/reversal movements still need independent evidence.
-                bloqueios += Bloqueio("IDENTIDADE_LOTE_NAO_VERIFICADA", "A identidade e o histórico dos lotes da linha $numero ainda não foram validados.")
                 movimentos.filter { it.int("BaseLinNum") == numero }.forEach { movimento ->
                     val lote = movimento["BatchNum"]?.toString()
                     if (lote.isNullOrBlank() || movimento.string("ItemCode") != item || movimento.string("WhsCode") != deposito || movimento.string("Direction") != "1") {
@@ -96,6 +100,12 @@ class DisponibilidadeDevolucaoEntrega(private val invoices: InvoiceService, priv
                 }
                 if (originais.values.fold(BigDecimal.ZERO, BigDecimal::add).compareTo(entregue) != 0 || lotesDevolvidos.keys.any { it !in originais })
                     bloqueios += Bloqueio("LOTE_ORIGEM_DIVERGENTE", "Os lotes da linha $numero não fecham com a nota e as devoluções.")
+                // Batch identity is (ItemCode, DistNumber) -> OBTN.AbsEntry; it must resolve to exactly one record.
+                (originais.keys + lotesDevolvidos.keys).forEach { lote ->
+                    val total = identidades[item to lote] ?: 0
+                    if (total != 1) bloqueios += Bloqueio("IDENTIDADE_LOTE_NAO_VERIFICADA",
+                        "O lote $lote da linha $numero não tem identidade única no SAP ($total cadastros encontrados).")
+                }
             }
             val lotes = originais.toSortedMap().map { (lote, quantidade) ->
                 val retornado = lotesDevolvidos[lote] ?: BigDecimal.ZERO
@@ -106,6 +116,7 @@ class DisponibilidadeDevolucaoEntrega(private val invoices: InvoiceService, priv
             LinhaDisponivelDevolucao(numero, item, row["Dscription"]?.toString(), row["unitMsr"]?.toString(), gerenciado,
                 entregue, devolvido, entregue - devolvido, row.decimal("LineTotal").divide(entregue, 6, RoundingMode.HALF_UP), lotes)
         }.sortedBy { it.linha }
+        val valores = baseValores(linhas) { nome -> consulta(nome) }
         val canonico = buildString {
             fun campo(value: Any?) { val texto = value?.toString() ?: ""; append(texto.length).append(':').append(texto) }
             campo(contrato); campo(nota)
@@ -116,10 +127,63 @@ class DisponibilidadeDevolucaoEntrega(private val invoices: InvoiceService, priv
                 linha.lotes.forEach { lote -> campo(lote.lote); campo(lote.entregue); campo(lote.devolvido); campo(lote.disponivel) }
             }
             bloqueios.distinct().sortedWith(compareBy({ it.codigo }, { it.mensagem })).forEach { campo(it.codigo); campo(it.mensagem) }
+            campo(valores != null)
+            valores?.let { base ->
+                campo(base.casas); campo(base.freteNota); campo(base.freteSemLinha); campo(base.ajusteTributos)
+                base.linhas.forEach { campo(it.linha); campo(it.mercadoria); campo(it.frete); campo(it.tributos) }
+            }
         }
         val versao = MessageDigest.getInstance("SHA-256").digest(canonico.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
-        return ItensDevolucao(contrato, nota, invoice.docNum, versao, disponiveis, bloqueios.distinct())
+        return ItensDevolucao(contrato, nota, invoice.docNum, versao, disponiveis, bloqueios.distinct(), valores)
+    }
+
+    /**
+     * Evidence-based check (supervisor decision 2026-12-18): a non-cancelled ORIN/ORDN of the same customer, dated on or
+     * after the invoice, with a line for one of the invoice's items that is NOT directly based on this invoice. Such a
+     * document may be an unlinked return of this NF, so it blocks. A query failure blocks too.
+     */
+    private fun devolucoesIndiretas(consulta: () -> List<Map<String, Any?>>): List<Bloqueio> {
+        val linhas = try { consulta() } catch (e: Exception) {
+            return listOf(Bloqueio("DEVOLUCAO_INDIRETA_NAO_VERIFICADA", "Não foi possível verificar devoluções sem vínculo com a nota."))
+        }
+        if (linhas.isEmpty()) return emptyList()
+        val documentos = linhas.map { (if (it.string("Tipo") == "ORDN") "devolução" else "nota de crédito") + " nº " + it.string("DocNum") }
+            .distinct().sorted()
+        val lista = documentos.take(10).joinToString(", ") + if (documentos.size > 10) " e mais ${documentos.size - 10}" else ""
+        return listOf(Bloqueio("DEVOLUCAO_INDIRETA_NAO_VERIFICADA",
+            "O cliente tem devoluções de itens desta nota sem vínculo direto com ela ($lista). Confira no SAP antes de devolver pelo portal."))
+    }
+
+    /**
+     * Inputs of the money estimate. Merchandise = INV1.LineTotal less its share of the header discount; freight = the
+     * line freight (INV13), which SAP copies proportionally to a based ORIN (HMG: ORIN 143787 got 22/40 of NF 152217's
+     * 640); taxes = whatever DocTotal holds beyond lines and freight (taxes outside the price, ICMS desonerado, rounding),
+     * apportioned by line value. Returns null when any input is missing or inconsistent.
+     */
+    private fun baseValores(linhas: List<Map<String, Any?>>, consulta: (String) -> List<Map<String, Any?>>): BaseValoresDevolucao? = try {
+        val cabecalho = consulta("devolucao-v2-valores").single()
+        val casas = cabecalho.int("SumDec").also { require(it in 0..6) }
+        val totalLinhas = cabecalho.decimal("TotalLinhas")
+        val desconto = cabecalho.decimal("DiscSum")
+        val freteNota = cabecalho.decimal("TotalExpns")
+        val fretes = consulta("devolucao-v2-frete-linhas").associate { it.int("LineNum") to it.decimal("Frete") }
+        require(linhas.fold(BigDecimal.ZERO) { soma, row -> soma + row.decimal("LineTotal") }.compareTo(totalLinhas) == 0)
+        require(fretes.keys.all { numero -> linhas.any { it.int("LineNum") == numero } })
+        val ajuste = cabecalho.decimal("DocTotal") - (totalLinhas - desconto) - freteNota
+        require(totalLinhas.signum() > 0 || (desconto.signum() == 0 && ajuste.signum() == 0))
+        fun rateio(valor: BigDecimal, linha: BigDecimal) =
+            if (totalLinhas.signum() == 0) BigDecimal.ZERO else valor.multiply(linha).divide(totalLinhas, casas, RoundingMode.HALF_UP)
+        val porLinha = linhas.map { row ->
+            val total = row.decimal("LineTotal")
+            ValorLinhaDevolucao(row.int("LineNum"), (total - rateio(desconto, total)).setScale(casas, RoundingMode.HALF_UP),
+                (fretes[row.int("LineNum")] ?: BigDecimal.ZERO).setScale(casas, RoundingMode.HALF_UP), rateio(ajuste, total))
+        }.sortedBy { it.linha }
+        val freteSemLinha = freteNota - fretes.values.fold(BigDecimal.ZERO, BigDecimal::add)
+        require(freteSemLinha.signum() >= 0)
+        BaseValoresDevolucao(casas, freteNota, freteSemLinha, ajuste, porLinha)
+    } catch (e: Exception) {
+        null
     }
 
     private fun Map<String, Any?>.string(chave: String): String = requireNotNull(this[chave]) { "Campo ausente na consulta: $chave" }.toString()
