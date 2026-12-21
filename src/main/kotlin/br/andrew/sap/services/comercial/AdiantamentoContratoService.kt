@@ -1,7 +1,8 @@
 package br.andrew.sap.services.comercial
 
-import br.andrew.sap.infrastructure.odata.Parameter
-import br.andrew.sap.services.abstracts.SqlQueriesService
+import br.andrew.sap.infrastructure.json.JacksonMappers
+import br.andrew.sap.services.odbc.OdbcClient
+import br.andrew.sap.services.odbc.SqlResource
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import org.springframework.stereotype.Service
 import java.math.BigDecimal
@@ -55,7 +56,11 @@ fun dataSap(valor: String): LocalDate {
 }
 
 @Service
-class AdiantamentoContratoService(private val sql: SqlQueriesService) {
+class AdiantamentoContratoService(private val odbc: OdbcClient) {
+    private val mapper = JacksonMappers.kotlin()
+
+    // sap-odbc, nao view: o SQLQueries do Service Layer recusa o CASE e as subconsultas desta consulta.
     fun classificar(idContrato: Int): List<AdiantamentoContrato> =
-        sql.getAll("adiantamentos-contrato-classificacao.sql", listOf(Parameter("idContrato", idContrato)))
+        odbc.consultar(SqlResource.carregar("odbc/adiantamentos-contrato-classificacao.sql"), mapOf("idContrato" to idContrato), 1000)
+            .rows.map { mapper.convertValue(it, AdiantamentoContrato::class.java) }
 }

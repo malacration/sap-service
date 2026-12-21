@@ -1,6 +1,12 @@
 package br.andrew.sap.services.comercial
 
 import br.andrew.sap.infrastructure.odata.OData
+import br.andrew.sap.services.odbc.OdbcClient
+import br.andrew.sap.services.odbc.QueryResponse
+import org.mockito.kotlin.any
+import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.eq
+import org.mockito.kotlin.mock
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -38,8 +44,21 @@ class AdiantamentoContratoServiceTest {
     }
 
     @Test
+    fun `le a linha do sap-odbc`() {
+        val odbc = mock<OdbcClient> {
+            on { consultar(any(), eq(mapOf("idContrato" to 7)), any()) } doReturn
+                QueryResponse(rows = listOf(mapOf("DocEntry" to 1, "DocNum" to 2, "DocDueDate" to "2027-01-01T00:00",
+                    "DocTotal" to "100.00", "Cancelado" to "N", "DocStatus" to "O", "Pago" to "20.00", "Apropriado" to "0", "Devolvido" to 0,
+                    "PagamentosInvalidos" to 0, "ApropriacoesInvalidas" to 0)))
+        }
+        val adiantamento = AdiantamentoContratoService(odbc).classificar(7).single()
+        assertEquals(ClasseAdiantamento.PARCIAL, adiantamento.classe())
+        assertEquals(java.time.LocalDate.of(2027, 1, 1), adiantamento.vencimento())
+    }
+
+    @Test
     fun `consulta soma apenas recebimentos ativos de adiantamentos`() {
-        val sql = requireNotNull(javaClass.getResource("/views/venda-futura/adiantamentos-contrato-classificacao.sql")).readText()
+        val sql = requireNotNull(javaClass.getResource("/odbc/adiantamentos-contrato-classificacao.sql")).readText()
         assertTrue(sql.contains("SUM(L.\"SumApplied\")"))
         assertTrue(sql.contains("P.\"Canceled\" = 'N'"))
         assertTrue(sql.contains("L.\"InvType\" = '203'"))
