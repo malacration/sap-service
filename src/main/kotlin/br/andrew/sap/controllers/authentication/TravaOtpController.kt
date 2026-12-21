@@ -80,7 +80,8 @@ class TravaOtpController(
             val doc = contrato ?: throw IllegalArgumentException("Informe o contrato: o codigo da regra $regraNorm so vale para um contrato")
             // Sem o registro de quem gerou, a troca do codigo e recusada: grava antes de devolver.
             liberacaoContratoService.registrarEmissao(regraContrato, doc, janela,
-                Solicitante(user?.id ?: "desconhecido", user?._name ?: "desconhecido", user?.origin?.name), limite, vencimento, frete)
+                Solicitante(user?.id ?: "desconhecido", user?._name ?: "desconhecido", user?.origin?.name,
+                    user?.userName), limite, vencimento, frete)
             travaOtpService.gerar(regraNorm, janela, doc.toString())
         } else {
             travaOtpService.gerar(regraNorm, janela)

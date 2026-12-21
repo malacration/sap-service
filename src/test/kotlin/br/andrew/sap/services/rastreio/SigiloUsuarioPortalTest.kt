@@ -118,4 +118,23 @@ class SigiloAutorizacaoTest {
         val fallback = SigiloUsuarioPortal.limpar(stored) as br.andrew.sap.model.sistema.Autorizacao
         assertEquals("Usuário do portal (E123/V45)", fallback.U_solicitante)
     }
+    @Test
+    fun `aprovacao e rejeicao nao expoem login do autorizador`() {
+        val service = mock(br.andrew.sap.services.autorizacao.AutorizacaoService::class.java)
+        val autorizadores = mock(br.andrew.sap.services.autorizacao.AutorizadorService::class.java)
+        val autorizacao = br.andrew.sap.model.sistema.Autorizacao("17", "DESCONTO", "C1", "{}").also {
+            it.Code = 3; it.U_autorizador = "98765432100"
+        }
+        whenever(service.get(3)).thenReturn(autorizacao)
+        val mvc = MockMvcBuilders.standaloneSetup(br.andrew.sap.controllers.autorizacao.AutorizacaoController(service, autorizadores))
+            .setControllerAdvice(OcultaUsuarioPortalNaResposta()).build()
+        listOf("APROVADO", "REJEITADO").forEach { status ->
+            autorizacao.U_status = status
+            val corpo = mvc.perform(get("/autorizacao/3")).andReturn().response.contentAsString
+            assertFalse(corpo.contains("98765432100"), corpo)
+            assertTrue(corpo.contains("Usuário do portal"), corpo)
+            assertEquals("98765432100", autorizacao.U_autorizador)
+        }
+    }
+
 }

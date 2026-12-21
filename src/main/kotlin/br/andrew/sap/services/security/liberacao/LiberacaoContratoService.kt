@@ -20,7 +20,7 @@ import java.util.UUID
  * Quem pede ou usa a liberacao. `chave` (origem + id) e o que amarra o nonce: colaborador (EmployeeID)
  * e vendedor (SalesPersonCode) dividem o mesmo espaco numerico de id. `nome` so vai para log e aviso.
  */
-data class Solicitante(val id: String, val nome: String, val origem: String? = null) {
+data class Solicitante(val id: String, val nome: String, val origem: String? = null, val login: String? = null) {
     val chave: String get() = origem?.let { "$it:$id" } ?: id
 }
 
@@ -104,8 +104,9 @@ class LiberacaoContratoService(
             throw IllegalArgumentException("Novo vencimento so se aplica a regra ${RegraLiberacaoContrato.INADIMPLENCIA_CONTRATO}")
         if (vencimento != null && vencimento.isBefore(LocalDate.now(clock.withZone(zonaNegocio))))
             throw IllegalArgumentException("O novo vencimento nao pode estar no passado")
-        val emissao = EmissaoOtp(liberador.id, liberador.nome, Instant.now(clock).toString(), limite, vencimento?.toString(),
-            frete?.setScale(4, java.math.RoundingMode.HALF_UP), liberador.chave)
+        val emissao = EmissaoOtp(liberador.id, nomeSeguro(liberador.nome, liberador.login, liberador.chave)
+            ?: nomeNeutro(liberador.chave), Instant.now(clock).toString(), limite, vencimento?.toString(),
+            frete?.setScale(4, java.math.RoundingMode.HALF_UP), liberador.chave, liberador.login)
         // duas janelas: o codigo vale na janela em que nasceu e na seguinte
         store.registrarEmissao(regra.name, contrato, janela, emissao, Duration.ofSeconds(otpService.janelaSegundos * 2 + 30))
     }
@@ -149,10 +150,16 @@ class LiberacaoContratoService(
             emitidoEm = agora.toString(),
             expiraEm = agora.plus(ttl).toString(),
             geradoPorId = emissao.geradoPorId,
-            geradoPorNome = emissao.geradoPorNome,
+            geradoPorNome = nomeSeguro(emissao.geradoPorNome, emissao.geradoPorLogin, emissao.geradoPorChave)
+                ?: nomeNeutro(emissao.geradoPorChave),
             limite = emissao.limite,
             vencimento = emissao.vencimento,
             frete = emissao.frete,
+            usuarioNome = nomeSeguro(solicitante.nome, solicitante.login, solicitante.chave)
+                ?: nomeNeutro(solicitante.chave),
+            usuarioLogin = solicitante.login,
+            geradoPorChave = emissao.geradoPorChave,
+            geradoPorLogin = emissao.geradoPorLogin,
         )
         val emitido = store.emitir(hash(nonce), liberacao, ttl, janela,
             Duration.ofSeconds(otpService.janelaSegundos * 2 + 30))
@@ -243,14 +250,37 @@ class LiberacaoContratoService(
             avisar("Liberacao ${liberacao.regra} usada no contrato ${reserva.contrato} por $usuarioNome " +
                 "(codigo gerado por ${liberacao.geradoPorNome})" + (detalhe?.let { ": $it" } ?: ""))
             val regra = liberacao.regraEnum()
+            val nomeSolicitante = nomeSeguro(liberacao.usuarioNome, liberacao.usuarioLogin, liberacao.usuario)
+                ?: nomeNeutro(liberacao.usuario)
+            val nomeLiberador = nomeSeguro(liberacao.geradoPorNome, liberacao.geradoPorLogin, liberacao.geradoPorId)
+                ?: nomeNeutro(liberacao.geradoPorChave)
             // Code fixo pela reserva + regra (nada derivado do nonce vai para o SAP): uma linha por liberacao usada
             historico?.registrar(reserva.contrato,
                 if (regra == RegraLiberacaoContrato.DESCONTO_CONTRATO) TipoEventoContrato.DESCONTO_LIBERADO else TipoEventoContrato.LIBERACAO_USADA,
-                detalhe = "Regra ${liberacao.regra} (${regra.descricao}); solicitada por $usuarioNome; liberada por ${liberacao.geradoPorNome}" +
+                detalhe = br.andrew.sap.services.rastreio.HistoricoContratoService.DETALHE_LIBERACAO_NOMES_SEGUROS +
+                    "Regra ${liberacao.regra} (${regra.descricao}); solicitada por $nomeSolicitante; liberada por $nomeLiberador" +
                     (liberacao.limite?.let { "; teto $it%" } ?: "") + (detalhe?.let { "; $it" } ?: ""),
                 chave = "LIB-" + reserva.token.replace("-", "") + "-" + regra.ordinal)
         }
     }
+
+    private fun nomeSeguro(nome: String?, login: String?, chave: String?): String? = nome?.trim()?.takeIf {
+        !login.isNullOrBlank() && it.isNotEmpty() && !it.equals(login, ignoreCase = true) &&
+            !it.equals(chave, ignoreCase = true) && !br.andrew.sap.model.authentication.IdentidadePortal.nomeIdentifica(it, login) &&
+            br.andrew.sap.model.authentication.IdentidadePortal.emailValido(it) == null
+    }
+
+    private fun nomeNeutro(chave: String?): String {
+        val partes = chave.orEmpty().split(":", limit = 2)
+        val id = partes.getOrNull(1)?.toIntOrNull()
+        val origem = partes.firstOrNull()
+        val empId = id.takeIf { origem == "EmployeesInfo" }
+        val slpCode = id.takeIf { origem == "SalePerson" }
+        return br.andrew.sap.model.authentication.IdentidadePortal.nomeNeutro(empId, slpCode)
+    }
+
+    private fun nomeParaHistorico(solicitante: Solicitante): String =
+        nomeSeguro(solicitante.nome, solicitante.login, solicitante.chave) ?: nomeNeutro(solicitante.chave)
 
     fun liberar(reserva: ReservaLiberacao) {
         reserva.porHash.keys.forEach { hash ->
@@ -285,7 +315,8 @@ class LiberacaoContratoService(
         store.cancelar(contrato, solicitante.chave, regra.name)
         log.info("Liberacao {} cancelada: contrato {} usuario {}", regra, contrato, solicitante.chave)
         historico?.registrar(contrato, TipoEventoContrato.LIBERACAO_CANCELADA,
-            detalhe = "Regra ${regra.name} (${regra.descricao}) descartada por ${solicitante.nome}")
+            detalhe = br.andrew.sap.services.rastreio.HistoricoContratoService.DETALHE_LIBERACAO_NOMES_SEGUROS +
+                "Regra ${regra.name} (${regra.descricao}) descartada por ${nomeParaHistorico(solicitante)}")
     }
 
     private fun validas(contrato: Int, usuario: String, nonces: List<String>?): Map<RegraLiberacaoContrato, Pair<String, Liberacao>> =

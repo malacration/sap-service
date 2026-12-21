@@ -114,7 +114,7 @@ class HistoricoContratoServiceTest {
             HistoricoContratoService.codigo(TipoEventoContrato.ADIANTAMENTO_VINCULADO, DocumentoEvento("ODPI", 5), null, 2))
         assertNotEquals(HistoricoContratoService.codigo(TipoEventoContrato.TROCA, null, null, 7),
             HistoricoContratoService.codigo(TipoEventoContrato.TROCA, null, null, 7))
-        // chave longa e cortada, o contrato nao
+        // chave longa usa hash, o contrato nao e cortado
         val longo = HistoricoContratoService.codigo(TipoEventoContrato.TROCA, null, "x".repeat(80), Int.MAX_VALUE)
         assertEquals(50, longo.length)
         assertTrue(longo.endsWith("-C${Int.MAX_VALUE}"), longo)
@@ -201,17 +201,20 @@ class HistoricoTrocaDetalheTest {
 
 class HistoricoTrocaChaveTest {
     private fun chave(contrato: Int = 658, assinatura: String = "abc", devolvidos: List<Int> = listOf(2),
-                      gerados: List<String> = listOf("oDownPayments:900"), liberacoes: List<String> = listOf()) =
-        HistoricoContratoService.chaveTroca(contrato, assinatura, devolvidos, gerados, liberacoes)
+                      gerados: List<String> = listOf("oDownPayments:900"), liberacoes: List<String> = listOf(),
+                      valores: List<BigDecimal> = listOf(BigDecimal("10.00"))) =
+        HistoricoContratoService.chaveTroca(contrato, assinatura, devolvidos, gerados, liberacoes, valores)
 
     @Test
     fun `chave da troca e a mesma na nova tentativa e muda entre trocas de verdade`() {
         org.junit.jupiter.api.Assertions.assertEquals(chave(), chave(gerados = listOf("oDownPayments:900")))
         org.junit.jupiter.api.Assertions.assertEquals(chave(gerados = listOf("a:1", "b:2")), chave(gerados = listOf("b:2", "a:1")))
         listOf(chave(contrato = 659), chave(assinatura = "abd"), chave(devolvidos = listOf(3)),
-            chave(gerados = listOf("oDownPayments:901")), chave(liberacoes = listOf("n1"))).forEach {
+            chave(gerados = listOf("oDownPayments:901")), chave(liberacoes = listOf("n1")),
+            chave(valores = listOf(BigDecimal("10.01")))).forEach {
             org.junit.jupiter.api.Assertions.assertNotEquals(chave(), it)
         }
+        org.junit.jupiter.api.Assertions.assertEquals(chave(), chave(valores = listOf(BigDecimal("10.000"))))
         val code = HistoricoContratoService.codigo(TipoEventoContrato.TROCA, null, chave(), Int.MAX_VALUE)
         org.junit.jupiter.api.Assertions.assertTrue(code.length <= 50 && code.startsWith("TROCA-") && code.endsWith("-C${Int.MAX_VALUE}"), code)
     }
@@ -270,4 +273,41 @@ class HistoricoContratoAcessoTest {
         assertEquals("Sistema", EventoContratoDto.de(EventoContrato("x", U_Tipo = "STATUS_ALTERADO", U_Usuario = "sistema",
             U_Nome = "Sistema"), admin = false).nome)
     }
+    @Test
+    fun `detalhe legado de liberacao nao e exposto a nao administrador`() {
+        val evento = EventoContrato(Code = "x", Name = "LIBERACAO_USADA", U_Contrato = 7,
+            U_Tipo = "LIBERACAO_USADA", U_Nome = "Nome", U_Usuario = "outro", U_Detalhe =
+                "solicitada por 12345678900; liberada por login.aprovador")
+        listOf("LIBERACAO_USADA", "DESCONTO_LIBERADO", "LIBERACAO_CANCELADA").forEach { tipo ->
+            assertNull(EventoContratoDto.de(evento.copy(U_Tipo = tipo), false).detalhe)
+        }
+        assertTrue(EventoContratoDto.de(evento, true).detalhe!!.contains("12345678900"))
+    }
+
+    @Test
+    fun `detalhe de liberacao com nomes verificados e visivel para admin e nao admin`() {
+        val texto = HistoricoContratoService.DETALHE_LIBERACAO_NOMES_SEGUROS +
+            "Regra FRETE_TROCA; solicitada por Vendedora Real; liberada por Aprovador Real"
+        val evento = EventoContrato(Code = "x", Name = "LIBERACAO_USADA", U_Contrato = 7,
+            U_Tipo = "LIBERACAO_USADA", U_Nome = "Vendedora Real", U_Usuario = "12345678900", U_Detalhe = texto)
+        val admin = EventoContratoDto.de(evento, admin = true)
+        val naoAdmin = EventoContratoDto.de(evento, admin = false)
+        assertTrue(admin.detalhe!!.contains("Regra FRETE_TROCA") && admin.detalhe.contains("Vendedora Real") &&
+            admin.detalhe.contains("Aprovador Real"))
+        assertEquals("Regra FRETE_TROCA; solicitada por Vendedora Real; liberada por Aprovador Real", naoAdmin.detalhe)
+        assertNull(naoAdmin.usuario)
+        assertFalse(naoAdmin.detalhe!!.contains("12345678900"))
+    }
+
+    @Test
+    fun `codes longos diferem nos ultimos digitos do documento`() {
+        val tipo = TipoEventoContrato.ADIANTAMENTO_SUBSTITUIDO
+        fun codigo(id: Int) = HistoricoContratoService.codigo(tipo, DocumentoEvento("ODPI", id), null, Int.MAX_VALUE)
+        val primeiro = codigo(Int.MAX_VALUE - 1)
+        val segundo = codigo(Int.MAX_VALUE)
+        assertNotEquals(primeiro, segundo)
+        assertEquals(primeiro, codigo(Int.MAX_VALUE - 1))
+        assertTrue(listOf(primeiro, segundo).all { it.length <= 50 && it.endsWith("-C${Int.MAX_VALUE}") })
+    }
+
 }

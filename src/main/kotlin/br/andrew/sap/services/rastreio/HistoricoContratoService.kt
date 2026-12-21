@@ -107,7 +107,10 @@ class HistoricoContratoService(private val eventos: EventoContratoService) {
                 .mapNotNull { runCatching { leitor.readValue(it.body, NotaGerada::class.java) }.getOrNull() }
                 .filter { it.DocEntry != null }
             val chave = chaveTroca(contrato, previa.assinatura, previa.boletosCancelar.mapNotNull { it.docEntry },
-                gerados.map { "${it.DocObjectCode}:${it.DocEntry}" }, pedido.liberacoes.orEmpty())
+                gerados.map { "${it.DocObjectCode}:${it.DocEntry}" }, pedido.liberacoes.orEmpty(),
+                listOf(previa.produtosAtual, previa.produtosNovo, previa.diferencaProdutos, previa.freteAtual,
+                    previa.freteNovo, previa.diferencaFrete, previa.diferencaTotal) +
+                    previa.boletosCancelar.map { it.valor } + previa.boletosEmitir.map { it.valor } + gerados.mapNotNull { it.DocTotal })
             registrar(contrato, TipoEventoContrato.TROCA, valor = previa.diferencaTotal, detalhe = detalheTroca(pedido),
                 freteAntes = previa.freteAtual, freteDepois = previa.freteNovo, chave = chave)
             previa.boletosCancelar.filter { it.docEntry != null }.forEach {
@@ -182,6 +185,8 @@ class HistoricoContratoService(private val eventos: EventoContratoService) {
     )
 
     companion object {
+        /** New release details only expose identities after both names have been checked as display names. */
+        const val DETALHE_LIBERACAO_NOMES_SEGUROS = "[portal-display-names-v1] "
         private val leitor = JacksonMappers.kotlin()
         val SISTEMA = IdentidadePortal(nome = "Sistema", usuario = "sistema")
         private val HORA = DateTimeFormatter.ofPattern("HH:mm:ss")
@@ -196,21 +201,27 @@ class HistoricoContratoService(private val eventos: EventoContratoService) {
             val fixo = chave ?: documento?.docEntry?.let { "${tipo.name}-${documento.tipo}-$it" }
                 ?: return UUID.randomUUID().toString().replace("-", "").take(50)
             val sufixo = "-C$contrato"
-            return fixo.take(50 - sufixo.length) + sufixo
+            if (fixo.length + sufixo.length <= 50) return fixo + sufixo
+            // Hash the whole key, including the contract; truncating its right edge loses DocEntry digits.
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+                .digest("${tipo.name}|${documento?.tipo}|${documento?.docEntry}|$fixo|$contrato".toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+            return "H" + digest.take(49 - sufixo.length) + sufixo
         }
 
         /**
          * Code da linha TROCA: igual na nova tentativa da mesma troca, diferente entre duas trocas de verdade.
          * Entram o contrato, a assinatura da previa confirmada (linhas depois da troca, frete, adiantamentos
-         * devolvidos e emitidos), os documentos que o SAP criou no batch (DocEntry novo a cada troca) e os nonces
-         * das liberacoes usadas (unicos). Limite: duas trocas com o mesmo plano a partir do mesmo estado do
+         * devolvidos e emitidos), os valores monetarios da previa e dos documentos criados, os documentos que o SAP
+         * criou no batch (DocEntry novo a cada troca) e os nonces das liberacoes usadas (unicos). Limite: duas trocas com o mesmo plano a partir do mesmo estado do
          * contrato e sem documento nem liberacao (contrato sem adiantamento: +10, -10, +10) dao o mesmo Code; a
          * terceira fica so no log como repetida. Fechar isso pede uma chave de operacao vinda da tela.
          */
         internal fun chaveTroca(contrato: Int, assinatura: String, devolvidos: List<Int>, gerados: List<String>,
-                                liberacoes: List<String>): String {
+                                liberacoes: List<String>, valoresMonetarios: List<BigDecimal> = emptyList()): String {
             val partes = listOf("contrato=$contrato", "assinatura=$assinatura", "devolvidos=${devolvidos.sorted()}",
-                "gerados=${gerados.sorted()}", "liberacoes=${liberacoes.sorted()}")
+                "gerados=${gerados.sorted()}", "liberacoes=${liberacoes.sorted()}",
+                "valores=${valoresMonetarios.map { it.stripTrailingZeros().toPlainString() }}")
             val hash = java.security.MessageDigest.getInstance("SHA-256").digest(partes.joinToString("\n").toByteArray())
             return "TROCA-" + hash.joinToString("") { "%02x".format(it) }.take(32)
         }

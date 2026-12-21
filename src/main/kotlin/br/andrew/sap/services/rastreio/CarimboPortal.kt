@@ -107,6 +107,7 @@ object CarimboPortal {
             val doServidor = substituicao && !texto && corpo !is Map<*, *> && corpo !is JsonNode
             val campos = if (ativo(tipo)) campos(criacao) else emptyMap()
             val remover = when {
+                !ativo(tipo) -> CAMPOS
                 !doServidor -> CAMPOS
                 campos.isEmpty() -> emptyList()
                 else -> CAMPOS_ALTERADO
