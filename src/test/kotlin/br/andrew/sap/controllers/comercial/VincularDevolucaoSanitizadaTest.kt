@@ -57,7 +57,7 @@ class VincularDevolucaoSanitizadaTest {
     }
 
     @Test fun `nota sanitizada sem reclassificacao ativa para antes de gravar`() {
-        whenever(conciliacao.reclassificacao(any())).thenThrow(IllegalStateException("nao tem reclassificacao (VFET) ativa"))
+        whenever(conciliacao.reclassificacaoComLegado(any())).thenThrow(IllegalStateException("nao tem reclassificacao (VFET) ativa"))
         val erro = assertThrows<Exception> { controller.vincularDevolucao(700, VincularDevolucao(77, 500)) }
         assertTrue("única reclassificação (VFET) ativa" in erro.message!!, erro.message)
         verify(creditNotes, never()).update(any<String>(), any<String>())
@@ -66,7 +66,7 @@ class VincularDevolucaoSanitizadaTest {
     }
 
     @Test fun `VFEC ativo sem apropriacao ativa tambem para`() {
-        whenever(conciliacao.reclassificacao(any())).thenReturn(Reclassificacao(42, "VFEC"))
+        whenever(conciliacao.reclassificacaoComLegado(any())).thenReturn(Reclassificacao(42, "VFEC"))
         val erro = assertThrows<Exception> { controller.vincularDevolucao(700, VincularDevolucao(77, 500)) }
         assertTrue("VFEC ativa" in erro.message!!, erro.message)
         verify(creditNotes, never()).update(any<String>(), any<String>())

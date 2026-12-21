@@ -199,7 +199,7 @@ class ReclassificacaoEntregaVendaFuturaSchedule(
         val conciliacao = conciliacaoDevolucao ?: return
         if (estornoService.apropriacoes(bases).isNotEmpty()) return
         bases.distinct().forEach { base ->
-            val ativa = conciliacao.reclassificacao(inoviceService.getById(base).tryGetValue<Invoice>())
+            val ativa = conciliacao.reclassificacaoComLegado(inoviceService.getById(base).tryGetValue<Invoice>())
             check(!ativa.apropriada) { "A entrega $base tem VFEC ativo sem apropriacao ativa; resolva no SAP" }
         }
     }

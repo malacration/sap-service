@@ -391,7 +391,7 @@ class ContratoVendaFuturaController(
         // So a reclassificacao ATIVA (nao estornada) e unica serve: a sanitizacao estorna o VFET e o VFEC
         // juntos, e escolher pelo transcode pegaria o lancamento ja estornado e postaria um VFDV contra a
         // redutora do cliente. VFEC ativo sem apropriacao ativa e estado inconsistente: tambem para.
-        val ativa = try { conciliacaoDevolucaoEntrega.reclassificacao(notaSaida) } catch (e: IllegalStateException) {
+        val ativa = try { conciliacaoDevolucaoEntrega.reclassificacaoComLegado(notaSaida) } catch (e: IllegalStateException) {
             throw Exception("A nota de saída ${notaSaida.docNum} não possui uma única reclassificação (VFET) ativa a reverter; " +
                 "confira no SAP (ela pode ter sido sanitizada)")
         }

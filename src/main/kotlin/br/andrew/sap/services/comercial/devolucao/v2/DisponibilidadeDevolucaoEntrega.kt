@@ -139,8 +139,9 @@ class DisponibilidadeDevolucaoEntrega(private val invoices: InvoiceService, priv
     }
 
     /**
-     * Evidence-based check (supervisor decision 2026-12-18): a non-cancelled ORIN/ORDN of the same customer, dated on or
-     * after the invoice, with a line for one of the invoice's items that is NOT directly based on this invoice. Such a
+     * Evidence-based check: a non-cancelled ORIN/ORDN of the same customer, dated on or
+     * after the invoice, with an UNBASED line for one of the invoice's items (a line based on an invoice, delivery or
+     * return already has its own link and is not evidence). Such a
      * document may be an unlinked return of this NF, so it blocks. A query failure blocks too.
      */
     private fun devolucoesIndiretas(consulta: () -> List<Map<String, Any?>>): List<Bloqueio> {

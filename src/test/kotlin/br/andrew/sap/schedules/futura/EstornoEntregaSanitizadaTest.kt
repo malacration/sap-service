@@ -48,14 +48,14 @@ class EstornoEntregaSanitizadaTest {
     }
 
     @Test fun `entrega sanitizada nao recebe VFDV`() {
-        whenever(conciliacao.reclassificacao(any())).thenThrow(IllegalStateException("nao tem reclassificacao (VFET) ativa"))
+        whenever(conciliacao.reclassificacaoComLegado(any())).thenThrow(IllegalStateException("nao tem reclassificacao (VFET) ativa"))
         schedule.estorno()
         verify(estorno, never()).estornar(any(), any(), any())
         verify(creditNotes, never()).update(any<String>(), any<String>())
     }
 
     @Test fun `entrega com VFET ativo segue no estorno`() {
-        whenever(conciliacao.reclassificacao(any())).thenReturn(Reclassificacao(42, "VFET"))
+        whenever(conciliacao.reclassificacaoComLegado(any())).thenReturn(Reclassificacao(42, "VFET"))
         schedule.estorno()
         verify(estorno).estornar(any(), eq(listOf(273730)), any())
         verify(creditNotes).update(eq("{ \"U_conciliar_automatico\" : \"0\"}"), eq("326673"))

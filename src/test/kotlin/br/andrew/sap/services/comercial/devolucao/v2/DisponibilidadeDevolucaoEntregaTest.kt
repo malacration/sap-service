@@ -63,8 +63,8 @@ class DisponibilidadeDevolucaoEntregaTest {
     @Test fun `an unlinked return of the customer blocks and names the documents`() {
         nota()
         sap(indiretas = listOf(
-            mapOf("Tipo" to "ORIN", "DocEntry" to 143828, "DocNum" to 2800, "LineNum" to 0, "ItemCode" to "A", "BaseType" to 13, "BaseEntry" to 99),
-            mapOf("Tipo" to "ORDN", "DocEntry" to 7, "DocNum" to 15, "LineNum" to 1, "ItemCode" to "A", "BaseType" to 15, "BaseEntry" to 3),
+            mapOf("Tipo" to "ORIN", "DocEntry" to 143828, "DocNum" to 2800, "LineNum" to 0, "ItemCode" to "A", "BaseType" to -1, "BaseEntry" to null),
+            mapOf("Tipo" to "ORDN", "DocEntry" to 7, "DocNum" to 15, "LineNum" to 1, "ItemCode" to "A", "BaseType" to -1, "BaseEntry" to null),
         ))
         val bloqueio = service.consultar(30, 10, admin).bloqueios.single { it.codigo == "DEVOLUCAO_INDIRETA_NAO_VERIFICADA" }
         assertTrue("nota de crédito nº 2800" in bloqueio.mensagem && "devolução nº 15" in bloqueio.mensagem, bloqueio.mensagem)

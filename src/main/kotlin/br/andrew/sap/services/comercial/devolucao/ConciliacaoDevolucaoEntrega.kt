@@ -179,6 +179,24 @@ class ConciliacaoDevolucaoEntregaService(
         return Reclassificacao(ativa["TransId"].toString().toBigDecimal().intValueExact(), ativa["TransCode"].toString())
     }
 
+    /**
+     * Como [reclassificacao], mas aceita o VFET lancado antes de 2025-03-24, cujo Memo era o texto fixo
+     * [MEMO_RECLASSIFICACAO_LEGADO] (sem contrato nem NF). So e consultado quando a chave atual nao acha
+     * nada, e continua exigindo exatamente um: DocNum repetido entre series vira "mais de um" e para.
+     */
+    fun reclassificacaoComLegado(nota: Invoice): Reclassificacao {
+        val referencia = nota.docNum ?: throw IllegalStateException("Nota sem DocNum")
+        fun ativas(memo: String) = odbc.consultar(SqlResource.carregar("odbc/reclassificacao-entrega-ativa.sql"),
+            mapOf("referencia" to referencia, "memo" to memo), 10).rows
+        val ativas = ativas(memoReclassificacaoEntrega(nota)).ifEmpty { ativas(MEMO_RECLASSIFICACAO_LEGADO) }
+        if (ativas.isEmpty())
+            throw IllegalStateException("A entrega NF ${nota.docNum} nao tem reclassificacao (VFET) ativa")
+        if (ativas.size > 1)
+            throw IllegalStateException("A entrega NF ${nota.docNum} tem mais de uma reclassificacao (VFET) ativa; resolva no SAP")
+        val ativa = ativas.single()
+        return Reclassificacao(ativa["TransId"].toString().toBigDecimal().intValueExact(), ativa["TransCode"].toString())
+    }
+
     /** TransId do VFET ativo da entrega. VFEC = apropriada; nenhum ou mais de um = para. */
     fun vfetAtivo(nota: Invoice): Int {
         val ativas = odbc.consultar(SqlResource.carregar("odbc/reclassificacao-entrega-ativa.sql"), mapOf(
@@ -194,3 +212,6 @@ class ConciliacaoDevolucaoEntregaService(
         return ativas.single()["TransId"].toString().toBigDecimal().intValueExact()
     }
 }
+
+/** Memo dos VFET lancados antes de 2025-03-24 (757eab17): texto fixo, sem contrato nem NF. */
+const val MEMO_RECLASSIFICACAO_LEGADO = "Reclassificação entrega de mercadoria venda futura"
