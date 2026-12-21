@@ -162,6 +162,11 @@ data class PlanoApropriacao(
 
             val extras = membros.filter { (it.papel == "SOBRA" || it.papel == "SPREAD") && it.transId !in estornados }
                 .map { ExtraPlano(it.papel, it.transId, it.linha, it.valor, it.credito) }
+            // O estorno do ganho de sobra / perda de spread com data de hoje ainda nao foi provado em HMG: ate
+            // la a devolucao dessas notas e manual, para nao deixar a conta redutora aberta pela metade.
+            if (extras.isNotEmpty())
+                bloqueios += Bloqueio("EXTRA_NAO_VALIDADO", "A apropriação desta nota tem ganho de sobra ou perda de spread " +
+                    "(lançamentos ${extras.joinToString { it.transId.toString() }}); por enquanto a devolução é feita manualmente no SAP.")
 
             return PlanoApropriacao(situacao, vfet, codigoReclassificacao, apropriacao, saques, recons.singleOrNull(),
                 membros, extras, devolucoes, periodo?.data, bloqueios)

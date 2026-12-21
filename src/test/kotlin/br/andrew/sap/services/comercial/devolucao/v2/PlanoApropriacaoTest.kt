@@ -49,7 +49,9 @@ class PlanoApropriacaoTest {
             recon(1525300, 0, "SOBRA", "0.03", false) + recon(1537900, 1, "ESTORNO", "0.03", true) +
             LinhaPlanoApropriacao("ESTORNO", transId = 1537900, texto = "1525300")
         val p = PlanoApropriacao.de(linhas, 1533472, "VFEC")
-        assertTrue(p.bloqueios.isEmpty(), p.bloqueios.toString())
+        // estorno dos extras ainda nao provado em HMG: bloqueia (so ele)
+        assertEquals(listOf("EXTRA_NAO_VALIDADO"), p.bloqueios.map { it.codigo }, p.bloqueios.toString())
+        assertTrue("1525100" in p.bloqueios.single().mensagem && "1525192" in p.bloqueios.single().mensagem)
         assertEquals(listOf(1525100, 1525192), p.extras.map { it.transId }.sorted())
         assertEquals("SPREAD", p.extras.single { it.transId == 1525192 }.tipo)
     }
