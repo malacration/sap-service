@@ -50,7 +50,8 @@ class ApropriacaoVendaFuturaService(
         journalReclassificado: JournalEntry,
         downPayments: List<DownPaymentsToDraw>,
         creditosExtras: List<ReconciliationRow> = listOf(),
-        notaAdicionalMemo: String? = null
+        notaAdicionalMemo: String? = null,
+        verificarEntregaAutomatica: Boolean = false
     ): Document {
         if (itemConciliacaoVendaFutura.isBlank() || contaControle.isBlank() || sequenceCode <= 0)
             throw Exception("Configuração de venda-futura (adiantamento-item/conta-controle/sequencia_adiantamento) ausente neste ambiente")
@@ -86,6 +87,8 @@ class ApropriacaoVendaFuturaService(
             //TODO coloocar a referencia da nf de forma estruturada.
         }
 
+        if (verificarEntregaAutomatica) verificarEntregaAutomatica(invoice)
+
         val apropriado = invoiceService
             .save(invoiceApropiacao)
             .tryGetValue<Document>()
@@ -115,6 +118,13 @@ class ApropriacaoVendaFuturaService(
             throw Exception("Não foi possivel realizar a reconciliação, fazendo o cancelamento da apropriação do adiantamento", e)
         }
         return apropriado
+    }
+
+    internal fun verificarEntregaAutomatica(invoice: Invoice) {
+        val nota = invoice.docEntry ?: throw Exception("Nota de entrega sem DocEntry")
+        val rows = odbc.consultar(SqlResource.carregar("odbc/entrega-elegivel-conciliacao.sql"), mapOf("nota" to nota), 1).rows
+        if (rows.size != 1 || rows.single()["Elegivel"].toString() != "1")
+            throw Exception("Entrega NF ${invoice.docNum} cancelada, estornada, devolvida ou indisponivel; apropriacao automatica nao feita")
     }
 
     fun apropriacoesAtivas(invoice: Invoice): List<ApropriacaoAtiva> {
