@@ -64,7 +64,8 @@ class ConciliacaoVendaFuturaSchedule(
                         val adiantamentos = adiantamentoService.adiantamentosAbertos(invoice)
                         val adiantamentosDisponiveis = ApropriacaoAdiantamento(invoice, adiantamentos).get()
                         if (adiantamentosDisponiveis.isNotEmpty()) {
-                            apropriacaoVendaFuturaService.conciliar(invoice, journalReclassificado, adiantamentosDisponiveis)
+                            apropriacaoVendaFuturaService.conciliar(invoice, journalReclassificado, adiantamentosDisponiveis,
+                                verificarEntregaAutomatica = true)
                         }
                     }
                 }catch (e : EntregaJaApropriadaException){
