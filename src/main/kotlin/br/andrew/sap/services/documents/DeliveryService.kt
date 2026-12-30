@@ -8,6 +8,7 @@ import br.andrew.sap.model.sistema.SapEnvrioment
 import br.andrew.sap.model.sap.documents.Delivery
 import br.andrew.sap.model.sap.documents.Invoice
 import br.andrew.sap.model.sap.journal.OriginalJournal
+import br.andrew.sap.services.rastreio.TipoCarimbo
 import br.andrew.sap.services.security.AuthService
 import br.andrew.sap.services.abstracts.EntitiesService
 import br.andrew.sap.services.journal.EntryOriginalJournal
@@ -20,6 +21,8 @@ class DeliveryService(env: SapEnvrioment,
                       restTemplate: RestTemplate,
                       authService: AuthService) :
         EntitiesService<Delivery>(env, restTemplate, authService), ServiceOriginalJournal {
+
+    override val carimbo = TipoCarimbo.DOCUMENTO
 
     override fun path(): String {
         return "/b1s/v1/DeliveryNotes"

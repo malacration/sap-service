@@ -38,10 +38,9 @@ class OrderSalesControllerUsageNameTest {
         }
         val orders = mock(OrdersService::class.java)
         whenever(orders.FindLoadOrders("7")).thenReturn(NextLink(listOf(linha(9)), "p2"))
-        val sql = mock(SqlQueriesService::class.java)
-        whenever(sql.nextLink("p2")).thenReturn(OData(linkedMapOf("value" to listOf(mapOf("CardCode" to "C1", "DocEntry" to 10, "Usage" to 10)), "odata.nextLink" to "p3")))
+        whenever(orders.proximaPaginaDaOrdem("p2")).thenReturn(NextLink(listOf(linha(10)), "p3"))
         val controller = OrderSalesController(orders, mock(ItemsService::class.java), mock(DownPaymentService::class.java), mock(PedidoTesteService::class.java),
-            mock(ComissaoService::class.java), mock(TelegramRequestService::class.java), mock(ApplicationEventPublisher::class.java), sql,
+            mock(ComissaoService::class.java), mock(TelegramRequestService::class.java), mock(ApplicationEventPublisher::class.java), mock(SqlQueriesService::class.java),
             mock(BusinessPartnersService::class.java), mock(RegiaoService::class.java), mock(LocalidadeService::class.java),
             mock(RegraAutorizacaoService::class.java), mock(AutorizacaoService::class.java), carregamento, false, false)
 

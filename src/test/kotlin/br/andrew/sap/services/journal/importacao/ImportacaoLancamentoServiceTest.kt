@@ -8,6 +8,10 @@ import br.andrew.sap.services.batch.BatchResponse
 import br.andrew.sap.services.batch.BatchService
 import br.andrew.sap.services.journal.JournalEntriesService
 import br.andrew.sap.services.journal.importacao.ImportacaoLancamentoCadastros.*
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
+import org.slf4j.LoggerFactory
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -415,5 +419,18 @@ class ImportacaoLancamentoServiceTest {
         assertFalse(previa.podeImportar)
         assertTrue(previa.erros.single().contains("limite por importação é 1"))
         verifyNoInteractions(cadastros)
+    }
+
+    @Test
+    fun `nome de arquivo com quebra de linha nao cria outra linha no log`() {
+        val log = ListAppender<ILoggingEvent>().also { it.start() }
+        val logger = LoggerFactory.getLogger(ImportacaoLancamentoService::class.java) as Logger
+        logger.addAppender(log)
+        try {
+            whenever(batch.run(any<BatchList>())).thenReturn(listOf(criado(101, 1), criado(102, 2), criado(0, 3)))
+            service.importar(csv, "a.csv\nERROR falso", hash(), false, "Fulano", "SalePerson:60")
+            val linha = log.list.first { it.formattedMessage.contains("arquivo=") }.formattedMessage
+            assertTrue("arquivo=a.csv ERROR falso, linhas=2" in linha, linha)
+        } finally { logger.detachAppender(log) }
     }
 }

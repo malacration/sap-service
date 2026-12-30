@@ -132,4 +132,43 @@ class ApropriacaoAdiantamentoTests {
         Assertions.assertEquals(0, resultado.downPayments.size)
         Assertions.assertEquals(0, BigDecimal("120").compareTo(resultado.diferenca))
     }
+
+    private fun adt(docEntry: Int, total: String, apropriado: String = "0") = DownPayment("", "", listOf(), "").also {
+        it.docEntry = docEntry
+        it.docNum = docEntry.toString()
+        it.apropriado = BigDecimal(apropriado)
+        it.DocTotal = total
+    }
+
+    private fun nota(total: String) = Invoice("", "", listOf(), "").also { it.DocTotal = total }
+
+    @Test
+    fun `sobra de centavos fica no adiantamento`() {
+        val r = ApropriacaoAdiantamento(nota("100.00"), listOf(adt(1, "100.07"))).calcular()
+        Assertions.assertEquals(0, BigDecimal("100.00").compareTo(r.downPayments.single().grossAmountToDraw))
+        Assertions.assertEquals(0, BigDecimal.ZERO.compareTo(r.diferenca))
+    }
+
+    @Test
+    fun `sobra espalhada permanece nos adiantamentos`() {
+        // nota 150: usa 100 do primeiro e 50 do segundo; sobram 0,03 no segundo e 0,02 num terceiro
+        val r = ApropriacaoAdiantamento(nota("150.00"),
+            listOf(adt(1, "100.00"), adt(2, "50.03"), adt(3, "10.00", "9.98"))).calcular()
+        val porDoc = r.downPayments.associate { it.docEntry to it.grossAmountToDraw }
+        Assertions.assertEquals(0, BigDecimal("100.00").compareTo(porDoc[1]))
+        Assertions.assertEquals(0, BigDecimal("50.00").compareTo(porDoc[2]))
+        Assertions.assertNull(porDoc[3])
+    }
+
+    @Test
+    fun `nota nao coberta informa a diferenca`() {
+        val r = ApropriacaoAdiantamento(nota("100.00"), listOf(adt(1, "99.95"))).calcular()
+        Assertions.assertEquals(0, BigDecimal("0.05").compareTo(r.diferenca))
+    }
+
+    @Test
+    fun `fracao abaixo do centavo tambem fica no adiantamento`() {
+        val r = ApropriacaoAdiantamento(nota("100.00"), listOf(adt(1, "100.005"))).calcular()
+        Assertions.assertEquals(0, BigDecimal("100.00").compareTo(r.downPayments.single().grossAmountToDraw))
+    }
 }

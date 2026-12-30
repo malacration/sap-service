@@ -1,6 +1,5 @@
 package br.andrew.sap.services.approval
 
-import br.andrew.sap.infrastructure.odata.OData
 import br.andrew.sap.model.sap.comercial.ApprovalRequests
 import br.andrew.sap.model.sistema.SapEnvrioment
 import br.andrew.sap.model.sap.documents.base.Document
@@ -10,9 +9,6 @@ import br.andrew.sap.services.financeiro.DraftsService
 import br.andrew.sap.services.integracao.TelegramRequestService
 import br.andrew.sap.services.abstracts.EntitiesService
 import br.andrew.sap.services.documents.DesoneradoService
-import org.springframework.data.domain.Page
-import org.springframework.data.domain.Pageable
-import org.springframework.http.RequestEntity
 import org.springframework.stereotype.Service
 import org.springframework.web.client.RestTemplate
 
@@ -27,17 +23,6 @@ class ApprovalRequestsService(env : SapEnvrioment,
 ) : EntitiesService<ApprovalRequests>(env, restTemplate,authService) {
     override fun path(): String {
         return "/b1s/v1/ApprovalRequests"
-    }
-
-    fun getPendencias(): Page<ApprovalRequests>? {
-//        val now = SimpleDateFormat("yyyy-MM-dd").format(Date())
-        val url = env.host+"/b1s/v1/SQLQueries"
-        return restT.exchange(
-            RequestEntity
-                .get("$url('autorizacao.sql')/List'")
-                .header("cookie", session().cookieHeader())
-                .build(), OData::class.java).body
-            ?.tryGetPageValues(Pageable.unpaged()) ?: Page.empty()
     }
 
     fun aprovaEhCria(draft : Document, approvalRequest : ApprovalRequests) {

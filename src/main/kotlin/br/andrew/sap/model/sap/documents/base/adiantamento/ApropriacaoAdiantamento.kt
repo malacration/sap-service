@@ -4,15 +4,31 @@ import br.andrew.sap.model.sap.documents.DownPayment
 import br.andrew.sap.model.sap.documents.Invoice
 import java.math.BigDecimal
 
-class ApropriacaoResultado(val downPayments: List<DownPaymentsToDraw>, val diferenca: BigDecimal)
+/** diferenca: quanto da nota ficou sem adiantamento (0 = coberta). */
+class ApropriacaoResultado(
+    val downPayments: List<DownPaymentsToDraw>,
+    val diferenca: BigDecimal
+)
 
-class ApropriacaoAdiantamento(val invoice : Invoice, val adiantamentos : List<DownPayment>){
+/**
+ * Saca dos adiantamentos exatamente o valor da nota. O que sobra, mesmo centavos, e do cliente e fica no
+ * adiantamento: nunca vira ganho da empresa (decisao do usuario de 2026-12-22).
+ */
+class ApropriacaoAdiantamento(
+    val invoice : Invoice,
+    val adiantamentos : List<DownPayment>,
+    /**
+     * Quanto apropriar; padrao o total da nota. A devolucao pelo portal reapropria so o saldo que fica
+     * na nota (total - devolucoes).
+     */
+    val valorNecessario : BigDecimal = BigDecimal(invoice.DocTotal ?: "0"),
+){
 
     fun calcular() : ApropriacaoResultado {
-        var totalNecessario = BigDecimal(invoice.DocTotal ?: "0")
+        var totalNecessario = valorNecessario
         var resultado = mutableListOf<DownPaymentsToDraw>()
-        adiantamentos.filter { it.adiantamentoDisponivel().compareTo(BigDecimal.ZERO) > 0}
-            .forEach { adiantamento ->
+        val disponiveis = adiantamentos.filter { it.adiantamentoDisponivel().compareTo(BigDecimal.ZERO) > 0}
+        disponiveis.forEach { adiantamento ->
                 if(totalNecessario.compareTo(BigDecimal.ZERO) == 0)
                     return@forEach
                 if(adiantamento.adiantamentoDisponivel().compareTo(totalNecessario) >= 0) {

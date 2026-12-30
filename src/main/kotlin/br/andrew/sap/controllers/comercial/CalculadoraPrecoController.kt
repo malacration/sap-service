@@ -82,7 +82,6 @@ class CalculadoraPrecoController(
                                     req.params.warehouse ?: throw Exception("Erro warehouse null")
                                 )
                             }}
-                    println("Enviando mensagem no ws - $resultado")
                     ws.convertAndSendToUser(principal.name, "/queue/calculadora-preco/get-async", resultCompleto, ha.messageHeaders)
                     page = resultado.nextPageable()
                 }while (!resultado.isLast)

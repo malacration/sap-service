@@ -4,6 +4,9 @@ roles:
       actions: ["*"]
 
   vendedor:
+    # Dados do proprio login (GET /me); as telas do contrato comparam o vendedor e a filial.
+    - url: "/me"
+      actions: ["get"]
     # Tela Clientes > Parceiro Negocio. Permissao so de tela: nenhum endpoint atende esta URL.
     - url: "/tela/clientes/parceiro-negocio"
       actions: ["get"]
@@ -11,12 +14,8 @@ roles:
     # O que cada um ve DENTRO da tela continua sendo o campo papeis do YAML de cada relatorio no sap-reports.
     - url: "/reports/api/v1/relatorios"
       actions: ["get"]
-    - url: "/nextlink"
-      actions: ["post"]
     - url: "/item/search"
       actions: ["post"]
-    - url: "/business-partners/pedido-venda-parceiro/*"
-      actions: ["get"]
     - url: "/contrato-venda-futura"
       actions: ["*"]
     - url: "/branch"
@@ -31,8 +30,6 @@ roles:
       actions: ["get"]
     - url: "/quotation/angular/**"
       actions: ["post"]
-    - url: "/condicao/**"
-      actions: ["get"]
     - url: "/forma-pagamento/filial/*/cardcode/*"
       actions: ["get"]
     - url: "/forma-pagamento/liberadas"
@@ -45,6 +42,8 @@ roles:
       actions: ["get"]
     - url: "/pedido-venda/listar"
       actions: ["get"]
+    - url: "/pedido-venda/listar/nextlink"
+      actions: ["post"]
     - url: "/pedido-venda/angular"
       actions: ["post"]
     - url: "/future-sales/pedidos/*"
@@ -55,14 +54,37 @@ roles:
       actions: ["*"]
     - url: "/contrato-venda-futura/**"
       actions: ["get"]
+    - url: "/contrato-venda-futura/nextlink"
+      actions: ["post"]
     - url: "/contrato-venda-futura/troca"
       actions: ["post"]
+    - url: "/contrato-venda-futura/troca/previa"
+      actions: ["post"]
+    # teto de desconto da comissao da tabela (itens/desconto da venda e da troca). Sem isso o front
+    # nao le o limite e passa a bloquear o desconto (falha fechada).
+    - url: "/comissao/tabela/*"
+      actions: ["get"]
     # pre-requisito da troca: contrato antigo sem localidade e recusado no /troca e o erro manda
     # o usuario atribuir aqui. Sem esse put, quem pode trocar nao consegue destravar sozinho.
     - url: "/contrato-venda-futura/*/localidade"
       actions: ["put"]
     - url: "/contrato-venda-futura/emitir-boletos/*"
       actions: ["get"]
+    - url: "/contrato-venda-futura/*/emissao-adiantamentos"
+      actions: ["post"]
+    - url: "/contrato-venda-futura/*/encerrar"
+      actions: ["post"]
+    - url: "/contrato-venda-futura/*/encerramento/previa"
+      actions: ["get"]
+    - url: "/contrato-venda-futura/*/encerramento/operacoes/*"
+      actions: ["get"]
+    # Liberacao por codigo (OTP -> nonce) da troca: pedir o codigo, troca-lo por nonce e descartar.
+    - url: "/contrato-venda-futura/*/liberacao"
+      actions: ["post"]
+    - url: "/contrato-venda-futura/*/liberacao/solicitacao"
+      actions: ["post"]
+    - url: "/contrato-venda-futura/*/liberacao/*"
+      actions: ["delete"]
     - url: "/business-partners/cientes"
       actions: ["get"]
     - url: "/business-partners/*"
@@ -81,6 +103,9 @@ roles:
       actions: ["get"]
 
   vendedor_admin:
+    # Dados do proprio login (GET /me); as telas do contrato comparam o vendedor e a filial.
+    - url: "/me"
+      actions: ["get"]
     # Tela Relatorios > Analise Pedidos. Permissao so de tela: nenhum endpoint atende esta URL.
     - url: "/tela/relatorios/analise-pedidos"
       actions: ["get"]
@@ -93,8 +118,6 @@ roles:
       actions: ["get"]
     - url: "/down-payment/contrato-venda-futura/*/pix"
       actions: [ "post" ]
-    - url: "/nextlink"
-      actions: ["post"]
     - url: "/item/search"
       actions: ["post"]
     - url: "/item/search/branch/**"
@@ -131,12 +154,33 @@ roles:
       actions: ["post"]
     - url: "/contrato-venda-futura/troca"
       actions: ["post"]
+    - url: "/contrato-venda-futura/troca/previa"
+      actions: ["post"]
+    # teto de desconto da comissao da tabela (itens/desconto da venda e da troca). Sem isso o front
+    # nao le o limite e passa a bloquear o desconto (falha fechada).
+    - url: "/comissao/tabela/*"
+      actions: ["get"]
     # mesmo motivo do vendedor: sem esse put, quem pode trocar nao consegue atribuir a
     # localidade que a propria troca exige
     - url: "/contrato-venda-futura/*/localidade"
       actions: ["put"]
     - url: "/contrato-venda-futura/emitir-boletos/*"
       actions: ["get"]
+    - url: "/contrato-venda-futura/*/emissao-adiantamentos"
+      actions: ["post"]
+    - url: "/contrato-venda-futura/*/encerrar"
+      actions: ["post"]
+    - url: "/contrato-venda-futura/*/encerramento/previa"
+      actions: ["get"]
+    - url: "/contrato-venda-futura/*/encerramento/operacoes/*"
+      actions: ["get"]
+    # Liberacao por codigo (OTP -> nonce) da troca: pedir o codigo, troca-lo por nonce e descartar.
+    - url: "/contrato-venda-futura/*/liberacao"
+      actions: ["post"]
+    - url: "/contrato-venda-futura/*/liberacao/solicitacao"
+      actions: ["post"]
+    - url: "/contrato-venda-futura/*/liberacao/*"
+      actions: ["delete"]
     - url: "/future-sales/pedidos/*"
       actions: ["get"]
     - url: "/business-partners/**"
@@ -145,6 +189,8 @@ roles:
       actions: ["get"]
     - url: "/pedido-venda/listar"
       actions: ["get"]
+    - url: "/pedido-venda/listar/nextlink"
+      actions: ["post"]
     - url: "/pedido-venda/angular"
       actions: ["*"]
     - url: "/quotation/**"
@@ -180,12 +226,7 @@ roles:
       actions: ["delete"]
     - url: "/business-partners/**"
       actions: ["get"]
-    - url: "/contrato-venda-futura/**"
-      actions: ["get"]
-    - url: "/future-sales/pedidos/*"
-      actions: ["get"]
-    - url: "/down-payment/contrato-venda-futura/*"
-      actions: ["get"]
+    # Contrato de venda futura: quem trabalha na cobranca recebe tambem o vendedor_viewer (e o pix, quando gera PIX).
     - url: "/invoice/**"
       actions: ["get"]
     - url: "/business-partners/search"
@@ -471,6 +512,137 @@ roles:
     - url: "/trava/otp"
       actions: ["get"]
     - url: "/trava/regras"
+      actions: ["get"]
+    - url: "/trava/regras/permitidas"
+      actions: ["get"]
+
+  # Papeis que geram o codigo de UMA regra de contrato de venda futura (TRAVA_REGRA.U_Papel).
+  # O rules.yml so abre a tela e o endpoint; quem confere o papel da regra pedida e o TravaOtpController.
+  otp_frete_digitacao:
+    - url: "/trava/otp"
+      actions: ["get"]
+    - url: "/trava/regras/permitidas"
+      actions: ["get"]
+
+  libera_inadimplencia_contrato:
+    - url: "/trava/otp"
+      actions: ["get"]
+    - url: "/trava/regras/permitidas"
+      actions: ["get"]
+
+  libera_desconto_contrato:
+    - url: "/trava/otp"
+      actions: ["get"]
+    - url: "/trava/regras/permitidas"
+      actions: ["get"]
+
+  # Financeiro da venda futura: vincular/substituir e devolver adiantamento (ODPI) do contrato.
+  # Os controllers conferem o papel de novo (o GET /contrato-venda-futura/** do vendedor e amplo).
+  vf_adiantamento:
+    # Segunda via do boleto da nota; so das notas que ve (AcessoLeituraDocumentoVenda)
+    - url: "/invoice/*/boletos"
+      actions: ["get"]
+    - url: "/invoice/*/parcela/*"
+      actions: ["get"]
+    - url: "/contrato-venda-futura/**"
+      actions: ["get"]
+    - url: "/contrato-venda-futura/nextlink"
+      actions: ["post"]
+    - url: "/down-payment/contrato-venda-futura/*"
+      actions: ["get"]
+    # Leituras da tela do contrato (filtros de filial e cliente, aba Pedidos e cliente da minuta) para quem so tem este papel.
+    # CLI*: so o cadastro do cliente; com "/business-partners/*" iriam junto contas a receber e as buscas.
+    - url: "/branch"
+      actions: ["get"]
+    - url: "/future-sales/pedidos/*"
+      actions: ["get"]
+    - url: "/business-partners/CLI*"
+      actions: ["get"]
+    - url: "/business-partners/search"
+      actions: ["post"]
+    - url: "/contrato-venda-futura/*/emissao-adiantamentos"
+      actions: ["post"]
+    - url: "/contrato-venda-futura/*/adiantamentos/vincular"
+      actions: ["post"]
+    - url: "/contrato-venda-futura/*/adiantamento/*/devolver"
+      actions: ["post"]
+
+  # Devolucao de nota de entrega de venda futura nao apropriada pelo portal (aba Entregas do contrato).
+  # O controller confere o papel e a filial da nota de novo.
+  vf_devolucao_entrega:
+    # Segunda via do boleto da nota; so das notas que ve (AcessoLeituraDocumentoVenda)
+    - url: "/invoice/*/boletos"
+      actions: ["get"]
+    - url: "/invoice/*/parcela/*"
+      actions: ["get"]
+    - url: "/contrato-venda-futura/**"
+      actions: ["get"]
+    - url: "/contrato-venda-futura/nextlink"
+      actions: ["post"]
+    - url: "/down-payment/contrato-venda-futura/*"
+      actions: ["get"]
+    # Leituras da tela do contrato (filtros de filial e cliente, aba Pedidos e cliente da minuta) para quem so tem este papel.
+    # CLI*: so o cadastro do cliente; com "/business-partners/*" iriam junto contas a receber e as buscas.
+    - url: "/branch"
+      actions: ["get"]
+    - url: "/future-sales/pedidos/*"
+      actions: ["get"]
+    - url: "/business-partners/CLI*"
+      actions: ["get"]
+    - url: "/business-partners/search"
+      actions: ["post"]
+    - url: "/contrato-venda-futura/*/entregas/*/devolucoes"
+      actions: ["post"]
+    # previa com a selecao de linhas/lotes (somente leitura, POST por causa do corpo)
+    - url: "/contrato-venda-futura/*/entregas/*/devolucao/previa"
+      actions: ["post"]
+    # a devolucao que gravou e parou no meio: ver se ha e terminar
+    - url: "/contrato-venda-futura/*/entregas/*/devolucao/pendente"
+      actions: ["get"]
+    - url: "/contrato-venda-futura/*/entregas/*/devolucao/concluir"
+      actions: ["post"]
+
+  # Soma-se ao papel que abre a tela de clientes. So admin e este papel geram o link (AcessoLinkCadastral).
+  atualizacao_cadastral:
+    - url: "/business-partners/key/*/create"
+      actions: ["post"]
+
+  # So consulta: ve os contratos das filiais do cadastro de colaborador e imprime a cobranca deles. Nenhuma acao.
+  # De quais contratos e notas, quem confere e o AcessoLeituraDocumentoVenda.
+  vendedor_viewer:
+    - url: "/me"
+      actions: ["get"]
+    - url: "/branch"
+      actions: ["get"]
+    - url: "/contrato-venda-futura"
+      actions: ["get"]
+    - url: "/contrato-venda-futura/nextlink"
+      actions: ["post"]
+    - url: "/contrato-venda-futura/*"
+      actions: ["get"]
+    - url: "/contrato-venda-futura/*/produtos"
+      actions: ["get"]
+    - url: "/contrato-venda-futura/*/saldo"
+      actions: ["get"]
+    - url: "/contrato-venda-futura/*/historico"
+      actions: ["get"]
+    - url: "/contrato-venda-futura/*/negociacao"
+      actions: ["get"]
+    - url: "/contrato-venda-futura/entregas/*"
+      actions: ["get"]
+    - url: "/contrato-venda-futura/*/adiantamentos/*/parcelas/*/boleto"
+      actions: ["get"]
+    - url: "/future-sales/pedidos/*"
+      actions: ["get"]
+    - url: "/down-payment/contrato-venda-futura/*"
+      actions: ["get"]
+    - url: "/business-partners/CLI*"
+      actions: ["get"]
+    - url: "/business-partners/search"
+      actions: ["post"]
+    - url: "/invoice/*/boletos"
+      actions: ["get"]
+    - url: "/invoice/*/parcela/*"
       actions: ["get"]
 
   # Download em lote do DANFE e do XML das NF-e de saida (Financeiro > Notas e XML em lote).

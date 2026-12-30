@@ -16,23 +16,19 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertDoesNotThrow
 import org.junit.jupiter.api.assertThrows
-import org.mockito.kotlin.any
-import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
-import org.mockito.kotlin.verify
 import org.mockito.kotlin.verifyNoInteractions
 import org.mockito.kotlin.whenever
 import java.math.BigDecimal
 
 class CondicaoPagamentoContratoServiceTest {
 
-    private val contratoService = mock<ContratoVendaFuturaService>()
     private val orderService = mock<OrdersService>()
     private val prazoService = mock<PrazoPagamentoService>()
     private val itemService = mock<ItemsService>()
     private val paymentTermsService = mock<PaymentTermsTypesService>()
-    private val service = CondicaoPagamentoContratoService(contratoService, orderService, prazoService, itemService, paymentTermsService)
+    private val service = CondicaoPagamentoContratoService(orderService, prazoService, itemService, paymentTermsService)
 
     /** Tabela 3, condicao 15: 5% de desconto e 2% de juros. */
     private val prazo = PrazoPagamentoDto("15", "30 dias", "C1", "3", U_desconto = 5.0, U_juros = 2.0)
@@ -44,23 +40,11 @@ class CondicaoPagamentoContratoServiceTest {
     }
 
     @Test
-    fun `sanitiza contrato legado com a condicao do pedido original`() {
-        whenever(contratoService.getById(1)).thenReturn(odata(contrato(condicao = null)))
-        whenever(orderService.getById(99)).thenReturn(odata(pedido(condicao = 15)))
-
-        val resultado = service.sanitiza(1)
-
-        assertEquals(15, resultado.U_condicaoPagamento)
-        verify(contratoService).update(eq(mapOf("U_condicaoPagamento" to 15)), eq("1"))
-    }
-
-    @Test
-    fun `sanitiza contrato de pedido a vista com condicao -1`() {
-        whenever(contratoService.getById(1)).thenReturn(odata(contrato(condicao = null)))
-        whenever(orderService.getById(99)).thenReturn(odata(pedido(condicao = -1)))
-
-        assertEquals(-1, service.sanitiza(1).U_condicaoPagamento)
-        verify(contratoService).update(eq(mapOf("U_condicaoPagamento" to -1)), eq("1"))
+    fun `condicao do contrato antigo vem do pedido original, inclusive a vista`() {
+        listOf(15, -1).forEach { condicao ->
+            whenever(orderService.getById(99)).thenReturn(odata(pedido(condicao)))
+            assertEquals(condicao, service.condicaoDoPedido(contrato(condicao = null)))
+        }
     }
 
     @Test
@@ -73,22 +57,9 @@ class CondicaoPagamentoContratoServiceTest {
     }
 
     @Test
-    fun `sanitiza nao mexe em contrato que ja tem condicao`() {
-        whenever(contratoService.getById(1)).thenReturn(odata(contrato(condicao = 7)))
-
-        assertEquals(7, service.sanitiza(1).U_condicaoPagamento)
-
-        verifyNoInteractions(orderService)
-        verify(contratoService, never()).update(any(), any())
-    }
-
-    @Test
-    fun `sanitiza recusa pedido original sem condicao`() {
-        whenever(contratoService.getById(1)).thenReturn(odata(contrato(condicao = null)))
+    fun `pedido original sem condicao e recusado`() {
         whenever(orderService.getById(99)).thenReturn(odata(pedido(condicao = null)))
-
-        assertThrows<Exception> { service.sanitiza(1) }
-        verify(contratoService, never()).update(any(), any())
+        assertThrows<Exception> { service.condicaoDoPedido(contrato(condicao = null)) }
     }
 
     @Test
@@ -113,7 +84,7 @@ class CondicaoPagamentoContratoServiceTest {
         val erro = assertThrows<Exception> {
             service.validaPrecosDaTroca(contrato(condicao = 20), troca(precoNegociado = 87.21))
         }
-        assertTrue(erro.message!!.contains("nao esta disponivel"), erro.message)
+        assertTrue(erro.message!!.contains("não está disponível"), erro.message)
     }
 
     @Test
@@ -121,7 +92,7 @@ class CondicaoPagamentoContratoServiceTest {
         val erro = assertThrows<Exception> {
             service.validaPrecosDaTroca(contrato(condicao = null), troca(precoNegociado = 87.21))
         }
-        assertTrue(erro.message!!.contains("nao possui condicao"), erro.message)
+        assertTrue(erro.message!!.contains("não possui condição"), erro.message)
     }
 
     @Test
@@ -144,16 +115,9 @@ class CondicaoPagamentoContratoServiceTest {
 
     @Test
     fun `listagem preenche o nome do contrato a vista sem join no OCTG`() {
-        val aVista = contrato(condicao = -1)
-        val semCondicao = contrato(condicao = null)
-        val prazo = contrato(condicao = 76).also { it.CondicaoPagamentoNome = "VF 3X" }
-
-        service.preencheNomeAVista(listOf(aVista, semCondicao, prazo))
-
-        assertEquals("À vista", aVista.CondicaoPagamentoNome)
-        assertEquals(null, semCondicao.CondicaoPagamentoNome)
-        assertEquals("VF 3X", prazo.CondicaoPagamentoNome)
-        verifyNoInteractions(paymentTermsService)
+        assertEquals("À vista", CondicaoPagamentoContratoService.nomeNaLista(-1, null))
+        assertEquals(null, CondicaoPagamentoContratoService.nomeNaLista(null, null))
+        assertEquals("VF 3X", CondicaoPagamentoContratoService.nomeNaLista(76, "VF 3X"))
     }
 
     private fun prepara() {

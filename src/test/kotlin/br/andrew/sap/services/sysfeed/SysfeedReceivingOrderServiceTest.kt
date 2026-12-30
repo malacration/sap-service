@@ -24,7 +24,7 @@ class SysfeedReceivingOrderServiceTest {
     )
 
     init {
-        whenever(supplierService.extractCodFornecedor("FOR0002977")).thenReturn("2977")
+        whenever(supplierService.extractCodFornecedor("FOR9000005")).thenReturn("9000005")
     }
 
     @Test
@@ -76,7 +76,7 @@ class SysfeedReceivingOrderServiceTest {
 
         assertEquals("1475400", payload.NrProducao)
         assertEquals("1", payload.CodProd)
-        assertEquals("2977", payload.CodFornecedor)
+        assertEquals("9000005", payload.CodFornecedor)
         assertEquals("10000", payload.PesoNominalNF)
         assertEquals("GRANEL", payload.TipoProdutoRecebimento)
         assertEquals("0", payload.NrBag)
@@ -168,7 +168,7 @@ class SysfeedReceivingOrderServiceTest {
             DocEntry = 147540,
             LineNum = 0,
             DocNum = "147540",
-            CardCode = "FOR0002977",
+            CardCode = "FOR9000005",
             Serial = null,
             ItemCode = "INS000001",
             CodProd = "1",
@@ -191,7 +191,7 @@ class SysfeedReceivingOrderServiceTest {
             DocEntry = docEntry,
             LineNum = lineNum,
             DocNum = "147540",
-            CardCode = "FOR0002977",
+            CardCode = "FOR9000005",
             Serial = null,
             ItemCode = "INS000001",
             Quantity = "10000",

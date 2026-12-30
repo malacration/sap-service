@@ -29,7 +29,6 @@ import org.springframework.web.client.RestTemplate
 import br.andrew.sap.services.documents.CreditNotesService
 import br.andrew.sap.services.documents.DownPaymentService
 import br.andrew.sap.services.documents.OrdersService
-import br.andrew.sap.services.documents.AccountsReceivableService
 
 class DownPaymentServiceEstornoTest {
 
@@ -42,7 +41,6 @@ class DownPaymentServiceEstornoTest {
         mock(OrdersService::class.java),
         mock(PaymentTermsTypesService::class.java),
         mock(BankPlusService::class.java),
-        mock(AccountsReceivableService::class.java),
         mock(IncomingPaymentService::class.java),
         creditNotesService,
         mock(BatchService::class.java),

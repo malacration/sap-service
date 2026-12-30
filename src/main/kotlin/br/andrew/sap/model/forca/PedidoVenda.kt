@@ -66,7 +66,7 @@ class PedidoVenda(
                 if(endereco != null)
                     it.shipToCode = getEnderecoEntrega().code
             }catch (e : Exception ){
-                e.printStackTrace()
+                org.slf4j.LoggerFactory.getLogger(PedidoVenda::class.java).warn("Pedido do força de vendas sem endereço de entrega", e)
             }
                 it.salesPersonCode = codVendedor
             it.u_pedido_update = "1"

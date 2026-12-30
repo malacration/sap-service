@@ -6,6 +6,7 @@ import br.andrew.sap.model.sap.documents.base.DistribuicaoCustoByBranch
 import br.andrew.sap.model.sap.journal.OriginalJournal
 import br.andrew.sap.model.sap.journal.SemRateioNaOrigemException
 import br.andrew.sap.model.sap.sistema.SapUser
+import br.andrew.sap.services.abstracts.sapSemResposta
 import br.andrew.sap.services.cadastro.ProfitCenterService
 import br.andrew.sap.services.journal.JournalEntriesService
 import br.andrew.sap.services.journal.JournalMemoHandle
@@ -71,10 +72,12 @@ class AtualizarCentrodeCustoLancamentoSchedule(
 
             //falha ao carregar os inativos nao pode abortar o job: sem eles o comportamento e o
             //de antes, nenhum rateio e substituido. Sem padrao configurado a substituicao seria
-            //no-op, entao nem vale a consulta
+            //no-op, entao nem vale a consulta. SAP sem resposta e diferente: gravar sem saber dos inativos
+            //marcaria o lancamento como pronto com o rateio errado, entao a rodada para aqui
             val inativos = if(padraoPorFilial.isEmpty()) listOf() else try {
                 profitCenterService.inativos()
             } catch (ex: Exception) {
+                if(sapSemResposta(ex)) throw ex
                 logger.error("Erro ao carregar as regras de reparticao inativas", ex)
                 listOf()
             }
@@ -123,6 +126,8 @@ class AtualizarCentrodeCustoLancamentoSchedule(
                     journalEntriesService.update(lcComCentro,lcComCentro.JdtNum.toString())
                 } catch (ex: Exception) {
                     logger.error("Erro ao atualizar o lançamento contábil ${lancamento.JdtNum}", ex)
+                    //sem resposta do SAP nao marca como processado: fica pendente e a proxima rodada tenta de novo
+                    if(sapSemResposta(ex)) return@forEach
                     //marcar como processado tambem falha quando o lancamento tem conta que exige
                     //regra de reparticao sem preencher: sem esse try a excecao aborta o forEach
                     //inteiro e o job trava no mesmo registro a cada rodada

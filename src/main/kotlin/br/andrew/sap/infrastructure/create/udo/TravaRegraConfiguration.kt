@@ -36,6 +36,7 @@ class TravaRegraConfiguration(
             FieldMd("Descricao", "Descrição", "@TRAVA_REGRA", DbType.db_Alpha).also { it.size = 100 },
             FieldMd("Ordem", "Ordem", "@TRAVA_REGRA", DbType.db_Numeric),
             FieldMd("Ativo", "Ativo", "@TRAVA_REGRA", DbType.db_Alpha).also { it.defaultValue = "Y" },
+            FieldMd("Papel", "Papel que libera", "@TRAVA_REGRA", DbType.db_Alpha).also { it.size = 50 },
         ).forEach { userFieldsMDService.findOrCreate(it) }
 
         udoService.findOrCreate(

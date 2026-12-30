@@ -1,6 +1,7 @@
 package br.andrew.sap.infrastructure.create.udo
 
 import br.andrew.sap.services.security.TravaRegraService
+import br.andrew.sap.services.security.liberacao.RegraLiberacaoContrato
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.Profile
@@ -26,6 +27,10 @@ class TravaRegraSeeder(
         )
         regras.forEachIndexed { index, (codigo, descricao) ->
             service.findOrCreate(codigo, descricao, index + 1)
+        }
+        // Regras de contrato de venda futura: cada uma ja nasce com o papel que libera.
+        RegraLiberacaoContrato.entries.forEachIndexed { index, regra ->
+            service.findOrCreate(regra.name, regra.descricao, regras.size + index + 1, regra.papelPadrao)
         }
     }
 }

@@ -42,7 +42,11 @@ data class InstallmentPixUpdatePayload(
     @JsonProperty("U_pix_proxima_consulta_em")
     val pixProximaConsultaEm: String?,
     @JsonProperty("U_pix_consultar_ate")
-    val pixConsultarAte: String?
+    val pixConsultarAte: String?,
+    @JsonProperty("U_pix_consulta_final")
+    val pixConsultaFinal: String? = null,
+    @JsonProperty("U_pix_conciliacao")
+    val pixConciliacao: String? = null
 ) {
 
     companion object {
@@ -55,7 +59,9 @@ data class InstallmentPixUpdatePayload(
                 pixReference = installment.U_pix_reference,
                 pixDueDate = installment.U_pix_due_date,
                 pixProximaConsultaEm = installment.U_pix_proxima_consulta_em,
-                pixConsultarAte = installment.U_pix_consultar_ate
+                pixConsultarAte = installment.U_pix_consultar_ate,
+                pixConsultaFinal = installment.U_pix_consulta_final,
+                pixConciliacao = installment.U_pix_conciliacao
             )
         }
     }

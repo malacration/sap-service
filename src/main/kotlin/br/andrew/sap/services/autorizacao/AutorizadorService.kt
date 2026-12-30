@@ -64,6 +64,8 @@ class AutorizadorService(
         delete("'$id'")
     }
 
+    fun motivosDe(usuario: String): Set<String> = getTodos().filter { it.U_usuario == usuario }.map { it.U_motivo }.toSet()
+
     fun podeAutorizar(motivo: String, usuario: String): Boolean {
         return getTodos().any { it.U_motivo == motivo && it.U_usuario == usuario }
     }

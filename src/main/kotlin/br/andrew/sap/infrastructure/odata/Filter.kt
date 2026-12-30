@@ -86,7 +86,7 @@ class Predicate(val coluna: String, val value: Any, val condicao: Condicao, val 
         else if(value is List<*>)
             condicao.get(coluna,value)
         else if(!literal)
-            condicao.get(coluna,"'$value'")
+            condicao.get(coluna,texto(value))
         else
             condicao.get(coluna,"$value")
     }
@@ -95,6 +95,11 @@ class Predicate(val coluna: String, val value: Any, val condicao: Condicao, val 
         return if(value is Int)
             "$coluna=$value"
         else
-            "$coluna='$value'"
+            "$coluna=${texto(value)}"
+    }
+
+    internal companion object {
+        /** Texto do OData: aspas simples dobradas, senao o valor terminaria antes e o resto viraria parte da consulta. */
+        fun texto(valor: Any?): String = "'" + valor.toString().replace("'", "''") + "'"
     }
 }

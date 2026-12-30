@@ -15,13 +15,13 @@ class MapaRelacoesCancelamentoTest {
 
     private fun nota(docEntry: Int, valor: String, situacao: String? = null) = MapaNode(
         id = "NOTA_FISCAL:$docEntry", tipo = MapaTipoDocumento.NOTA_FISCAL, docEntry = docEntry,
-        docNum = docEntry.toString(), cardCode = "CLI0005670", label = "Nota Fiscal $docEntry",
+        docNum = docEntry.toString(), cardCode = "CLI9000015", label = "Nota Fiscal $docEntry",
         valor = BigDecimal(valor), data = null, status = "bost_Close", situacao = situacao
     )
 
     private fun adiantamento(docEntry: Int, valor: String, situacao: String? = null) = MapaNode(
         id = "ADIANTAMENTO:$docEntry", tipo = MapaTipoDocumento.ADIANTAMENTO, docEntry = docEntry,
-        docNum = docEntry.toString(), cardCode = "CLI0005670", label = "Adiantamento $docEntry",
+        docNum = docEntry.toString(), cardCode = "CLI9000015", label = "Adiantamento $docEntry",
         valor = BigDecimal(valor), data = null, status = "bost_Close", situacao = situacao
     )
 

@@ -13,7 +13,6 @@ import br.andrew.sap.services.bank.IncomingPaymentService
 import br.andrew.sap.services.bank.PaymentTermsTypesService
 import br.andrew.sap.services.batch.BatchService
 import br.andrew.sap.services.cadastro.BusinessPartnersService
-import br.andrew.sap.services.documents.AccountsReceivableService
 import br.andrew.sap.services.documents.CreditNotesService
 import br.andrew.sap.services.documents.DownPaymentService
 import br.andrew.sap.services.documents.OrdersService
@@ -40,7 +39,7 @@ class DownPaymentServiceStatusBoletoTest {
         DownPaymentService(
             mock(SapEnvrioment::class.java), sql,
             mock(OrdersService::class.java), mock(PaymentTermsTypesService::class.java),
-            mock(BankPlusService::class.java), mock(AccountsReceivableService::class.java),
+            mock(BankPlusService::class.java),
             mock(IncomingPaymentService::class.java), mock(CreditNotesService::class.java),
             mock(BatchService::class.java), mock(JournalEntriesService::class.java),
             mock(DynamicPixQrCodeService::class.java), mock(BusinessPartnersService::class.java),

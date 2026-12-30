@@ -25,6 +25,9 @@ class BoletoVf {
     // valor ja recebido do adiantamento (ODPI.PaidToDate, ja desconta recebimentos cancelados)
     var PaidToDate : Double? = null
     var StatusPagamento : StatusPagamentoBoleto? = null
+    /** Do adiantamento inteiro: quanto as notas de entrega ja usaram e quanto do valor pago ainda esta livre. */
+    var ValorUsado : java.math.BigDecimal? = null
+    var ValorDisponivel : java.math.BigDecimal? = null
     var InstallmentId : Int? = null
     var U_QrCodePix : String? = null
     var U_pix_textContent : String? = null
@@ -37,6 +40,8 @@ class BoletoVf {
     var JurosValor : Double = 0.0
     var ValorTitulo : Double = 0.0
     var ValorTotal : Double = 0.0
+    /** Quanto o PIX desta parcela cobra de fato, com juros. Ausente = sem PIX ou nao se sabe; os outros valores nao servem no lugar. */
+    var ValorCobradoPix : BigDecimal? = null
 
     /** [linha] e a linha do SQL boletos-status do mesmo ODPI; sem ela (ou sem valores) o status fica null. */
     fun aplicaPagamento(linha: BoletoVf?) {
@@ -99,6 +104,7 @@ class BoletoVf {
                 it.JurosValor = juros
                 it.ValorTitulo = valorTitulo
                 it.ValorTotal = valorTitulo + juros
+                it.ValorCobradoPix = installment?.valorCobradoPix()
             }
         }
     }

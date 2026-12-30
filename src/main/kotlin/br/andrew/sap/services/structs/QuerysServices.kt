@@ -24,27 +24,33 @@ class QuerysServices(env: SapEnvrioment, restTemplate: RestTemplate,
 
     val logger = LoggerFactory.getLogger(QuerysServices::class.java)
 
-    fun replace(query: Query) {
-        try {
+    /** False = o SAP nao gravou a view (o erro ja foi para o log). */
+    fun replace(query: Query): Boolean {
+        return try {
             val code = "'${query.sqlCode}'"
             this.getById(code)
             this.update(query,"$code")
+            true
         }catch (t : HttpClientErrorException){
             if(t.statusCode == org.springframework.http.HttpStatus.NOT_FOUND){
                 logger.info("INFO ao criar view ${query.sqlName}",t)
                 handdleError(query)
-            }else
+            }else {
                 logger.error("Erro ao criar view ${query.sqlName}",t)
+                false
+            }
         }catch (t: NotFoundException){
             handdleError(query)
         }
     }
 
-    private fun handdleError(query : Query) {
-        try {
+    private fun handdleError(query : Query): Boolean {
+        return try {
             this.save(query)
+            true
         }catch (e : Exception){
             logger.error("Erro ao criar view ${query.sqlCode}",e)
+            false
         }
     }
 }

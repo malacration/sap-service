@@ -43,7 +43,13 @@ class OdbcClient(
         .readTimeout(Duration.ofSeconds((queryTimeout + 20).toLong()))
         .build()
 
-    fun consultar(sql: String, params: Map<String, Any?>, maxRows: Int): QueryResponse {
+    fun consultar(sql: String, params: Map<String, Any?>, maxRows: Int): QueryResponse = executar(queryTimeout, sql, params, maxRows)
+
+    /** Como [consultar], mas o sap-odbc cancela a consulta depois de [segundos]: a que ninguem mais espera nao segura uma conexao do pool. */
+    fun consultarAte(segundos: Int, sql: String, params: Map<String, Any?>, maxRows: Int): QueryResponse =
+        executar(segundos.coerceIn(1, queryTimeout), sql, params, maxRows)
+
+    private fun executar(segundos: Int, sql: String, params: Map<String, Any?>, maxRows: Int): QueryResponse {
         val headers = HttpHeaders().apply {
             contentType = MediaType.APPLICATION_JSON
             if (apiKey.isNotBlank()) set("X-API-Key", apiKey)
@@ -53,7 +59,7 @@ class OdbcClient(
             "params" to params,
             // maxRows SEMPRE explicito: o default do sap-odbc e 1.000, nao o teto.
             "maxRows" to maxRows,
-            "timeoutSeconds" to queryTimeout,
+            "timeoutSeconds" to segundos,
         )
 
         val resposta = try {

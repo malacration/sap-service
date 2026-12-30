@@ -8,8 +8,8 @@ class ContactOpaqueTests {
 
     @Test
     fun emailTest(){
-        val entrada = "windson@gmail.com"
-        val resultt = "w***son@gmail.com"
+        val entrada = "exemplo@example.com"
+        val resultt = "e***plo@example.com"
         val saida = ContactOpaque(entrada)
         Assertions.assertEquals(resultt.length,entrada.length)
         Assertions.assertEquals(resultt,saida.contato)
@@ -17,7 +17,7 @@ class ContactOpaqueTests {
 
     @Test
     fun telefoneTest(){
-        val entrada = "699956666"
+        val entrada = "699990666"
         val resultt = "699***666"
         val saida = ContactOpaque(entrada)
         Assertions.assertEquals(resultt,saida.contato)
@@ -25,7 +25,7 @@ class ContactOpaqueTests {
 
     @Test
     fun telefoneComParente(){
-        val entrada = "(69)9956666"
+        val entrada = "(69)9990666"
         val resultt = "699***666"
         val saida = ContactOpaque(entrada)
         Assertions.assertEquals(resultt,saida.contato)
@@ -33,7 +33,7 @@ class ContactOpaqueTests {
 
     @Test
     fun telefoneComTraco(){
-        val entrada = "(69)99956-5666"
+        val entrada = "(69)99999-0666"
         val resultt = "699*****666"
         val saida = ContactOpaque(entrada)
         Assertions.assertEquals(resultt,saida.contato)

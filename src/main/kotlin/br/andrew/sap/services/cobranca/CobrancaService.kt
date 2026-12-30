@@ -345,7 +345,7 @@ class CobrancaService(
         if (CobrancaEscopo.temAcessoTotal(auth))
             return
         val titulo = consultaService.buscarTituloParaEscopo(tipo, docEntry, instlmntId)
-        if (titulo == null || titulo.SlpCode != auth.getIdInt())
+        if (titulo == null || titulo.SlpCode != auth.codigoDoRecorte())
             throw ResponseStatusException(HttpStatus.FORBIDDEN, "Este título não pertence ao seu escopo de vendedor")
     }
 

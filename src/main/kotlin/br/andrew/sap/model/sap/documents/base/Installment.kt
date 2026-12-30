@@ -6,7 +6,6 @@ import br.andrew.sap.model.sap.documents.DocumentStatus
 import br.andrew.sap.model.uzzipay.DataRetonroPixQrCode
 import br.andrew.sap.model.uzzipay.RequestPixDueDate
 import br.andrew.sap.model.uzzipay.RequestPixImmediate
-import br.andrew.sap.model.uzzipay.Transaction
 import com.fasterxml.jackson.annotation.JsonFormat
 import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
@@ -41,10 +40,30 @@ class Installment(
     var U_pix_link : String? = null
     var U_pix_reference : String? = null
     var U_pix_due_date : String? = null
+    var U_pix_consulta_final: String? = null
+    /** Por que o PIX pago espera a conciliação manual. Vale com U_pix_consulta_final = M, ou como registro do recebimento feito à mão. */
+    var U_pix_conciliacao: String? = null
     var U_pix_proxima_consulta_em : String? = null
     var U_pix_consultar_ate : String? = null
 
     var DocEntry : Int? = null
+
+    /** O que falta pagar desta parcela, quando ja lido do SAP: o Service Layer nao manda o pago por parcela. Nulo = o total. */
+    @JsonIgnore
+    var valorEmAberto : BigDecimal? = null
+
+    /** O valor do titulo no PIX, sem juros. */
+    @JsonIgnore
+    fun valorACobrar(): BigDecimal = valorEmAberto ?: BigDecimal.valueOf(total)
+
+    private var valorPixEmitido : BigDecimal? = null
+
+    /**
+     * Quanto o PIX que esta nesta parcela cobra, com juros: o pedido, se acabou de sair, ou o escrito no proprio codigo. O saldo
+     * de hoje nao serve, porque o PIX emitido antes de um pagamento parcial continua cobrando o valor antigo. Nulo = sem PIX ou nao se sabe.
+     */
+    @JsonIgnore
+    fun valorCobradoPix(): BigDecimal? = valorPixEmitido ?: ValorBrCode.ler(U_pix_textContent)
 
     fun getReconciliationRow(transId : Int, transRowId : Int, shortName: String? = null): InstallmentRow {
         return InstallmentRow(transId, transRowId, total, shortName)
@@ -62,18 +81,13 @@ class Installment(
                 "-"+System.currentTimeMillis()
     }
 
-    fun getBy(transaction: Transaction): Boolean {
-        if(this.U_pix_reference == null)
-            return false
-        return (this.U_pix_reference == transaction.txId)
-    }
-
     fun setPix(
         request: RequestPixDueDate,
         chave: DataRetonroPixQrCode,
         dataReferencia: OffsetDateTime = PixControleData.agora()
     ): Installment {
         applyPixData(chave, request.getDueDate(), dataReferencia)
+        valorPixEmitido = request.getAmount().toBigDecimal()
         return this
     }
 
@@ -84,6 +98,7 @@ class Installment(
     ): Installment {
         val expiracao = dataReferencia.plusSeconds(request.expiration.toLong()).withNano(0)
         applyPixData(chave, PixControleData.formatar(expiracao), dataReferencia)
+        valorPixEmitido = request.getAmount().toBigDecimal()
         return this
     }
 
@@ -96,6 +111,7 @@ class Installment(
         U_pix_textContent = chave.data.textContent
         U_pix_link = chave.data.link
         U_pix_reference = chave.data.reference
+        U_pix_consulta_final = "P"
         U_pix_due_date = dueDate
         sanitizarControleConsultaPix(dataReferencia)
     }
@@ -109,7 +125,7 @@ class Installment(
         return try {
             !validade.isBefore(PixControleData.agora())
         } catch (ex: Exception) {
-            ex.printStackTrace()
+            org.slf4j.LoggerFactory.getLogger(Installment::class.java).warn("Validade do PIX da parcela ilegível", ex)
             false
         }
     }
@@ -122,7 +138,7 @@ class Installment(
     }
 
     fun podeConsultarPixPagamento(dataReferencia: OffsetDateTime = PixControleData.agora()): Boolean {
-        if(U_pix_reference.isNullOrBlank()) {
+        if(U_pix_reference.isNullOrBlank() || U_pix_consulta_final == "M") {
             return false
         }
         val limiteConsulta = getPixConsultarAte()
@@ -151,7 +167,7 @@ class Installment(
         return parseOffset(U_pix_consultar_ate) ?: getPixValidadeCalculada()
     }
 
-    fun calcularJurosSimplesPorDia(taxaDiariaPercent: Double, dataReferencia: LocalDate = LocalDate.now(PixControleData.ZONA),
+    fun calcularJurosSimplesPorDia(taxaDiariaPercent: Double, dataReferencia: LocalDate = PixControleData.hoje(),
                                    valorBase: Double = total): Double {
         if(_dueDate == null) {
             return 0.0
@@ -179,9 +195,9 @@ class Installment(
         }
         val vencimento = dueDate ?: return 0.0
         val vencimentoLocal = LocalDate.parse(vencimento)
-        val hoje = LocalDate.now()
+        val hoje = PixControleData.hoje()
         val dataReferencia = if(vencimentoLocal.isBefore(hoje)) hoje.plusDays(1) else hoje
-        return calcularJurosSimplesPorDia(taxaJurosMoraPercent, dataReferencia)
+        return calcularJurosSimplesPorDia(taxaJurosMoraPercent, dataReferencia, valorACobrar().toDouble())
     }
 
     /**
@@ -221,7 +237,7 @@ class Installment(
         }
     }
 
-    fun diasAtraso(dataReferencia: LocalDate = LocalDate.now(PixControleData.ZONA)): Long {
+    fun diasAtraso(dataReferencia: LocalDate = PixControleData.hoje()): Long {
         if(_dueDate == null) {
             return 0
         }

@@ -7,8 +7,8 @@ import org.junit.jupiter.api.Test
 
 class CobrancaEscopoTest {
 
-    private fun usuario(id: String, roles: List<String>) = User(
-        id, "Fulano", UserOriginEnum.EmployeesInfo, "fulano",
+    private fun usuario(id: String, roles: List<String>, origem: UserOriginEnum = UserOriginEnum.EmployeesInfo) = User(
+        id, "Fulano", origem, "fulano",
         bussinesPlace = listOf(), roles = roles
     )
 
@@ -35,8 +35,13 @@ class CobrancaEscopoTest {
 
     @Test
     fun `vendedor comum e restringido ao proprio id, mesmo pedindo outro vendedor`() {
-        val vendedor = usuario("60", listOf("vendedor"))
+        val vendedor = usuario("60", listOf("vendedor"), UserOriginEnum.SalePerson)
         assertEquals(60, CobrancaEscopo.vendedorEfetivo(vendedor, 999))
         assertEquals(60, CobrancaEscopo.vendedorEfetivo(vendedor, null))
+    }
+
+    @Test
+    fun `vendedor sem vendedor vinculado nao usa o codigo de colaborador como se fosse de vendedor`() {
+        assertEquals(-2, CobrancaEscopo.vendedorEfetivo(usuario("60", listOf("vendedor")), 60))
     }
 }

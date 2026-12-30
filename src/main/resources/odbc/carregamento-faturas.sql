@@ -1,4 +1,4 @@
--- NF de venda futura com saldo para a ordem de carregamento (mesmas colunas de views/carregamento/fatura-reserva-search.sql),
+-- NF de venda futura com saldo para a ordem de carregamento,
 -- pelo sap-odbc: uma consulta para todas as localidades (o SQLQueries nao aceita lista). Uma linha por retirada
 -- de ordem; o saldo (OpenQty menos o reservado por ordem Aberta) e a pagina saem em CarregamentoService.
 -- Fatura sem localidade aparece em qualquer localidade: nota antiga que ninguem vai preencher.

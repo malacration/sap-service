@@ -166,9 +166,5 @@ class NfeTest(
     val ChaveNfe : String?,
     val ArquivoPdf : String?
 ){
-    fun base() {
-        println(String(java.util.Base64.getEncoder().encode(ArquivoPdf!!.toByteArray())))
-    }
-
     var sucesso : Boolean? = false
 }

@@ -18,7 +18,8 @@ data class OfflineUserContext(
     val userName: String,
     val emailAddress: String?,
     val businessPlaces: List<Int>,
-    val roles: List<String>
+    val roles: List<String>,
+    val salesPersonCode: Int? = null
 ) {
     fun toUser() = User(
         id = id,
@@ -28,7 +29,7 @@ data class OfflineUserContext(
         emailAddress = emailAddress,
         bussinesPlace = businessPlaces,
         roles = roles
-    )
+    ).also { it.salesPersonCode = salesPersonCode }
 
     companion object {
         fun from(user: User) = OfflineUserContext(
@@ -38,7 +39,8 @@ data class OfflineUserContext(
             userName = user.userName,
             emailAddress = user.emailAddress,
             businessPlaces = user.bussinesPlace,
-            roles = user.roles
+            roles = user.roles,
+            salesPersonCode = user.salesPersonCode
         )
     }
 }

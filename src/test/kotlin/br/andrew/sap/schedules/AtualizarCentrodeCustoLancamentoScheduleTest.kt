@@ -16,6 +16,10 @@ import org.mockito.kotlin.mock
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
+import org.springframework.http.HttpStatus
+import org.springframework.web.client.HttpClientErrorException
+import org.springframework.web.client.ResourceAccessException
+import java.net.SocketTimeoutException
 
 /**
  * JdtNum 1507641: recebimento por conta, filial 4, sem NF para herdar a dimensao. O SAP recusa o
@@ -78,6 +82,34 @@ class AtualizarCentrodeCustoLancamentoScheduleTest {
             assertNull(lancamento.journalEntryLines[1].costingCode)
             assertNull(lancamento.journalEntryLines[1].costingCode2)
         }
+    }
+
+    private val semResposta = ResourceAccessException("I/O error", SocketTimeoutException("Read timed out"))
+
+    @Test
+    fun `sem resposta ao ler as regras inativas nao grava nada na rodada`() {
+        whenever(profitCenterService.inativos()).thenThrow(semResposta)
+        schedule().atualizarLancamentosContabeis()
+        atualizados(0)
+    }
+
+    @Test
+    fun `recusa ao ler as regras inativas segue sem elas, como antes`() {
+        whenever(profitCenterService.inativos()).thenThrow(HttpClientErrorException(HttpStatus.BAD_REQUEST))
+        whenever(journalMemoHandle.atribuiCentroCustoEmContasRecebeOuPagar(any())).thenAnswer { throw SemRateioNaOrigemException("sem NF") }
+        schedule().atualizarLancamentosContabeis()
+        atualizados(1)
+    }
+
+    @Test
+    fun `sem resposta ao ler a origem deixa o lancamento pendente e segue para o proximo`() {
+        whenever(journalMemoHandle.atribuiCentroCustoEmContasRecebeOuPagar(any()))
+            .thenThrow(semResposta).thenAnswer { throw SemRateioNaOrigemException("sem NF") }
+        val job = schedule()
+        whenever(journalEntriesService.get(any(), any(), any()))
+            .thenReturn(OData(linkedMapOf("value" to listOf(recebimento(), recebimento() + ("JdtNum" to 1507642)))))
+        job.atualizarLancamentosContabeis()
+        assertEquals(1507642, atualizados(1).single().JdtNum)
     }
 
     @Test

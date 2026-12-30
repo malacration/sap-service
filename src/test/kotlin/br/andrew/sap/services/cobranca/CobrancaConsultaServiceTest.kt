@@ -72,12 +72,12 @@ class CobrancaConsultaServiceTest {
     fun `filial e cliente informados viram filtro obrigatorio`() {
         whenever(sqlQueriesService.execute(eq("cobranca-titulos.sql"), any<List<Parameter>>())).thenReturn(odataVazia())
 
-        service.listar(admin, filiais = listOf(6), cliente = "CLI0007196")
+        service.listar(admin, filiais = listOf(6), cliente = "CLI9000019")
 
         val parametros = capturarParametros()
         assertEquals(6, parametros["filial"])
         assertEquals(-1, parametros["filialIsFilter"])
-        assertEquals("CLI0007196", parametros["cliente"])
+        assertEquals("CLI9000019", parametros["cliente"])
         assertEquals("", parametros["clienteIsFilter"])
     }
 
@@ -185,12 +185,12 @@ class CobrancaConsultaServiceTest {
         // no atacado, senao o laco de paginacao varre a base de 20 em 20 sem necessidade.
         whenever(sqlQueriesService.execute(eq("cobranca-titulos.sql"), any<List<Parameter>>())).thenReturn(odataVazia())
 
-        service.listar(admin, status = "3 - SEM CONTATO", cobrador = "Pedro Colombo")
+        service.listar(admin, status = "3 - SEM CONTATO", cobrador = "Fulano Teste")
 
         val parametros = capturarParametros()
         assertEquals("3 - SEM CONTATO", parametros["status"])
         assertEquals(-1, parametros["statusIsFilter"])
-        assertEquals("Pedro Colombo", parametros["cobrador"])
+        assertEquals("Fulano Teste", parametros["cobrador"])
         assertEquals(-1, parametros["cobradorIsFilter"])
     }
 
@@ -198,7 +198,7 @@ class CobrancaConsultaServiceTest {
     fun `cobrador com acento no nome tambem sai do SQL em vez de estourar`() {
         whenever(sqlQueriesService.execute(eq("cobranca-titulos.sql"), any<List<Parameter>>())).thenReturn(odataVazia())
 
-        service.listar(admin, cobrador = "Nilvia Conceição", situacao = "2 - A RECEBER")
+        service.listar(admin, cobrador = "Fulana Conceição", situacao = "2 - A RECEBER")
 
         val parametros = capturarParametros()
         assertEquals("~", parametros["cobrador"])

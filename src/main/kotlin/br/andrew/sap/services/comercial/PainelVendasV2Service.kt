@@ -231,9 +231,8 @@ class PainelVendasV2Service(
         val superVendedor = auth.superVendedor()
 
         // ADMIN ve tudo: todas as filiais e todos os vendedores, sem depender de
-        // cadastro de filial (HEM10/@RO_FILIAL_LINHA) nem de papel `filial-N` no
-        // Keycloak. Continua podendo filtrar - o filtro so deixa de ser limite e
-        // passa a ser escolha.
+        // cadastro de filial (HEM10/@RO_FILIAL_LINHA). Continua podendo filtrar -
+        // o filtro so deixa de ser limite e passa a ser escolha.
         val doAmbiente = filiaisDoAmbiente.filter { it > 0 }
 
         if (auth.isAdmin()) {
@@ -259,11 +258,7 @@ class PainelVendasV2Service(
             .let { if (doAmbiente.isEmpty()) it else it.filter { f -> f in doAmbiente } }
         if (permitidas.isEmpty()) {
             throw PainelAcessoException(
-                if (doAmbiente.isNotEmpty())
-                    "Seu usuario nao tem filial liberada entre as disponiveis neste ambiente."
-                else
-                    "Seu usuario nao tem filial liberada para o painel de vendas. " +
-                        "Peca a liberacao ao administrador.",
+                auth.avisoFilial() ?: "Seu usuario nao tem filial liberada entre as disponiveis neste ambiente.",
             )
         }
         val pedidas = filtro.filiais.filter { it in permitidas }
@@ -277,7 +272,7 @@ class PainelVendasV2Service(
         val vendedor = if (superVendedor == Int.MAX_VALUE)
             filtro.slpCode ?: if (auth.origin == UserOriginEnum.SalePerson) auth.getIdInt() else 0
         else
-            auth.getIdInt()
+            auth.codigoDoRecorte()
 
         return Escopo(filiais, vendedor, superVendedor, todasFiliais = false)
     }

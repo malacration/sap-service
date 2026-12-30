@@ -1,7 +1,6 @@
 package br.andrew.sap.model.forca
 
 import br.andrew.sap.model.bank.PaymentMethod
-import br.andrew.sap.model.sap.partner.Address
 import br.andrew.sap.model.sap.partner.BusinessPartner
 import br.andrew.sap.model.sap.partner.BusinessPartnerType
 import br.andrew.sap.model.sap.partner.CpfCnpj
@@ -62,9 +61,5 @@ class Cliente(val nome : String, val cpfCnpj : String){
             it.freeText = obscadastral
             it.U_Rov_Data_Nascimento = if(dtnasc?.trim().isNullOrEmpty()) null else dtnasc
         }
-    }
-
-    fun getAddresForUpdate(): Address? {
-        return endereco?.getAddresse(localidade)
     }
 }

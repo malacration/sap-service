@@ -24,7 +24,11 @@ class DownPayment(CardCode: String,
 
     //TODO não achei onde fica esse propriedade
     var header : String? = null
+    var U_pix_expira_em: String? = null
     val DownPaymentType = "dptInvoice"
+
+    /** "<operacao>|<parcela>" da emissao que gerou o adiantamento: a repeticao acha o documento por aqui. */
+    var U_operacao_portal: String? = null
 
     @JsonIgnore
     var apropriado: BigDecimal = BigDecimal.ZERO

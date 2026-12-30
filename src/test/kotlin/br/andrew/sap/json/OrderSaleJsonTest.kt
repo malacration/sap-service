@@ -66,7 +66,7 @@ class OrderSaleJsonTest {
     }
 
     val jsonSql = "{\n" +
-            "   \"odata.metadata\" : \"https://134.65.16.195:50000/b1s/v1/\$metadata#SAPB1.SQLQueryResult\",\n" +
+            "   \"odata.metadata\" : \"https://192.0.2.10:50000/b1s/v1/\$metadata#SAPB1.SQLQueryResult\",\n" +
             "   \"SqlText\" : \"SELECT  t.\\\"DocEntry\\\" FROM     \\\"OVPM\\\" t     LEFT JOIN \\\"VPM2\\\" line ON t.\\\"DocEntry\\\" = line.\\\"DocNum\\\" WHERE  line.\\\"DocEntry\\\" = :DocEntry\",\n" +
             "   \"value\" : [\n" +
             "      {\n" +

@@ -26,7 +26,7 @@ class ClienteJsonTest {
             "   },\n" +
             "   \"nome\":\"Fake LTDA\",\n" +
             "   \"cpfCnpj\":29601566000100,\n" +
-            "   \"email\":\"windson@windson.com\"\n" +
+            "   \"email\":\"exemplo@example.com\"\n" +
             "}"
     @Test
     fun testeJsonCliente(){
@@ -35,8 +35,8 @@ class ClienteJsonTest {
         val bp = obj.getBusinessPartner()
         Assertions.assertEquals("5555555",bp.phone1)
         Assertions.assertEquals("6",bp.u_id_forca)
-        Assertions.assertEquals("windson@windson.com",bp.emailAddress)
-        Assertions.assertEquals("windson@windson.com",bp.emailAddress)
+        Assertions.assertEquals("exemplo@example.com",bp.emailAddress)
+        Assertions.assertEquals("exemplo@example.com",bp.emailAddress)
     }
 
 

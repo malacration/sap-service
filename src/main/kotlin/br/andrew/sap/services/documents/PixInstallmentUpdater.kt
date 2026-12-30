@@ -3,9 +3,13 @@ package br.andrew.sap.services.documents
 import br.andrew.sap.infrastructure.odata.Parameter
 import br.andrew.sap.model.dto.InstallmentPixPersistido
 import br.andrew.sap.model.dto.InvoicePixUpdatePayload
+import br.andrew.sap.model.sap.documents.DownPayment
 import br.andrew.sap.model.sap.documents.base.Document
 import br.andrew.sap.model.sap.documents.base.Installment
+import br.andrew.sap.model.uzzipay.DataRetonroPixQrCode
+import br.andrew.sap.model.uzzipay.RequestPixDueDate
 import br.andrew.sap.services.abstracts.EntitiesService
+import org.slf4j.LoggerFactory
 import br.andrew.sap.services.abstracts.SqlQueriesService
 
 /**
@@ -23,6 +27,33 @@ object PixInstallmentUpdater {
 
     private const val ESPERA_BASE_MS = 500L
     private const val TENTATIVAS = 4
+
+    private val logger = LoggerFactory.getLogger(PixInstallmentUpdater::class.java)
+
+    fun gerarEGravar(
+        documento: Document,
+        solicitacoes: List<RequestPixDueDate>,
+        gerar: (RequestPixDueDate) -> DataRetonroPixQrCode,
+        gravar: (Int, List<Installment>) -> Unit
+    ) {
+        val docEntry = requireNotNull(documento.docEntry) { "Documento sem DocEntry" }
+        val emitidos = mutableListOf<Pair<Int, String>>()
+        try {
+            val parcelas = solicitacoes.map { solicitacao ->
+                val pix = gerar(solicitacao)
+                emitidos += (solicitacao.getInstallmentId() as Int) to pix.data.reference
+                checkNotNull(documento.setPix(solicitacao, pix)) { "Parcela do PIX não encontrada" }
+            }
+            gravar(docEntry, parcelas)
+        } catch (e: Exception) {
+            val tipo = if (documento is DownPayment) "ODPI" else "OINV"
+            emitidos.forEach { (parcela, referencia) ->
+                logger.error("Gravação de PIX não confirmada. Referência {}, documento {} {}, parcela {}",
+                    referencia, tipo, docEntry, parcela)
+            }
+            throw e
+        }
+    }
 
     fun atualizar(
         service: EntitiesService<*>,
@@ -58,7 +89,8 @@ object PixInstallmentUpdater {
             .associateBy { it.InstallmentId }
         return todasPersistidas(installments) { id ->
             persistidas[id]?.let {
-                CamposPix(it.U_QrCodePix, it.U_pix_reference, it.U_pix_textContent, it.U_pix_link, it.U_pix_due_date)
+                CamposPix(it.U_QrCodePix, it.U_pix_reference, it.U_pix_textContent, it.U_pix_link,
+                    it.U_pix_consulta_final, it.U_pix_proxima_consulta_em)
             }
         }
     }
@@ -74,7 +106,8 @@ object PixInstallmentUpdater {
             .associateBy { it.installmentId }
         return todasPersistidas(installments) { id ->
             persistidas[id]?.let {
-                CamposPix(it.qrCodePix, it.pixReference, it.pixTextContent, it.pixLink, it.pixDueDate)
+                CamposPix(it.qrCodePix, it.pixReference, it.pixTextContent, it.pixLink,
+                    it.pixConsultaFinal, it.pixProximaConsultaEm)
             }
         }
     }
@@ -88,7 +121,10 @@ object PixInstallmentUpdater {
                 p.qrCodePix == atualizada.U_QrCodePix &&
                 p.pixReference == atualizada.U_pix_reference &&
                 p.pixTextContent == atualizada.U_pix_textContent &&
-                p.pixLink == atualizada.U_pix_link
+                p.pixLink == atualizada.U_pix_link &&
+                (atualizada.U_pix_consulta_final == null ||
+                    p.pixConsultaFinal == atualizada.U_pix_consulta_final &&
+                    p.pixProximaConsultaEm == atualizada.U_pix_proxima_consulta_em)
         }
     }
 
@@ -97,6 +133,7 @@ object PixInstallmentUpdater {
         val pixReference: String?,
         val pixTextContent: String?,
         val pixLink: String?,
-        val pixDueDate: String?,
+        val pixConsultaFinal: String?,
+        val pixProximaConsultaEm: String?,
     )
 }

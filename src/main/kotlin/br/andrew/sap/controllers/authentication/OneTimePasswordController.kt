@@ -29,7 +29,7 @@ class OneTimePasswordController(val bpService : BusinessPartnersService,
             .getContactOpaque()
             .filter { otp == it.contato }
             .firstOrNull() ?: throw Exception("Erro ao localizar o contato")
-        val password = otpService.getOneTimePassword(cpfCnpj).passwrod
+        val password = otpService.getOneTimePassword(cpfCnpj).codigo
         if(!disable){
             mailService
                 .sendEmail(MyMailMessage(contato.getTrueValue(),"Codigo de acesso","seu codigo é: $password"))
@@ -39,7 +39,6 @@ class OneTimePasswordController(val bpService : BusinessPartnersService,
 
     @PostMapping("/login")
     fun forCorsOrigin() {
-        println("EndPoint for optionals login")
     }
 
 

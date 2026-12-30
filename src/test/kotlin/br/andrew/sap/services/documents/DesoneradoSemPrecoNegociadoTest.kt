@@ -44,7 +44,7 @@ class DesoneradoSemPrecoNegociadoTest {
     }
 
     private fun pedido(precoNegociado: Double) = Document(
-        "CLI0006841", "2025-11-25T00:00:00Z",
+        "CLI9000018", "2025-11-25T00:00:00Z",
         listOf(Product("BOV0000009", "82.0", "3829.5968", 66).also {
             it.LineNum = 0
             it.TaxCode = "5101-002"

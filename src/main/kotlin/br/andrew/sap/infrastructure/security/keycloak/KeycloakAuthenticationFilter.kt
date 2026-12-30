@@ -47,6 +47,9 @@ class KeycloakAuthenticationFilter(
                 log.warn("Acesso via SSO incompleto: ${e.message}")
                 SecurityContextHolder.clearContext()
                 request.setAttribute(PROVISIONING_ERROR_ATTR, e.message)
+            } catch (e: ChavesSsoIndisponiveisException) {
+                log.error("SSO fora do ar: token nao conferido", e)
+                request.setAttribute(SSO_FORA_DO_AR_ATTR, true)
             } catch (e: Exception) {
                 log.error("Falha ao autenticar token Keycloak", e)
             }

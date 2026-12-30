@@ -36,6 +36,7 @@ class LogRequisicaoComFalhaInterceptorTest {
         }
         return capturaLog { interceptor.intercept(request, corpo.toByteArray(), execution) }
     }
+    private var niveis = listOf<ch.qos.logback.classic.Level>()
 
     /** Captura o que foi para o logger via appender em memoria do logback. */
     private fun capturaLog(acao: () -> Unit): String {
@@ -49,6 +50,7 @@ class LogRequisicaoComFalhaInterceptorTest {
         } finally {
             logger.detachAppender(appender)
         }
+        niveis = appender.list.map { it.level }
         return appender.list.joinToString("\n") { it.formattedMessage }
     }
 
@@ -72,13 +74,21 @@ class LogRequisicaoComFalhaInterceptorTest {
         assertFalse(log.contains("rt"), log)
     }
 
+    @Test
+    fun `endereco sai sem a consulta e, no service layer, sem a chave do registro`() {
+        assertTrue(executa("https://sap:50000/b1s/v1/BusinessPartners('CLI9000011')?\$filter=CardCode%20eq%20'CLI9'", "")
+            .startsWith("POST https://sap:50000/b1s/v1/BusinessPartners(…) respondeu 400"))
+        assertTrue(executa("https://api.exemplo.com/v1/eventos?access_token=segredo", "")
+            .startsWith("POST https://api.exemplo.com/v1/eventos respondeu 400"))
+    }
+
     /** O caso que motivou o interceptor: PATCH de documento no Service Layer. */
     @Test
     fun `loga o corpo de documento do service layer`() {
         val log = executa("https://sap:50000/b1s/v1/Orders(118927)",
-            """{"CardCode":"CLI0003130","DocumentLines":[]}""")
+            """{"CardCode":"CLI9000011","DocumentLines":[]}""")
 
-        assertTrue(log.contains("CLI0003130"), log)
+        assertTrue(log.contains("CLI9000011"), log)
     }
 
     /** Ate no que passa, campo sensivel e mascarado: /b1s/v1/Users tem senha. */
@@ -91,6 +101,17 @@ class LogRequisicaoComFalhaInterceptorTest {
         assertFalse(log.contains("abc123"), log)
         assertTrue(log.contains("ana"), log)
         assertTrue(log.contains("***"), log)
+    }
+
+    @Test
+    fun `recusa do historico do contrato nao e erro aqui, falha do servidor continua sendo`() {
+        val url = "https://sap:50000/b1s/v1/AR_CF_EVENTO"
+        val log = executa(url, """{"U_Nome":"Fulano"}""")
+        assertTrue(niveis == listOf(ch.qos.logback.classic.Level.INFO) && !log.contains("Fulano"), log)
+        executa(url, "{}", HttpStatus.INTERNAL_SERVER_ERROR)
+        assertTrue(niveis == listOf(ch.qos.logback.classic.Level.ERROR))
+        executa("https://sap:50000/b1s/v1/Orders", "{}")
+        assertTrue(niveis == listOf(ch.qos.logback.classic.Level.ERROR))
     }
 
     @Test

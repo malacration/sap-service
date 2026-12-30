@@ -1,11 +1,15 @@
 package br.andrew.sap.services
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
+import br.andrew.sap.model.authentication.OtpCpfCnpj
+import br.andrew.sap.services.security.OneTimePassword
 import br.andrew.sap.services.security.OneTimePasswordService
 import org.junit.jupiter.api.Assertions
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.test.context.SpringBootTest
+import java.util.Date
 
 
 @SpringBootTest
@@ -22,8 +26,15 @@ class OneTimePasswordServiceTest {
     fun checkRecoveryTest(){
         val key = "cpf"
         val otp = service!!.getOneTimePassword(key)
-        Assertions.assertTrue(otp.passwrod.toString().length>=5)
+        Assertions.assertEquals(6, otp.codigo.length)
         Assertions.assertEquals(true,service!!.checkPassword(key,otp.passwrod))
+    }
+
+    @Test
+    fun `codigo mantem os zeros a esquerda e o digitado confere`(){
+        val otp = OneTimePassword(1234, Date())
+        Assertions.assertEquals("001234", otp.codigo)
+        Assertions.assertEquals(otp.passwrod, JacksonMappers.kotlin().readValue("""{"cpfCnpj":"1","otp":"001234"}""", OtpCpfCnpj::class.java).otp)
     }
 
     @Test

@@ -58,6 +58,10 @@ class Autorizacao(
     @JsonProperty("U_docEntryCriado")
     var U_docEntryCriado : Int? = null
 
+    /** Aprovacao iniciada, "123|2026-12-23T10:00-04:00|lib": ultimo documento que existia no SAP, a hora e o LIB_DESCONTO. */
+    @JsonProperty("U_tentativa")
+    var U_tentativa : String? = null
+
     @JsonProperty("U_offline_id")
     var U_offline_id : String? = null
 }

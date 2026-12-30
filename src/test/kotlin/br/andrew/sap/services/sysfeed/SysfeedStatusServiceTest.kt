@@ -27,7 +27,7 @@ class SysfeedStatusServiceTest {
     fun `deve atualizar status em lote`() {
         val result = service.updateAll(
             listOf(
-                SysfeedStatusUpdate(SysfeedStatusTarget.FORNECEDOR, "FOR0002977", "ENVIADO"),
+                SysfeedStatusUpdate(SysfeedStatusTarget.FORNECEDOR, "FOR9000005", "ENVIADO"),
                 SysfeedStatusUpdate(SysfeedStatusTarget.ORDEM_RECEBIMENTO, "144594", "ERRO"),
                 SysfeedStatusUpdate(SysfeedStatusTarget.ORDEM_PRODUCAO, "12345", "DUPLICADO")
             )
@@ -35,7 +35,7 @@ class SysfeedStatusServiceTest {
 
         assertEquals(3, result.size)
         assertTrue(result.all { it.success })
-        verify(businessPartnersService).update(eq(mapOf("U_sysfeed_status" to "ENVIADO")), eq("'FOR0002977'"))
+        verify(businessPartnersService).update(eq(mapOf("U_sysfeed_status" to "ENVIADO")), eq("'FOR9000005'"))
         // ERRO nao e sucesso: limpa DtIntegracao/HrIntegracao (null) para nao travar o reprocessamento.
         // Omitir as chaves deixaria o valor antigo no PATCH; por isso enviamos null explicito.
         verify(purchaseInvoiceService).update(
@@ -121,7 +121,7 @@ class SysfeedStatusServiceTest {
             listOf(
                 SysfeedStatusUpdate(SysfeedStatusTarget.ORDEM_PRODUCAO, "12345", "ENVIADO", numeroSysfeed = "36001"),
                 SysfeedStatusUpdate(SysfeedStatusTarget.ORDEM_RECEBIMENTO, "144594", "ENVIADO", numeroSysfeed = "1472080"),
-                SysfeedStatusUpdate(SysfeedStatusTarget.FORNECEDOR, "FOR0002977", "ENVIADO", numeroSysfeed = "999")
+                SysfeedStatusUpdate(SysfeedStatusTarget.FORNECEDOR, "FOR9000005", "ENVIADO", numeroSysfeed = "999")
             )
         )
 
@@ -141,7 +141,7 @@ class SysfeedStatusServiceTest {
             check<Map<String, Any?>> {
                 assertFalse(it.containsKey("U_sysfeed_numero"))
             },
-            eq("'FOR0002977'")
+            eq("'FOR9000005'")
         )
     }
 
@@ -210,7 +210,7 @@ class SysfeedStatusServiceTest {
     @Test
     fun `deve retornar erro individual para status invalido`() {
         val result = service.updateAll(
-            listOf(SysfeedStatusUpdate(SysfeedStatusTarget.FORNECEDOR, "FOR0002977", "INVALIDO"))
+            listOf(SysfeedStatusUpdate(SysfeedStatusTarget.FORNECEDOR, "FOR9000005", "INVALIDO"))
         )
 
         assertEquals(1, result.size)

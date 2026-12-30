@@ -196,7 +196,7 @@ class NotaFiscalLoteFormaPagamentoServiceTest {
     @Test
     fun `conexao que cai depois de enviar o PATCH fica sem confirmacao, sem detalhe interno`() {
         cadastro["C1"] = mutableSetOf("pix-vencimento")
-        recusas["NF-10"] = ResourceAccessException("I/O error on PATCH request for https://10.117.163.230:50000")
+        recusas["NF-10"] = ResourceAccessException("I/O error on PATCH request for https://192.0.2.20:50000")
         val r = troca(servico(doc("NF", 10, "C1", "AVISTA")), "pix-vencimento", listOf(10)).single()
         assertEquals(SEM_CONFIRMACAO, r.situacao)
         assertEquals("a conexao com o SAP caiu durante a gravacao (sem resposta do servico): confira no SAP", r.mensagem)
@@ -205,16 +205,18 @@ class NotaFiscalLoteFormaPagamentoServiceTest {
     @Test
     fun `SAP fora do ar antes de enviar o PATCH e erro`() {
         cadastro["C1"] = mutableSetOf("pix-vencimento")
-        recusas["NF-10"] = ResourceAccessException("I/O error on PATCH request", ConnectException("Connection refused"))
-        val r = troca(servico(doc("NF", 10, "C1", "AVISTA")), "pix-vencimento", listOf(10)).single()
-        assertEquals(ERRO, r.situacao)
-        assertEquals("sem resposta do servico", r.mensagem)
+        listOf(ConnectException("Connection refused"), org.apache.hc.core5.http.ConnectionRequestTimeoutException("sem conexao livre")).forEach {
+            recusas["NF-10"] = ResourceAccessException("I/O error on PATCH request", it)
+            val r = troca(servico(doc("NF", 10, "C1", "AVISTA")), "pix-vencimento", listOf(10)).single()
+            assertEquals(ERRO, r.situacao)
+            assertEquals("sem resposta do servico", r.mensagem)
+        }
     }
 
     @Test
     fun `conexao que cai no login da sessao, antes do PATCH, e erro`() {
         cadastro["C1"] = mutableSetOf("pix-vencimento")
-        recusas["NF-10"] = ResourceAccessException("I/O error on POST request for \"https://10.117.163.230:50000/b1s/v1/Login\": Connection reset")
+        recusas["NF-10"] = ResourceAccessException("I/O error on POST request for \"https://192.0.2.20:50000/b1s/v1/Login\": Connection reset")
         val r = troca(servico(doc("NF", 10, "C1", "AVISTA")), "pix-vencimento", listOf(10)).single()
         assertEquals(ERRO, r.situacao)
         assertEquals("sem resposta do servico", r.mensagem)

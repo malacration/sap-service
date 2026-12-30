@@ -17,9 +17,4 @@ data class CarregamentoDto(
 data class RetiradaFatura(val docEntry : Int, val lineNum : Int, val quantidade : Double)
 
 
-class PedidoLinha(val docEntry : Int, val lineNum : Int){
-
-        fun criaPedidoUpdate(orderId : Int): PedidoUpdateLine {
-                return PedidoUpdateLine(docEntry,lineNum,orderId.toString())
-        }
-}
+class PedidoLinha(val docEntry : Int, val lineNum : Int)

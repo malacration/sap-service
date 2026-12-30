@@ -18,8 +18,8 @@ class CobrancaTituloSerializacaoTest {
         val titulo = CobrancaTitulo(
             Tipo = "NF", DocEntry = 1, DocNum = 534, Serial = "1", Series = 1,
             BPLId = 6, BPLName = "FAZENDA SERRA VERDE",
-            CardCode = "CLI0007196", CardName = "GILBERTO", Telefone = "6699998888", DocDate = "20260401",
-            DocTotal = BigDecimal("100.00"), SlpCode = 60, SlpName = "Agro Pasto",
+            CardCode = "CLI9000019", CardName = "CLIENTE", Telefone = "6699998888", DocDate = "20260401",
+            DocTotal = BigDecimal("100.00"), SlpCode = 60, SlpName = "Vendedor Teste",
             InstlmntID = 1, InsTotal = BigDecimal("100.00"), PaidToDate = BigDecimal.ZERO,
             DueDate = "20260701", Saldo = BigDecimal("100.00"), DiasAtraso = 30, SituacaoSap = "ABERTO",
             U_Status = null, U_Cobrador = null, U_Acao = null, U_Situacao = null,
@@ -47,8 +47,8 @@ class CobrancaTituloSerializacaoTest {
         val titulo = CobrancaTitulo(
             Tipo = "NF", DocEntry = 1, DocNum = 534, Serial = "1", Series = 1,
             BPLId = 6, BPLName = "FAZENDA SERRA VERDE",
-            CardCode = "CLI0007196", CardName = "GILBERTO", Telefone = "6699998888", DocDate = "20260401",
-            DocTotal = BigDecimal("100.00"), SlpCode = 60, SlpName = "Agro Pasto",
+            CardCode = "CLI9000019", CardName = "CLIENTE", Telefone = "6699998888", DocDate = "20260401",
+            DocTotal = BigDecimal("100.00"), SlpCode = 60, SlpName = "Vendedor Teste",
             InstlmntID = 1, InsTotal = BigDecimal("100.00"), PaidToDate = BigDecimal.ZERO,
             DueDate = "20260701", Saldo = BigDecimal("100.00"), DiasAtraso = 30, SituacaoSap = "ABERTO",
             U_Status = null, U_Cobrador = null, U_Acao = null, U_Situacao = null,

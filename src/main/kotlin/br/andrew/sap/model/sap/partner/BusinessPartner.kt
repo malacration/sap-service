@@ -8,7 +8,6 @@ import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
 import tools.jackson.databind.PropertyNamingStrategies
 import tools.jackson.databind.annotation.JsonNaming
-import java.security.MessageDigest
 import java.util.Date
 
 
@@ -61,13 +60,20 @@ class BusinessPartner() {
     var U_Rov_Data_Nascimento : String? = null
     var U_Rov_Nome_Mae : String? = null
 
+    /** Chave do link publico de atualizacao cadastral: quem a tem altera o cadastro sem login. Lida do SAP, nunca escrita em JSON. */
+    @field:JsonProperty("U_keyUpdate", access = JsonProperty.Access.WRITE_ONLY)
+    @get:JsonProperty("U_keyUpdate", access = JsonProperty.Access.WRITE_ONLY)
+    @set:JsonProperty("U_keyUpdate", access = JsonProperty.Access.WRITE_ONLY)
     var U_keyUpdate : String? = null
     var U_sysfeed_status : String? = null
     var U_dataSerasa : Date? = null
-    //nome real do campo no SAP (OCRD.CreditLine / BusinessPartners.CreditLine) - o
-    //nome anterior "CreditLimit" nao existe no SAP, entao esse campo sempre voltava
-    //nulo (nunca foi usado em lugar nenhum ate agora, por isso passou despercebido)
+    /** Limite de credito para a tela. E o nome da coluna (OCRD.CreditLine) e das views; no Service Layer o campo e [CreditLimit]. */
     var CreditLine : Double? = null
+    /** So lido do SAP. Nunca escrito em JSON: nao volta numa gravacao do cliente nem sai no link publico de cadastro. */
+    @field:JsonProperty("CreditLimit", access = JsonProperty.Access.WRITE_ONLY)
+    @get:JsonProperty("CreditLimit", access = JsonProperty.Access.WRITE_ONLY)
+    @set:JsonProperty("CreditLimit", access = JsonProperty.Access.WRITE_ONLY)
+    var CreditLimit : Double? = null
     var CurrentAccountBalance : Double? = null
 
 
@@ -135,13 +141,6 @@ class BusinessPartner() {
         this.RemoveContacts = null
         this.referencias = null
         this.U_keyUpdate = ""
-    }
-
-    fun generateKey(md : MessageDigest): String {
-        val timesTamp = "${cardCode}-${System.currentTimeMillis()}"
-        val bytes = timesTamp.toByteArray()
-        val digest = md.digest(bytes)
-        return digest.fold("") { str, it -> str + "%02x".format(it) }
     }
 
     @JsonIgnore

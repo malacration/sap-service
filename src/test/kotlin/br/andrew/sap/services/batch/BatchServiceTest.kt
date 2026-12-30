@@ -6,6 +6,7 @@ import br.andrew.sap.services.cadastro.BusinessPartnersService
 import br.andrew.sap.services.abstracts.EntitiesService
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.mockito.kotlin.mock
@@ -89,6 +90,13 @@ class BatchServiceTest {
         assertFalse(body.contains("Content-Type: application/json"), "DELETE nao leva corpo")
     }
 
+    @Test
+    fun `acentos trocados voltam ao normal e texto certo nao muda`() {
+        val certo = "Não é permitido: saldo disponível até zerar"
+        assertEquals(certo, batchService().comAcentos(String(certo.toByteArray(), Charsets.ISO_8859_1)))
+        listOf(certo, "sem acento", "R\u20ac 10 disponível", "").forEach { assertEquals(it, batchService().comAcentos(it)) }
+    }
+
     private fun batchService() = BatchService(mock<RestTemplate>(), mock<SapEnvrioment>(), mock(), mock())
 
     @Test
@@ -124,5 +132,17 @@ class BatchServiceTest {
         assertEquals("Pedido 80123: 400 - x", service.mensagemDeErro(listOf(erro.copy(errorMessage = "x", contentId = null)), listOf(umItem)))
         // Content-ID presente e desconhecido nao cai no fallback.
         assertEquals("400 - x", service.mensagemDeErro(listOf(erro.copy(errorMessage = "x", contentId = 99)), listOf(umItem)))
+    }
+
+    @Test
+    fun `so uma resposta recusada de um unico changeset confirma rollback do lote`() {
+        val service = batchService()
+        val lista = BatchList().add(BatchMethod.POST, BatchPayload("1"), mock<EntitiesService<*>>())
+        val recusada = BatchResponse(400, null, false, "-1", "Recusado")
+        val outra = BatchResponse(201, null, true)
+
+        assertEquals(recusada, service.recusaDoLote(listOf(recusada), listOf(lista)).recusaAtomica)
+        assertNull(service.recusaDoLote(listOf(recusada), listOf(lista, lista)).recusaAtomica)
+        assertNull(service.recusaDoLote(listOf(outra, recusada), listOf(lista)).recusaAtomica)
     }
 }

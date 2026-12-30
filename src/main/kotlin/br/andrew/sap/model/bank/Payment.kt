@@ -60,6 +60,7 @@ class Payment() {
     var paymentInvoices : List<PaymentInvoice> = listOf()
     var docType : PaymentsTypeEnum? = null
     var journalRemarks : String? = null
+    var remarks : String? = null
 
     var U_pix_reference : String? = null
 

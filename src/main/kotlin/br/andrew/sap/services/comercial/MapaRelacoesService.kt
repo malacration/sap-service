@@ -5,6 +5,7 @@ import br.andrew.sap.infrastructure.odata.Condicao
 import br.andrew.sap.infrastructure.odata.Filter
 import br.andrew.sap.infrastructure.odata.Parameter
 import br.andrew.sap.infrastructure.odata.Predicate
+import br.andrew.sap.model.authentication.User
 import br.andrew.sap.model.bank.Payment
 import br.andrew.sap.model.enums.Cancelled
 import br.andrew.sap.model.comercial.MapaEdge
@@ -28,6 +29,7 @@ import br.andrew.sap.services.documents.OrdersService
 import br.andrew.sap.services.documents.QuotationsService
 import br.andrew.sap.services.financeiro.InternalReconciliationsService
 import br.andrew.sap.services.journal.JournalEntriesService
+import br.andrew.sap.services.security.acesso.AcessoLeituraDocumentoVenda
 import br.andrew.sap.model.transaction.TransactionCodeTypes
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonInclude
@@ -51,6 +53,12 @@ class MapaRelacoesService(
     val sqlQueriesService: SqlQueriesService
 ) {
 
+    private val logger = org.slf4j.LoggerFactory.getLogger(MapaRelacoesService::class.java)
+
+    /** Opcional so para os testes que montam o servico na mao. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    var odbc: br.andrew.sap.services.odbc.OdbcClient? = null
+
     //so esses TransactionCode contam como "lancamento contabil do contrato" no mapa:
     //VFET = reclassificacao da entrega ainda pendente de baixa; VFEC = a mesma
     //reclassificacao ja baixada (retagueada quando o adiantamento e apropriado contra
@@ -71,9 +79,36 @@ class MapaRelacoesService(
         MapaTipoDocumento.ADIANTAMENTO to downPaymentService,
     )
 
-    fun mapa(tipo: MapaTipoDocumento, docEntry: Int): MapaRelacoesResponse {
-        val raiz = encontrarRaiz(tipo, docEntry)
-        return expandir(raiz)
+    /**
+     * Nulo quando [usuario] nao pode ver o documento pedido ou a raiz dele ([AcessoLeituraDocumentoVenda]): nada e expandido.
+     * Quem pode recebe so os documentos que tambem veria fora do mapa; o resto fica de fora com tudo o que so se alcanca por ele.
+     */
+    fun mapa(tipo: MapaTipoDocumento, docEntry: Int, usuario: User): MapaRelacoesResponse? {
+        val (raiz, pedido) = encontrarRaiz(tipo, docEntry)
+        val visao = Visao(usuario, (raiz as? Raiz.DeContrato)?.contrato)
+        val raizVisivel = when (raiz) {
+            is Raiz.DeContrato -> AcessoLeituraDocumentoVenda.pode(usuario, raiz.contrato.U_vendedor, raiz.contrato.U_filial)
+            is Raiz.DeDocumento -> visao.ve(raiz.tipo, raiz.doc)
+        }
+        if (!raizVisivel || (pedido != null && !visao.ve(tipo, pedido))) return null
+        return expandir(raiz, visao)
+    }
+
+    /**
+     * O que [usuario] ve dentro do mapa. Documento do [contrato] raiz (U_venda_futura, ou o pedido que o originou) segue o contrato,
+     * como nas telas dele: o adiantamento, por exemplo, pode nao ter o vendedor. Os outros seguem o vendedor e a filial deles.
+     */
+    private class Visao(private val usuario: User, private val contrato: Contrato?) {
+        fun ve(tipo: MapaTipoDocumento, doc: Document): Boolean = doContrato(tipo, doc) ||
+            AcessoLeituraDocumentoVenda.pode(usuario, doc.salesPersonCode, doc.getBPL_IDAssignedToInvoice().toIntOrNull())
+
+        /** Recebimento e lancamento nao tem vendedor: seguem o documento que os trouxe. Tipo desconhecido, so admin. */
+        fun veTipo(tipo: MapaTipoDocumento) = tipo != MapaTipoDocumento.OUTRO || usuario.isAdmin()
+
+        private fun doContrato(tipo: MapaTipoDocumento, doc: Document): Boolean {
+            val id = contrato?.DocEntry ?: return false
+            return doc.U_venda_futura == id || (tipo == MapaTipoDocumento.PEDIDO && doc.docEntry == contrato.U_orderDocEntry)
+        }
     }
 
     private sealed class Raiz {
@@ -85,15 +120,21 @@ class MapaRelacoesService(
      * Sobe a cadeia de documentos ate achar a raiz de verdade: o Contrato de
      * Venda Futura (quando existir em qualquer ponto da cadeia), ou o
      * documento mais a montante (sem U_venda_futura, sem Contrato apontando
-     * pra ele, sem linha com BaseType/BaseEntry).
+     * pra ele, sem linha com BaseType/BaseEntry). Devolve junto o documento
+     * pedido (nulo quando o pedido foi o proprio contrato).
      */
-    private fun encontrarRaiz(tipoInicial: MapaTipoDocumento, docEntryInicial: Int): Raiz {
+    private fun encontrarRaiz(tipoInicial: MapaTipoDocumento, docEntryInicial: Int): Pair<Raiz, Document?> {
         if (tipoInicial == MapaTipoDocumento.CONTRATO)
-            return Raiz.DeContrato(contratoService.getById(docEntryInicial).tryGetValue())
+            return Raiz.DeContrato(contratoService.getById(docEntryInicial).tryGetValue()) to null
 
-        var tipoAtual = tipoInicial
-        var doc = fetchDocumento(tipoAtual, docEntryInicial)
+        val pedido = fetchDocumento(tipoInicial, docEntryInicial)
             ?: throw Exception("Documento nao encontrado: $tipoInicial $docEntryInicial")
+        return subirAteRaiz(tipoInicial, pedido) to pedido
+    }
+
+    private fun subirAteRaiz(tipoInicial: MapaTipoDocumento, inicial: Document): Raiz {
+        var tipoAtual = tipoInicial
+        var doc = inicial
         val visitados = mutableSetOf<Pair<MapaTipoDocumento, Int>>()
 
         while (true) {
@@ -129,7 +170,7 @@ class MapaRelacoesService(
      * o que evita loop infinito mesmo se conciliações internas formarem um
      * ciclo entre documentos.
      */
-    private fun expandir(raiz: Raiz): MapaRelacoesResponse {
+    private fun expandir(raiz: Raiz, visao: Visao): MapaRelacoesResponse {
         val nodes = linkedMapOf<String, MapaNode>()
         val edges = linkedMapOf<String, MapaEdge>()
         val expandidos = mutableSetOf<String>()
@@ -174,7 +215,8 @@ class MapaRelacoesService(
             for ((tipoFilho, docEntryFilho, tipoAresta) in filhos) {
                 val filhoKey = chave(tipoFilho, docEntryFilho)
                 if (!nodes.containsKey(filhoKey)) {
-                    val node = construirNode(tipoFilho, docEntryFilho) ?: continue
+                    //fora da visao: sem no, sem aresta e sem descer por ele
+                    val node = construirNode(tipoFilho, docEntryFilho, visao) ?: continue
                     nodes[filhoKey] = node
                 }
                 addEdge(edges, paiKey, filhoKey, tipoAresta)
@@ -193,8 +235,24 @@ class MapaRelacoesService(
         val edgesFinais = removerGeradoParaContratoRedundante(semConciliacaoRedundante)
         //usa as arestas ANTES da limpeza: a conciliacao mutua e o que identifica o par de
         //cancelamento, nao pode depender de aresta que so foi tirada pra enxugar o desenho
-        val nodesFinais = anularParesDeCancelamento(nodes.values.toList(), edges.values.toList())
+        val nodesFinais = anularParesDeCancelamento(comCodigoQueVale(nodes.values.toList()), edges.values.toList())
         return MapaRelacoesResponse(raizKey, nodesFinais, edgesFinais)
+    }
+
+    /**
+     * Mes bloqueado: a reclassificacao ja apropriada continua com o rotulo VFET no SAP e apareceria como pendente de baixa. Uma
+     * consulta para o mapa inteiro; se ela falhar, o mapa sai com o rotulo.
+     */
+    internal fun comCodigoQueVale(nodes: List<MapaNode>): List<MapaNode> {
+        val rotulos = setOf(TransactionCodeTypes.VFET.toString(), TransactionCodeTypes.VFEC.toString())
+        fun MapaNode.reclassificacao() = tipo == MapaTipoDocumento.LANCAMENTO_CONTABIL && situacao in rotulos
+        val leitura = odbc
+        if (leitura == null || nodes.none { it.reclassificacao() }) return nodes
+        val divergentes = try { CodigoReclassificacao.divergentes(leitura) } catch (e: Exception) {
+            logger.warn("Mapa de relacoes: codigo das reclassificacoes nao conferido", e)
+            return nodes
+        }
+        return nodes.map { if (it.reclassificacao()) it.copy(situacao = divergentes[it.docEntry]?.codigo ?: it.situacao) else it }
     }
 
     /**
@@ -347,7 +405,8 @@ class MapaRelacoesService(
         }
     }
 
-    private fun construirNode(tipo: MapaTipoDocumento, docEntry: Int): MapaNode? {
+    private fun construirNode(tipo: MapaTipoDocumento, docEntry: Int, visao: Visao): MapaNode? {
+        if (!visao.veTipo(tipo)) return null
         return when (tipo) {
             MapaTipoDocumento.RECEBIMENTO -> try {
                 nodeRecebimento(incomingPaymentService.getById(docEntry).tryGetValue())
@@ -363,7 +422,7 @@ class MapaRelacoesService(
                 id = chave(MapaTipoDocumento.OUTRO, docEntry), tipo = MapaTipoDocumento.OUTRO, docEntry = docEntry,
                 docNum = null, cardCode = null, label = "Documento #$docEntry", valor = null, data = null, status = null
             )
-            else -> fetchDocumento(tipo, docEntry)?.let { nodeDocumento(tipo, it) }
+            else -> fetchDocumento(tipo, docEntry)?.takeIf { visao.ve(tipo, it) }?.let { nodeDocumento(tipo, it) }
         }
     }
 
@@ -440,7 +499,7 @@ class MapaRelacoesService(
 
     /**
      * Adiantamento que ainda tem saldo pra ser apropriado por alguma nota fiscal. O valor
-     * ja sacado vem da soma de INV9.DrawnSum (DownPaymentService.valorApropriado) - vale
+     * ja sacado vem de ODPI.DpmAppl (DownPaymentService.valorApropriado) - vale
      * tanto pro adiantamento nunca utilizado quanto pro utilizado so em parte. Falha na
      * consulta nao pode derrubar o mapa: sem o valor, o card fica simplesmente sem etiqueta.
      */

@@ -1,5 +1,6 @@
 package br.andrew.sap.services.fiscal
 
+import br.andrew.sap.services.abstracts.nadaEnviado
 import br.andrew.sap.infrastructure.json.asTextJackson2
 import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.model.fiscal.CategoriaDocumentoLote
@@ -19,11 +20,8 @@ import jakarta.annotation.PreDestroy
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Service
-import org.apache.hc.client5.http.ConnectTimeoutException
 import org.springframework.web.client.HttpStatusCodeException
 import org.springframework.web.client.ResourceAccessException
-import java.net.ConnectException
-import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Future
@@ -366,9 +364,7 @@ class NotaFiscalLoteFormaPagamentoService(
         // O RestTemplate poe a URL na mensagem: "I/O error on POST request for ".../b1s/v1/Login": ..."
         if (t.message?.contains("/b1s/v1/Login") == true)
             return false
-        return generateSequence<Throwable>(t) { it.cause }.none {
-            it is ConnectException || it is UnknownHostException || it is ConnectTimeoutException
-        }
+        return !nadaEnviado(t)
     }
 
     // Texto da mensagem de erro do Service Layer: {"error":{"code":..,"message":{"value":".."}}}.

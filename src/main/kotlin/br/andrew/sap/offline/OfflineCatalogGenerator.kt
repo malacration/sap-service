@@ -1,7 +1,6 @@
 package br.andrew.sap.offline
 
 import br.andrew.sap.model.authentication.User
-import br.andrew.sap.model.authentication.UserOriginEnum
 import br.andrew.sap.model.sap.cadastro.Branch
 import br.andrew.sap.model.sap.cadastro.Localidade
 import br.andrew.sap.model.sap.documents.base.Product
@@ -9,6 +8,7 @@ import br.andrew.sap.model.sap.partner.BusinessPartner
 import br.andrew.sap.model.sap.partner.BusinessPartnerSlin
 import br.andrew.sap.services.cadastro.BusinessPartnersService
 import br.andrew.sap.services.cadastro.BussinessPlaceService
+import br.andrew.sap.services.cadastro.filiaisDoUsuario
 import br.andrew.sap.services.comercial.FormaPagamentoService
 import br.andrew.sap.services.comercial.PrazoPagamentoService
 import br.andrew.sap.services.logistica.LocalidadeService
@@ -99,7 +99,7 @@ class OfflineCatalogGenerator(
         val snapshotId = UUID.randomUUID().toString()
         val parts = mutableListOf<OfflineCatalogPart>()
 
-        val branches = authorizedBranches(user)
+        val branches = businessPlaceService.filiaisDoUsuario(user)
         job = saveDataset(job, leaseId, snapshotId, "branches", 8, branches, parts)
 
         val customers = authorizedCustomers(user) { current, total ->
@@ -163,15 +163,6 @@ class OfflineCatalogGenerator(
         logger.info("Offline catalog ready job={} snapshot={} parts={}", job.id, snapshotId, parts.size)
     }
 
-    private fun authorizedBranches(user: User): List<Branch> {
-        if (user.superVendedor() > -1) return businessPlaceService.getAll(Branch::class.java)
-        return when (user.origin) {
-            UserOriginEnum.SalePerson -> businessPlaceService.getFilialBySalesPerson(user.getIdInt())
-            UserOriginEnum.EmployeesInfo -> businessPlaceService.getFilialByEmployee(user.getIdInt())
-            else -> emptyList()
-        }
-    }
-
     private fun authorizedCustomers(user: User, onProgress: (Int, Int) -> Unit): List<BusinessPartner> {
         val summaries = mutableListOf<BusinessPartnerSlin>()
         var page = businessPartnersService.fullSearchTextFallBack("*", user)
@@ -198,10 +189,10 @@ class OfflineCatalogGenerator(
     ): List<OfflineBranchProduct> {
         val result = mutableListOf<OfflineBranchProduct>()
         branches.forEachIndexed { index, branch ->
-            var page = itemsService.fullSearchText("*", user.getIdInt(), branch.BPLId, user.superVendedor())
+            var page = itemsService.fullSearchText("*", user, branch.BPLId)
             result.addAll(page.content.map { OfflineBranchProduct(branch.BPLId, it) })
             while (page.hasNext()) {
-                page = itemsService.fullSearchText(page.nextLink, user.getIdInt(), branch.BPLId, user.superVendedor())
+                page = itemsService.fullSearchText(page.nextLink, user, branch.BPLId)
                 result.addAll(page.content.map { OfflineBranchProduct(branch.BPLId, it) })
                 onProgress(index, branches.size)
             }

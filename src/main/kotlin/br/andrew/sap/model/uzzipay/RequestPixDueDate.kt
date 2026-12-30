@@ -1,10 +1,9 @@
 package br.andrew.sap.model.uzzipay
 
+import br.andrew.sap.model.sap.documents.base.PixControleData
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import java.math.BigDecimal
-import java.text.SimpleDateFormat
 import java.time.LocalDate
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.*
 
@@ -18,8 +17,8 @@ class RequestPixDueDate(
     val keyType : Type = Type.EVP,
     val qrCodePurposeType : String = "BILLET",
 ) {
-    private val dueDate: LocalDate = if (LocalDate.now().isAfter(dueDate)) {
-        LocalDate.now().plusDays(1)
+    private val dueDate: LocalDate = if (PixControleData.hoje().isAfter(dueDate)) {
+        PixControleData.hoje().plusDays(1)
     } else {
         dueDate
     }
@@ -69,9 +68,8 @@ class RequestPixDueDate(
     }
 
     fun getDueDate(): String {
-            if (LocalDate.now() == dueDate)
-                return SimpleDateFormat("yyyy-MM-dd")
-                    .format(Date.from(LocalDate.now().plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant()))
+            if (PixControleData.hoje() == dueDate)
+                return dueDate.plusDays(1).toString()
         return dueDate.toString();
     }
 }

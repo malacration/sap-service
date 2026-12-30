@@ -56,7 +56,6 @@ class FaturaReservaSaldoTest {
         //SQLQueries recusa conta e CASE ("Invalid SQL syntax") e a view nao sobe no boot.
         listOf(
             "carregamento/fatura-reserva-saldo.sql",
-            "carregamento/fatura-reserva-search.sql",
             "carregamento/ord-carregamento-faturas.sql",
             "carregamento/pedidoeestoque-faturas.sql",
             "carregamento/peso-ordem-carregamento-faturas.sql",

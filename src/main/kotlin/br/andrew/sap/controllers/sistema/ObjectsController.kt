@@ -38,7 +38,6 @@ class ObjectsController(
         )
         val result = userObjectsMDService.get(Filter(predicates))
         if(!result.tryGetValues<UserDefinedObject>().isEmpty()){
-            println("Excluindo code objet")
             return userObjectsMDService.delete("'${ud.Code}'")
         }
         return null

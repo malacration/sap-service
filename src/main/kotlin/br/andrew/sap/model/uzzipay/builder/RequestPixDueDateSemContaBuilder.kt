@@ -7,6 +7,7 @@ import br.andrew.sap.model.sap.documents.base.Installment
 import br.andrew.sap.model.sap.partner.BusinessPartner
 import br.andrew.sap.model.uzzipay.ContaUzziPayPix
 import br.andrew.sap.model.uzzipay.RequestPixDueDate
+import java.math.BigDecimal
 
 class RequestPixDueDateSemContaBuilder(val bussinesPartner: BusinessPartner,
                                        val document : Document,
@@ -71,7 +72,8 @@ class RequestPixDueDateSemContaBuilder(val bussinesPartner: BusinessPartner,
         val installments = document.documentInstallments ?: return parcelasIds
         return installments
             .filter { it.InstallmentId != null && parcelasIds.contains(it.InstallmentId) }
-            .filter { !it.isPixValido() }
+            // falta de ate R$ 0,01 conta como paga, como em BoletoVf.statusPagamento
+            .filter { !it.isPixValido() && it.valorACobrar() > BigDecimal("0.01") }
             .map { it.InstallmentId!! }
     }
 

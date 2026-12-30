@@ -12,6 +12,7 @@ import br.andrew.sap.model.sistema.TipoDocumentoAutorizacao
 import br.andrew.sap.services.autorizacao.AutorizacaoService
 import br.andrew.sap.services.autorizacao.RegraAutorizacaoService
 import br.andrew.sap.services.cadastro.BusinessPartnersService
+import br.andrew.sap.services.comercial.TravaContratoVendaFutura
 import br.andrew.sap.services.documents.DocumentForAngular
 import br.andrew.sap.services.documents.QuotationsService
 import br.andrew.sap.services.logistica.LocalidadeService
@@ -38,8 +39,12 @@ class OfflineQuotationService(
     private val localityService: LocalidadeService,
     private val authorizationRuleService: RegraAutorizacaoService,
     private val authorizationService: AutorizacaoService,
+    private val travaContrato: TravaContratoVendaFutura,
     @Value("\${frete.manual:false}") private val freteManual: Boolean
 ) {
+
+    @org.springframework.beans.factory.annotation.Autowired
+    lateinit var descontoNoCabecalho: br.andrew.sap.services.documents.DescontoNoCabecalho
 
     fun sync(request: OfflineQuotationSyncRequest, user: User): OfflineQuotationSyncResponse {
         validate(request)
@@ -61,48 +66,62 @@ class OfflineQuotationService(
                 return it
             }
 
-            request.quotation.u_offline_id = request.transmissionId
-            request.quotation.u_offline_user = user.id
-            val document = DocumentForAngular(freteManual).prepareToSave(
-                request.quotation,
-                itemsService,
-                businessPartnersService,
-                regionService,
-                localityService,
-                user
-            )
-            document.u_offline_id = request.transmissionId
-            document.u_offline_user = user.id
-            val reason = authorizationRuleService.avaliar(document)
-            val response = if (reason != null) {
-                val authorization = authorizationService.criar(
-                    TipoDocumentoAutorizacao.COTACAO,
-                    reason,
-                    document,
-                    user.userName,
-                    request.transmissionId
-                )
-                OfflineQuotationSyncResponse(
-                    request.transmissionId,
-                    request.localId,
-                    OfflineQuotationStatus.PENDING_AUTHORIZATION,
-                    authorizationId = authorization.Code,
-                    reason = reason
-                )
-            } else {
-                val saved = quotationsService.save(document).tryGetValue<Document>()
-                OfflineQuotationSyncResponse(
-                    request.transmissionId,
-                    request.localId,
-                    OfflineQuotationStatus.CREATED,
-                    docEntry = saved.docEntry,
-                    docNum = saved.docNum
-                )
+            // com contrato de venda futura, a mesma trava do POST /quotation/angular
+            val contrato = request.quotation.U_venda_futura?.takeIf { it > 0 }
+            val response = if (contrato == null) create(request, user) { }
+            else travaContrato.executar(contrato) { verificar ->
+                // a recusa nao vai para o cache: resolvida a situacao do contrato, o mesmo envio pode ser repetido
+                authorizationService.exigirVendaPermitida(contrato, request.quotation.DocumentLines.map { it.ItemCode to it.Quantity }, verificar)
+                create(request, user, verificar)
             }
             cache(response, user.id)
             return response
         } finally {
             releaseLock(lockKey, lockValue)
+        }
+    }
+
+    private fun create(request: OfflineQuotationSyncRequest, user: User, verificar: () -> Unit): OfflineQuotationSyncResponse {
+        // 409, como a situacao do contrato: so esta cotacao fica com erro na fila do aparelho
+        descontoNoCabecalho.recusar(request.quotation)
+        request.quotation.u_offline_id = request.transmissionId
+        request.quotation.u_offline_user = user.id
+        val document = DocumentForAngular(freteManual).prepareToSave(
+            request.quotation,
+            itemsService,
+            businessPartnersService,
+            regionService,
+            localityService,
+            user
+        )
+        document.u_offline_id = request.transmissionId
+        document.u_offline_user = user.id
+        val reason = authorizationRuleService.avaliar(document)
+        verificar()
+        return if (reason != null) {
+            val authorization = authorizationService.criar(
+                TipoDocumentoAutorizacao.COTACAO,
+                reason,
+                document,
+                user.userName,
+                request.transmissionId
+            )
+            OfflineQuotationSyncResponse(
+                request.transmissionId,
+                request.localId,
+                OfflineQuotationStatus.PENDING_AUTHORIZATION,
+                authorizationId = authorization.Code,
+                reason = reason
+            )
+        } else {
+            val saved = quotationsService.save(document).tryGetValue<Document>()
+            OfflineQuotationSyncResponse(
+                request.transmissionId,
+                request.localId,
+                OfflineQuotationStatus.CREATED,
+                docEntry = saved.docEntry,
+                docNum = saved.docNum
+            )
         }
     }
 

@@ -8,6 +8,8 @@ import br.andrew.sap.model.enums.Cancelled
 import br.andrew.sap.model.sistema.SapEnvrioment
 import br.andrew.sap.model.sap.partner.*
 import br.andrew.sap.services.abstracts.EntitiesService
+import br.andrew.sap.services.abstracts.LinkPagina
+import br.andrew.sap.services.abstracts.PaginaBusca
 import br.andrew.sap.services.abstracts.SqlQueriesService
 import org.springframework.data.domain.Page
 import org.springframework.data.domain.Pageable
@@ -78,6 +80,9 @@ class BusinessPartnersService(
         )
     }
 
+    /** O link vale uma vez. Corpo proprio: no BusinessPartner a chave nunca vai no JSON. */
+    fun limpaKey(cardCode: String): OData? = update("{\"U_keyUpdate\": \"\"}", "'$cardCode'")
+
     fun atualizaDataSerasa(date: Date, bp: BusinessPartner): OData? {
         val strDate = SimpleDateFormat("yyyy-MM-dd").format(date)
         return update(
@@ -114,7 +119,7 @@ class BusinessPartnersService(
     }
 
     fun fullSearchTextFallBack(fullText: String, user: User): NextLink<BusinessPartnerSlin> {
-        return fullSearchTextNoEscopo(fullText, user.superVendedor(), user.principal)
+        return fullSearchTextNoEscopo(fullText, user.superVendedor(), user.vendedorDoRecorte())
     }
 
     /**
@@ -126,24 +131,19 @@ class BusinessPartnersService(
         return fullSearchTextNoEscopo(fullText, Int.MAX_VALUE, user.principal)
     }
 
-    private fun fullSearchTextNoEscopo(fullText: String, superVendedor: Int, vendedor: Any): NextLink<BusinessPartnerSlin> {
-        if (fullText.startsWith("SQLQueries('parceiro-full-search-text.sql')"))
-            return sqlQueriesService.nextLink(fullText)!!.tryGetNextValues()
-        //Termo em maiusculo: o HANA e case sensitive no LIKE, e o normalizador deixa CardName
-        //todo em caixa alta - buscar "mauro" nao acharia "MAURO CARRETA". CardCode e TaxId, os
-        //outros campos que a view casa, ja sao maiusculos/numericos, entao nada se perde.
-        //O ramo de CPF/CNPJ e so digito e nao passa por aqui.
-        val busca =
-            if (fullText.toDoubleOrNull() == null) fullText.replace("*", "%").uppercase(Locale.ROOT) else CpfCnpj(fullText).getWithMask();
-        val parametros = listOf(
+    private fun fullSearchTextNoEscopo(texto: String, superVendedor: Int, vendedor: Any): NextLink<BusinessPartnerSlin> {
+        val busca = PaginaBusca.de(texto, "parceiro-full-search-text.sql", "valor", ::termoDigitado)
+        return busca.comLinkProprio(busca.consultar(sqlQueriesService, listOf(
             Parameter("superVendedor", superVendedor),
-            Parameter("valor", "'%${Parameter.termoLike(busca)}%'"),
-            Parameter("vendedor", vendedor)
-        )
-        return sqlQueriesService
-            .execute("parceiro-full-search-text.sql", parametros)!!
-            .tryGetNextValues()
+            Parameter("vendedor", vendedor))).tryGetNextValues())
     }
+
+    //Termo em maiusculo: o HANA e case sensitive no LIKE, e o normalizador deixa CardName
+    //todo em caixa alta - buscar "fulano" nao acharia "FULANO EXEMPLO". CardCode e TaxId, os
+    //outros campos que a view casa, ja sao maiusculos/numericos, entao nada se perde.
+    //O ramo de CPF/CNPJ e so digito e nao passa por aqui.
+    private fun termoDigitado(texto: String) =
+        if (texto.toDoubleOrNull() == null) texto.replace("*", "%").uppercase(Locale.ROOT) else CpfCnpj(texto).getWithMask()
 
     /**
      * CardCode do cliente que ja tem esse CPF/CNPJ, ou null - aqui "nao achou" e a resposta
@@ -179,17 +179,6 @@ class BusinessPartnersService(
         return result.content
     }
 
-    fun normalizeAddressName(bp: BusinessPartner) {
-        bp.getAddresses().forEach {
-            it.addressName = it.normalize()
-        }
-        val novo = BusinessPartner().also {
-            it.setAddresses(bp.getAddresses())
-        }
-        update(novo, "'${bp.cardCode}'")
-
-    }
-
     fun findAllBySalePerson(idSalesPerson: Int, page: Pageable): Page<BusinessPartner> {
         val filter = Filter((mutableListOf(Predicate("SalesPersonCode", idSalesPerson, Condicao.EQUAL))))
         return get(filter).tryGetPageValues<BusinessPartner>(page)
@@ -213,20 +202,23 @@ class BusinessPartnersService(
         return result.tryGetPageValues<BusinessPartner>(page)
     }
 
-    fun getContasReceberByCardCode(cardCode: String): NextLink<ContasReceberDto> {
+    fun proximaPaginaContasReceber(link: String): NextLink<ContasReceberDto> =
+        LINK_CONTAS_RECEBER.ler(link).let { getContasReceberByCardCode(it.valores.single(), it.pular) }
+
+    fun getContasReceberByCardCode(cardCode: String, pular: Int = 0): NextLink<ContasReceberDto> {
         if (cardCode.isBlank()) {
             throw IllegalArgumentException("O parâmetro 'cardCode' não pode estar vazio.")
         }
 
         val parametros = listOf(
-            Parameter("cardCode", "'$cardCode'")
+            Parameter("cardCode", "'${LinkPagina.exigirSeguro(cardCode)}'")
         )
 
         val result: NextLink<ContasReceberDto> = sqlQueriesService
-            .execute("contas-receber.sql", parametros)!!
+            .execute("contas-receber.sql", parametros + LinkPagina.posicao(pular))!!
             .tryGetNextValues()
 
-        return result
+        return LINK_CONTAS_RECEBER.montar(result, listOf(cardCode), pular)
     }
 
     //cliente com titulo vencido ha mais de 3 dias ainda com saldo em aberto - usado pelo
@@ -256,5 +248,9 @@ class BusinessPartnersService(
             .tryGetNextValues()
 
         return result.content.isNotEmpty()
+    }
+
+    private companion object {
+        val LINK_CONTAS_RECEBER = LinkPagina("contas-receber.sql", "cardCode")
     }
 }

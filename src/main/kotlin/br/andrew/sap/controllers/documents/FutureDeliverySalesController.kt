@@ -1,10 +1,12 @@
 package br.andrew.sap.controllers.documents
 
+import br.andrew.sap.controllers.comercial.LeituraContratoVendaFutura
 import br.andrew.sap.infrastructure.odata.*
 import br.andrew.sap.model.authentication.User
 import br.andrew.sap.model.impostos.ImpostosDesonerados
 import br.andrew.sap.model.sap.documents.Invoice
 import br.andrew.sap.model.sap.documents.base.Document
+import br.andrew.sap.services.comercial.LeiturasContratoNoPrazo
 import br.andrew.sap.services.documents.CreditNotesService
 import br.andrew.sap.services.documents.InvoiceService
 import br.andrew.sap.services.documents.OrdersService
@@ -27,7 +29,9 @@ class FutureDeliverySalesController(
     val creditNotesService: CreditNotesService,
     val ordersService: OrdersService,
     val quotationsService : QuotationsService,
-    val impostosDesonerados : ImpostosDesonerados) {
+    val impostosDesonerados : ImpostosDesonerados,
+    private val leituras: LeiturasContratoNoPrazo,
+    private val leitura: LeituraContratoVendaFutura) {
 
     @GetMapping("/{id}/saida")
     fun entrada(@PathVariable id: Int, page : Pageable): Page<Invoice>?{
@@ -35,7 +39,10 @@ class FutureDeliverySalesController(
     }
 
     @GetMapping("/pedidos/{idContrato}")
-    fun pedidos(@PathVariable idContrato: Int): List<Document> {
+    fun pedidos(@PathVariable idContrato: Int, auth: Authentication): List<Document> =
+        leituras.contrato("pedidos", idContrato, autorizar = { leitura.exigir(idContrato, auth) }) { lerPedidos(idContrato) }
+
+    private fun lerPedidos(idContrato: Int): List<Document> {
         val filter = Filter(Predicate("U_venda_futura", idContrato, Condicao.EQUAL),
             Predicate("DownPaymentAmountSC", 0, Condicao.EQUAL))
         return listOf(ordersService,quotationsService)

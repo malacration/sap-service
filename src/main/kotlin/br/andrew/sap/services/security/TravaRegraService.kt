@@ -44,11 +44,16 @@ class TravaRegraService(env: SapEnvrioment, restTemplate: RestTemplate, authServ
     }
 
     /** Usado pelo seeder no boot. Idempotente. */
-    fun findOrCreate(codigo: String, descricao: String, ordem: Int) {
+    fun findOrCreate(codigo: String, descricao: String, ordem: Int, papel: String? = null) {
         val code = codigo.trim().uppercase()
         val existente = get(Filter(Predicate("Code", code, Condicao.EQUAL))).tryGetValues<TravaRegra>()
         if (existente.isEmpty())
-            salvarComRetentativa(TravaRegra(code, descricao, ordem, "Y"))
+            salvarComRetentativa(TravaRegra(code, descricao, ordem, "Y", papel))
+    }
+
+    fun ativa(codigo: String): TravaRegra? {
+        val code = codigo.trim().uppercase()
+        return listar(false).firstOrNull { it.Code?.trim()?.uppercase() == code }
     }
 
     // A tabela recém-criada às vezes ainda está propagando quando o seeder roda;

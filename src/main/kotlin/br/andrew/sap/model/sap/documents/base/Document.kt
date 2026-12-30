@@ -5,7 +5,6 @@ import br.andrew.sap.model.enums.Cancelled
 import br.andrew.sap.model.sistema.WarehouseDefault
 import br.andrew.sap.model.enums.YesNo
 import br.andrew.sap.model.sap.documents.DocumentStatus
-import br.andrew.sap.model.forca.EnderecoId
 import br.andrew.sap.model.sap.comercial.DebOrCredt
 import br.andrew.sap.model.sap.comercial.ReconciliationListRows
 import br.andrew.sap.model.sap.comercial.ReconciliationRow
@@ -15,7 +14,6 @@ import br.andrew.sap.model.self.vendafutura.ContratoParse.Companion.parse
 import br.andrew.sap.model.uzzipay.DataRetonroPixQrCode
 import br.andrew.sap.model.uzzipay.RequestPixDueDate
 import br.andrew.sap.model.uzzipay.RequestPixImmediate
-import br.andrew.sap.model.uzzipay.Transaction
 import br.andrew.sap.services.stock.ItemsService
 import br.andrew.sap.services.batch.BatchId
 import com.fasterxml.jackson.annotation.JsonFormat
@@ -62,6 +60,11 @@ open class Document(val CardCode : String,
     @get:JsonIgnore
     @set:JsonProperty("CancelStatus")
     var CancelStatus : CancelStatus? = null
+
+    /** Versao do documento nas listas do Service Layer (muda a cada gravacao). So leitura, como o CancelStatus. */
+    @get:JsonIgnore
+    @set:JsonProperty("odata.etag")
+    var versaoSap : String? = null
     var u_pedido_update : String? = "0"
     var DocTotal : String? = null
     var discountPercent : Double? = null
@@ -104,8 +107,21 @@ open class Document(val CardCode : String,
     var U_assinatura : String = "0"
     var U_rd_station : String? = null
     var U_venda_futura: Int? = null
+    /** Vencimento do boleto vencido que a troca de venda futura substituiu (yyyy-MM-dd). */
+    var U_vencimento_original: String? = null
+    /**
+     * Code do @LIB_DESCONTO que liberou desconto acima do limite da comissao neste documento. So o
+     * servidor preenche (AprovacaoDescontoService): READ_ONLY ignora o campo em todo JSON que chega
+     * (payload do portal, autorizacao guardada), entao ninguem reaproveita a liberacao de outro pedido.
+     */
+    @field:JsonProperty("U_lib_desconto", access = JsonProperty.Access.READ_ONLY)
+    @get:JsonProperty("U_lib_desconto", access = JsonProperty.Access.READ_ONLY)
+    var U_lib_desconto: String? = null
     var U_entrega_vf: Int = 0
     var U_vf_estornada: Int = 0
+    /** Nota conciliada com uma devolucao sem documento base. Nao vem do SAP nem vai para ele: StatusContratoVendaFuturaService.entregas. */
+    @get:JsonIgnore
+    var devolvidaSemBase: Boolean = false
     var U_legado_vf : String = "0"
     var downPaymentsToDraw : List<DownPaymentsToDraw>? = null
     var TransNum : Int? = null
@@ -336,13 +352,6 @@ open class Document(val CardCode : String,
         return installment?.setPix(request, chave)
     }
 
-    fun getInstallmentBy(transaction: Transaction): Installment? {
-        val parcelas = documentInstallments?.filter { it.getBy(transaction) } ?: listOf()
-        if(parcelas.size > 1)
-            throw Exception("Existe mais de uma parcela para baixar")
-        return parcelas.firstOrNull()
-    }
-
     fun aplicaDescontoDesonerado() {
         this.totalDiscount = null
         this.discountPercent = null
@@ -357,10 +366,6 @@ open class Document(val CardCode : String,
                 desonerado
                     .divide(totalAntesDesconto, 6,RoundingMode.HALF_UP)
                     .multiply(BigDecimal(100)).toDouble()
-    }
-
-    fun associaEndereco(endereco: EnderecoId){
-        this.shipToCode = endereco.code
     }
 
     fun atualizaPrecoBase(itemService: ItemsService) {
@@ -410,5 +415,4 @@ open class Document(val CardCode : String,
         }
 
     }
-
 }

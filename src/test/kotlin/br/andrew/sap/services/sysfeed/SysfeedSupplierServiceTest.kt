@@ -16,7 +16,7 @@ class SysfeedSupplierServiceTest {
     fun `deve montar payload de fornecedor`() {
         val payload = service.buildPayload(
             SysfeedSupplierPending(
-                CardCode = "FOR0002977",
+                CardCode = "FOR9000005",
                 CardName = "Fornecedor Teste",
                 Cnpj = "00.000.000/0001-00",
                 InscricaoEstadual = null,
@@ -26,7 +26,7 @@ class SysfeedSupplierServiceTest {
             )
         )
 
-        assertEquals("FOR0002977", payload.cardCode)
+        assertEquals("FOR9000005", payload.cardCode)
         assertEquals("Fornecedor Teste", payload.cardName)
         assertEquals("00000000000100", payload.cnpj)
         assertEquals("0", payload.inscricaoEstadual)
@@ -38,13 +38,13 @@ class SysfeedSupplierServiceTest {
 
     @Test
     fun `deve extrair codigo do fornecedor`() {
-        assertEquals("2977", service.extractCodFornecedor("FOR0002977"))
+        assertEquals("9000005", service.extractCodFornecedor("FOR9000005"))
     }
 
     @Test
     fun `deve bloquear fornecedor fora do padrao FOR`() {
         assertThrows(SysfeedSupplierException::class.java) {
-            service.extractCodFornecedor("ABC0002977")
+            service.extractCodFornecedor("ABC9000005")
         }
     }
 
@@ -58,7 +58,7 @@ class SysfeedSupplierServiceTest {
     @Test
     fun `deve validar campos obrigatorios`() {
         assertThrows(SysfeedSupplierException::class.java) {
-            service.buildPayload(SysfeedSupplierPending(CardCode = "FOR0002977", CardName = ""))
+            service.buildPayload(SysfeedSupplierPending(CardCode = "FOR9000005", CardName = ""))
         }
     }
 

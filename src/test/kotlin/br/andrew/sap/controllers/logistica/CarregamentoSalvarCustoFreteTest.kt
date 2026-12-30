@@ -26,14 +26,14 @@ class CarregamentoSalvarCustoFreteTest {
     private val retiradaNoSap = linkedMapOf<String, Any?>("DocEntry" to 5, "LineId" to 1, "U_baseType" to 13,
         "U_docEntryFatura" to 100, "U_baseLine" to 0, "U_qtdRetirada" to 2.0)
 
-    private fun controller(comRetiradas: Boolean): Pair<CarregamentoController, CarregamentoService> {
+    private fun controller(comRetiradas: Boolean, batch: br.andrew.sap.services.batch.BatchService = mock()): Pair<CarregamentoController, CarregamentoService> {
         val servico = mock<CarregamentoService>()
         val noSap = linkedMapOf<String, Any?>("DocEntry" to 5, "U_Status" to "Aberto", "U_custoFrete" to 123.45)
         if (comRetiradas) noSap["ORD_CRG_LINHACollection"] = listOf(retiradaNoSap)
         whenever(servico.getById("5")).thenReturn(OData(noSap))
         val inv = mock<InvoiceService>().also { whenever(it.getAll(eq(Document::class.java), any<Filter>())).thenReturn(listOf()) }
         val ent = mock<DeliveryService>().also { whenever(it.getAll(eq(Document::class.java), any<Filter>())).thenReturn(listOf()) }
-        return CarregamentoController(servico, mock(), inv, ent, mock(), mock(), mock(), mock(), mock(), mock(), mock(), true) to servico
+        return CarregamentoController(servico, mock(), inv, ent, mock(), batch, mock(), mock(), mock(), mock(), mock(), true).also { it.travaCarregamento = br.andrew.sap.services.comercial.travaLocal() } to servico
     }
 
     private fun dto(custoDoForm: Double?, retiradas: List<RetiradaFatura>?) = CarregamentoDto(
@@ -53,6 +53,42 @@ class CarregamentoSalvarCustoFreteTest {
             val json = br.andrew.sap.infrastructure.json.JacksonMappers.kotlin().rebuild().changeDefaultPropertyInclusion { it.withValueInclusion(JsonInclude.Include.NON_NULL) }.build().writeValueAsString(enviados[0])
             assertEquals(true, json.contains("\"U_custoFrete\":123.45"), json)
         }
+    }
+
+    @Test
+    fun `formulario aberto antes do cancelamento ou fechamento nao salva nem reabre a ordem`() {
+        val usuario = br.andrew.sap.model.authentication.User("1", "", br.andrew.sap.model.authentication.UserOriginEnum.EmployeesInfo, "", bussinesPlace = emptyList())
+        for (depois in listOf("Cancelado", "Fechado")) {
+            val batch = mock<br.andrew.sap.services.batch.BatchService>()
+            val (c, s) = controller(comRetiradas = true, batch)
+            var noSap = "Aberto"
+            whenever(s.getById("5")).thenAnswer { OData(linkedMapOf("DocEntry" to 5, "U_Status" to noSap)) }
+            whenever(s.cancelar(eq("5"), any(), any(), any())).thenAnswer { noSap = "Cancelado"; dto(null, null).ordemCarregamento }
+            val aberto = CarregamentoDto(dto(null, null).ordemCarregamento, listOf(7), listOf(), listOf(RetiradaFatura(100, 0, 1.0)))
+
+            if (depois == "Cancelado") assertEquals(200, c.cancel("5", usuario).statusCode.value()) else noSap = depois
+            val r = c.save(aberto, usuario)
+
+            assertEquals(400, r.statusCode.value())
+            assertEquals(true, depois in r.body.toString() && "Recarregue" in r.body.toString(), r.body.toString())
+            verify(s, never()).update(any(), any())
+            verify(s, never()).gravarRetiradas(any(), any())
+            org.mockito.kotlin.verifyNoInteractions(batch)
+            assertEquals(depois, noSap)
+        }
+    }
+
+    @Test
+    fun `edicao nunca envia o status do formulario, e responde com o do SAP`() {
+        val (c, s) = controller(comRetiradas = false)
+        val enviados = mutableListOf<String>()
+        val json = br.andrew.sap.infrastructure.json.JacksonMappers.kotlin()
+        // no envio, nao depois: o mesmo objeto volta para a tela com o status
+        whenever(s.update(any(), eq("5"))).thenAnswer { enviados += json.writeValueAsString(it.getArgument<Any>(0)); null }
+        val form = dto(null, listOf()).also { it.ordemCarregamento.U_Status = "Fechado" }
+        val r = c.save(form, null)
+        assertEquals(true, enviados.isNotEmpty() && enviados.none { "U_Status" in it }, enviados.toString())
+        assertEquals("Aberto", (r.body as Carregamento).U_Status)
     }
 
     @Test
@@ -98,7 +134,7 @@ class CarregamentoSalvarCustoFreteTest {
         whenever(servico.linhasComDestino(eq(listOf(7)))).thenThrow(RuntimeException("sap-odbc indisponivel"))
         val inv = mock<InvoiceService>().also { whenever(it.getAll(eq(Document::class.java), any<Filter>())).thenReturn(listOf()) }
         val ent = mock<DeliveryService>().also { whenever(it.getAll(eq(Document::class.java), any<Filter>())).thenReturn(listOf()) }
-        val c = CarregamentoController(servico, mock(), inv, ent, mock(), batch, mock(), mock(), mock(), mock(), mock(), true)
+        val c = CarregamentoController(servico, mock(), inv, ent, mock(), batch, mock(), mock(), mock(), mock(), mock(), true).also { it.travaCarregamento = br.andrew.sap.services.comercial.travaLocal() }
         val d = dto(null, null).let { CarregamentoDto(it.ordemCarregamento, listOf(7), listOf(), null) }
         val erro = org.junit.jupiter.api.assertThrows<RuntimeException> { c.save(d, null) }
         assertEquals("sap-odbc indisponivel", erro.message)
@@ -118,7 +154,7 @@ class CarregamentoSalvarCustoFreteTest {
                 "LineStatus" to "bost_Open", "U_ORD_CARREGAMENTO" to 5)))))
         val inv = mock<InvoiceService>().also { whenever(it.getAll(eq(Document::class.java), any<Filter>())).thenReturn(listOf()) }
         val ent = mock<DeliveryService>().also { whenever(it.getAll(eq(Document::class.java), any<Filter>())).thenReturn(listOf()) }
-        val c = CarregamentoController(servico, mock(), inv, ent, pedidos, batch, mock(), mock(), mock(), mock(), mock(), true)
+        val c = CarregamentoController(servico, mock(), inv, ent, pedidos, batch, mock(), mock(), mock(), mock(), mock(), true).also { it.travaCarregamento = br.andrew.sap.services.comercial.travaLocal() }
 
         val r = c.save(dto(null, listOf()), null)
 
@@ -135,7 +171,7 @@ class CarregamentoSalvarCustoFreteTest {
         whenever(servico.getById("5")).thenReturn(OData(linkedMapOf("DocEntry" to 5, "U_Status" to "Aberto")))
         val inv = mock<InvoiceService>().also { whenever(it.getAll(eq(Document::class.java), any<Filter>())).thenReturn(listOf()) }
         val ent = mock<DeliveryService>().also { whenever(it.getAll(eq(Document::class.java), any<Filter>())).thenReturn(listOf()) }
-        return CarregamentoController(servico, mock(), inv, ent, pedidos, mock(), mock(), mock(), mock(), mock(), mock(), true) to servico
+        return CarregamentoController(servico, mock(), inv, ent, pedidos, mock(), mock(), mock(), mock(), mock(), mock(), true).also { it.travaCarregamento = br.andrew.sap.services.comercial.travaLocal() } to servico
     }
 
     @Test

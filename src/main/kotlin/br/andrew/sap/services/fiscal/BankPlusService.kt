@@ -9,11 +9,13 @@ import br.andrew.sap.model.sap.documents.Invoice
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.core.ParameterizedTypeReference
+import org.springframework.http.client.JdkClientHttpRequestFactory
 import org.springframework.http.client.SimpleClientHttpRequestFactory
 import org.springframework.http.RequestEntity
 import org.springframework.stereotype.Service
 import org.springframework.web.client.HttpClientErrorException
 import org.springframework.web.client.RestTemplate
+import java.net.http.HttpClient
 import java.time.Duration
 
 @Service
@@ -32,6 +34,14 @@ class BankPlusService(val envrioment: BankPlusEnvrioment, val restTemplate: Rest
             f.setConnectTimeout(Duration.ofSeconds(10))
             f.setReadTimeout(Duration.ofSeconds(timeoutLeitura))
         }
+        it.interceptors.addAll(restTemplate.interceptors)
+    }
+
+    // O cliente de leitura nao serve: o HttpURLConnection dele recusa PATCH.
+    private val cancelamento = RestTemplate(JacksonMappers.restTemplateConverters()).also {
+        it.requestFactory = JdkClientHttpRequestFactory(
+            HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(10)).build()
+        ).also { f -> f.setReadTimeout(Duration.ofSeconds(timeoutLeitura)) }
         it.interceptors.addAll(restTemplate.interceptors)
     }
 
@@ -75,19 +85,19 @@ class BankPlusService(val envrioment: BankPlusEnvrioment, val restTemplate: Rest
 
     // comPrazo: a ordem de carregamento segura uma trava durante a geracao; o adiantamento segue sem prazo.
     fun geraBoletos(idFilial : Int, entryId : Int, parcela : Int, tipoDocumento : OrigemBoletoEnum, comPrazo: Boolean = false): ByteArray {
-        val empresa = getEmpresas().firstOrNull { it.codigoDaFilial == idFilial.toString() } ?:throw Exception("Filial nao encontrada")
-        val url = "$url/api/v2/${envrioment.base}/cobranca/${empresa.codigoDaFilial}/${tipoDocumento}/$entryId/boletos?parcela=$parcela&impresso=S"
+        if (getEmpresas().none { it.codigoDaFilial == idFilial.toString() }) throw Exception("Filial nao encontrada")
+        val endereco = "$url/api/v2/${envrioment.base}/cobranca/{filial}/{tipo}/{documento}/boletos?parcela={parcela}&impresso=S"
         return cliente(comPrazo).exchange(
-            RequestEntity.post(url)
+            RequestEntity.post(endereco, idFilial, tipoDocumento.name, entryId, parcela)
                 .header("Authorization", envrioment.token)
                 .build(),ByteArray::class.java)
             .body ?: throw Exception("Nao retornou nenhuma empresa")
     }
 
-    fun cancelarBoleto(boleto : Boleto): Any? {
+    fun cancelarBoleto(boleto : Boleto, comPrazo: Boolean = false): Any? {
         if(boleto.id == null)
             throw Exception("Boleto nao possui id")
-        return restTemplate.exchange(
+        return (if (comPrazo) cancelamento else restTemplate).exchange(
             RequestEntity
                 .patch("$url/api/v2/${envrioment.base}/cobranca/boletos/${boleto.id}/cancelar")
                 .header("Authorization", envrioment.token)

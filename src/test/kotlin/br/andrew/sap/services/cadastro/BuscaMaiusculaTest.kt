@@ -15,7 +15,7 @@ import org.mockito.kotlin.whenever
 
 /**
  * O HANA e case sensitive no LIKE e o normalizador de cadastro deixa CardName todo em caixa alta.
- * Sem subir o termo digitado junto, buscar "mauro" deixaria de achar "MAURO CARRETA" - a busca
+ * Sem subir o termo digitado junto, buscar "fulano" deixaria de achar "FULANO EXEMPLO" - a busca
  * quebraria justamente por causa da normalizacao.
  */
 class BuscaMaiusculaTest {
@@ -25,7 +25,7 @@ class BuscaMaiusculaTest {
 
     private val user = mock<User>().also {
         whenever(it.superVendedor()).doReturn(1)
-        whenever(it.principal).doReturn(30)
+        whenever(it.vendedorDoRecorte()).doReturn("30")
     }
 
     private fun parametros(): List<Parameter> {
@@ -45,18 +45,18 @@ class BuscaMaiusculaTest {
     fun `busca de cliente sobe o termo para maiusculo`() {
         respostaVazia()
 
-        service.fullSearchTextFallBack("mauro carreta", user)
+        service.fullSearchTextFallBack("fulano exemplo", user)
 
-        assertEquals("valor='%MAURO CARRETA%'", valorDaBusca())
+        assertEquals("valor='%FULANO EXEMPLO%'", valorDaBusca())
     }
 
     @Test
     fun `busca de fornecedor sobe o termo para maiusculo`() {
         respostaVazia()
 
-        service.searchBusinessPartners("frisacre")
+        service.searchBusinessPartners("exemplar")
 
-        assertEquals("valor='%FRISACRE%'", valorDaBusca())
+        assertEquals("valor='%EXEMPLAR%'", valorDaBusca())
     }
 
     /** O curinga que o usuario digita continua valendo depois do uppercase. */
@@ -64,9 +64,9 @@ class BuscaMaiusculaTest {
     fun `mantem o curinga traduzido`() {
         respostaVazia()
 
-        service.fullSearchTextFallBack("mauro*carreta", user)
+        service.fullSearchTextFallBack("fulano*exemplo", user)
 
-        assertEquals("valor='%MAURO%CARRETA%'", valorDaBusca())
+        assertEquals("valor='%FULANO%EXEMPLO%'", valorDaBusca())
     }
 
     /** CPF/CNPJ e digito e pontuacao: nao passa pelo uppercase, so pela mascara. */

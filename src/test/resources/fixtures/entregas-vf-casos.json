@@ -1,0 +1,12 @@
+[
+  {"caso": "normal", "entregue": 10, "docs": [{"tipo": "nota", "id": 1, "qtd": 10}]},
+  {"caso": "nota cancelada nao conta", "entregue": 4, "docs": [{"tipo": "nota", "id": 1, "qtd": 4}, {"tipo": "nota", "id": 2, "qtd": 8, "cancelada": true}]},
+  {"caso": "693 - saque direto conta, apropriacao e a devolucao dela nao", "entregue": 10, "docs": [{"tipo": "nota", "id": 1, "qtd": 10, "saque": 5}, {"tipo": "nota", "id": 2, "qtd": 1, "entrega": 0, "saque": 5, "item": "ADT"}, {"tipo": "devolucao", "id": 3, "qtd": 1, "base": 2, "saque": 5, "item": "ADT"}]},
+  {"caso": "nota sem a marca nao e entrega", "entregue": 10, "docs": [{"tipo": "nota", "id": 1, "qtd": 10}, {"tipo": "nota", "id": 2, "qtd": 7, "entrega": 0}]},
+  {"caso": "394 - devolucao parcial copiada da nota sem U_vf_estornada", "entregue": 40, "docs": [{"tipo": "nota", "id": 1, "qtd": 40}, {"tipo": "devolucao", "id": 2, "qtd": 22, "base": 1}, {"tipo": "nota", "id": 3, "qtd": 22}]},
+  {"caso": "159 - a mesma devolucao lancada duas vezes conta uma vez", "entregue": 311, "docs": [{"tipo": "nota", "id": 1, "qtd": 311, "marcada": true}, {"tipo": "devolucao", "id": 2, "qtd": 311}, {"tipo": "devolucao", "id": 3, "qtd": 311, "base": 1}, {"tipo": "nota", "id": 4, "qtd": 311}]},
+  {"caso": "100 - devolucao sem base conta pela conciliacao", "entregue": 0, "docs": [{"tipo": "nota", "id": 1, "qtd": 1000}, {"tipo": "devolucao", "id": 2, "qtd": 1000, "conciliada": 1}]},
+  {"caso": "devolucao sem base e sem conciliacao nao desconta", "entregue": 1000, "docs": [{"tipo": "nota", "id": 1, "qtd": 1000}, {"tipo": "devolucao", "id": 2, "qtd": 1000}]},
+  {"caso": "745 - saque direto devolvido e entregue de novo", "entregue": 160, "docs": [{"tipo": "nota", "id": 1, "qtd": 160, "saque": 9}, {"tipo": "devolucao", "id": 2, "qtd": 160, "base": 1, "saque": 9}, {"tipo": "nota", "id": 3, "qtd": 160}]},
+  {"caso": "saque direto devolvido sem nova entrega", "entregue": 0, "docs": [{"tipo": "nota", "id": 1, "qtd": 160, "saque": 9}, {"tipo": "devolucao", "id": 2, "qtd": 160, "base": 1, "saque": 9}]}
+]

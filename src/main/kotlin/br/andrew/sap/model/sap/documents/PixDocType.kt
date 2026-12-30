@@ -23,5 +23,3 @@ fun PixDocType.matches(documentType: DocumentTypes): Boolean = this.documentType
 
 fun DocumentTypes.toPixDocTypeOrNull(): PixDocType? =
     PixDocType.entries.firstOrNull { it.documentType == this }
-
-fun DocumentTypes.isPixDocType(): Boolean = this.toPixDocTypeOrNull() != null

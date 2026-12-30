@@ -42,19 +42,33 @@ class TravaOtpService(
     fun segundosParaProximaJanela(epochSeconds: Long = System.currentTimeMillis() / 1000): Long =
         windowSeconds - Math.floorMod(epochSeconds, windowSeconds)
 
-    fun gerar(regra: String, janela: Long = janelaAtual()): String {
+    val janelaSegundos: Long get() = windowSeconds
+
+    /**
+     * @param vinculo amarra o codigo a um documento (ex.: DocEntry do contrato de venda futura). Nulo
+     *   mantem a formula da funcao HANA, usada pelas travas da TransactionNotification. Com vinculo o
+     *   codigo so vale no backend: input = secret | janela | REGRA | vinculo.
+     */
+    fun gerar(regra: String, janela: Long = janelaAtual(), vinculo: String? = null): String {
         val regraNorm = regra.trim().uppercase()
-        val input = "$secret|$janela|$regraNorm"
+        val input = if (vinculo == null) "$secret|$janela|$regraNorm" else "$secret|$janela|$regraNorm|${vinculo.trim()}"
         val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
         val hex = digest.joinToString("") { "%02X".format(it.toInt() and 0xFF) }
         return hex.substring(0, length)
     }
 
     /** Aceita a janela atual e a anterior, igual a funcao HANA. */
-    fun validar(regra: String, codigo: String?): Boolean {
-        if (codigo.isNullOrBlank()) return false
-        val alvo = codigo.trim().uppercase()
-        val atual = janelaAtual()
-        return alvo == gerar(regra, atual) || alvo == gerar(regra, atual - 1)
+    fun validar(regra: String, codigo: String?, vinculo: String? = null): Boolean =
+        janelaDoCodigo(regra, codigo, vinculo) != null
+
+    /** Janela em que o codigo foi gerado (atual ou anterior), ou nulo se nao confere. */
+    fun janelaDoCodigo(regra: String, codigo: String?, vinculo: String? = null,
+                       epochSeconds: Long = System.currentTimeMillis() / 1000): Long? {
+        if (codigo.isNullOrBlank()) return null
+        val alvo = codigo.trim().uppercase().toByteArray(Charsets.UTF_8)
+        val atual = janelaAtual(epochSeconds)
+        return listOf(atual, atual - 1).firstOrNull { janela ->
+            MessageDigest.isEqual(alvo, gerar(regra, janela, vinculo).toByteArray(Charsets.UTF_8))
+        }
     }
 }

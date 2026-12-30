@@ -4,8 +4,7 @@ import br.andrew.sap.infrastructure.odata.Condicao
 import br.andrew.sap.infrastructure.odata.Filter
 import br.andrew.sap.infrastructure.odata.Predicate
 import br.andrew.sap.model.impostos.ImpostosDesonerados
-import br.andrew.sap.model.sap.documents.base.Document
-import br.andrew.sap.services.documents.DesoneradoService
+import br.andrew.sap.services.documents.CalculoDesoneradoPedido
 import br.andrew.sap.services.documents.OrdersService
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
@@ -17,11 +16,13 @@ import org.springframework.stereotype.Component
 @Component
 @ConditionalOnProperty(value = ["jobs.desonerado.salesorder"], havingValue = "true", matchIfMissing = false)
 class SalesOrderCalculaDesoneradoSchedule(
-    val desoneradoService: DesoneradoService,
+    val calculo: CalculoDesoneradoPedido,
     val ordersService: OrdersService,
     val impostos: ImpostosDesonerados) {
 
     val logger: Logger = LoggerFactory.getLogger(SalesOrderCalculaDesoneradoSchedule::class.java)
+
+    internal val lote = LoteDesonerado(logger)
 
     @Scheduled(fixedDelay = 15000)
     fun execute() {
@@ -32,17 +33,6 @@ class SalesOrderCalculaDesoneradoSchedule(
         )
         //so as filiais que calculam desonerado - as demais nem sao trazidas do SAP
         predicados.add(impostos.filtroFiliais())
-        val resultado = ordersService.get(Filter(predicados)).tryGetValues<Document>()
-        resultado.forEach {
-            try {
-                val update = if(it.discountPercent == null || it.discountPercent!! == 0.0)
-                    desoneradoService.aplicaDesonerado(it)
-                else
-                    FalhaAoCalcularDesonerado()
-                ordersService.update(update,it.docEntry.toString())
-            }catch (e : Throwable){
-                logger.error("erro ao tentar cacular desonerado. DocNum "+it.docNum,e)
-            }
-        }
+        lote.rodar(ordersService, Filter(predicados), calculo::calcular)
     }
 }

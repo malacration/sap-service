@@ -90,7 +90,7 @@ class PainelVendasService(
         val vendedor = if(superVendedor == Int.MAX_VALUE)
             slpCode ?: if(auth.origin == UserOriginEnum.SalePerson) auth.getIdInt() else 0
         else
-            auth.getIdInt()
+            auth.codigoDoRecorte()
         return vendedor to superVendedor
     }
 }

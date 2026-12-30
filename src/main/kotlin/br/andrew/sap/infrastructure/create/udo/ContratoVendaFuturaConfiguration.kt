@@ -63,7 +63,7 @@ class ContratoVendaFuturaConfiguration(val userFieldsMDService: UserFieldsMDServ
 
             //Condicao de pagamento (OCTG.GroupNum) do pedido original - define o desconto
             //financeiro dos produtos novos na troca. Contrato antigo nasce sem e e preenchido
-            //sob demanda (CondicaoPagamentoContratoService.sanitiza).
+            //pela primeira troca (CondicaoPagamentoContratoService.condicaoDoPedido).
             FieldMd("condicaoPagamento","Condição de Pagamento","@AR_CONTRATO_FUTURO", DbType.db_Numeric),
 
             FieldMd("filial","Filial","@AR_CONTRATO_FUTURO", DbType.db_Numeric),
@@ -74,6 +74,13 @@ class ContratoVendaFuturaConfiguration(val userFieldsMDService: UserFieldsMDServ
             },
             FieldMd("status","status","@AR_CONTRATO_FUTURO", DbType.db_Alpha).also {
                 it.defaultValue = "aberto"
+            },
+            //Entrega ou retirada, a partir do Incoterms do pedido de origem (TipoFrete). Vazio em
+            //contrato antigo: a troca resolve pelo pedido. INDEFINIDO bloqueia a troca.
+            FieldMd("tipoFrete","Tipo de Frete","@AR_CONTRATO_FUTURO", DbType.db_Alpha).also {
+                it.size = 15
+                it.ValidValuesMD = listOf(ValuesMd("ENTREGA","Entrega"), ValuesMd("RETIRADA","Retirada"),
+                    ValuesMd("INDEFINIDO","Indefinido"))
             },
         ).forEach {
             userFieldsMDService.findOrCreate(it)
@@ -90,6 +97,8 @@ class ContratoVendaFuturaConfiguration(val userFieldsMDService: UserFieldsMDServ
             FieldMd("desconto","desconto vendedor","@AR_CF_LINHA", DbType.db_Float),
             FieldMd("comissao","comissão","@AR_CF_LINHA", DbType.db_Float),
             FieldMd("MeasureUnit","Unidade Medida","@AR_CF_LINHA", DbType.db_Alpha),
+            //tabela de preco da linha: sem ela nao da para saber depois qual comissao/teto valia
+            FieldMd("idTabela","Tabela de preco","@AR_CF_LINHA", DbType.db_Numeric),
         ).forEach {
             userFieldsMDService.findOrCreate(it)
         }
@@ -105,6 +114,10 @@ class ContratoVendaFuturaConfiguration(val userFieldsMDService: UserFieldsMDServ
         listOf(
             FieldMd("venda_futura","Contrato Venda Futura","OINV", DbType.db_Alpha)
                 .also { it.linkedUDO = udoProperties.Code },
+            //Vencimento do boleto que a troca substituiu, quando ele ja estava vencido e a troca foi
+            //liberada com novo vencimento. A checagem de inadimplencia do contrato usa esta data
+            //(cliente-em-atraso-venda-futura-v2.sql): renegociar na troca nao apaga o atraso.
+            FieldMd("vencimento_original","Vencimento original (troca VF)","OINV", DbType.db_Date),
         ).forEach { userFieldsMDService.findOrCreate(it) }
 
         val updatePedido = FieldMd("conciliar_automatico","Conciliar automaticamente?","OINV")
@@ -122,7 +135,6 @@ class ContratoVendaFuturaConfiguration(val userFieldsMDService: UserFieldsMDServ
         )
         val result = udoService.get(Filter(predicates))
         if(!result.tryGetValues<UserDefinedObject>().isEmpty()){
-            println("Excluindo code objet")
             return udoService.delete("'${ud.Code}'")
         }
         return null

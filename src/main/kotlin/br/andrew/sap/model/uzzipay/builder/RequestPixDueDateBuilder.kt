@@ -1,5 +1,6 @@
 package br.andrew.sap.model.uzzipay.builder
 
+import br.andrew.sap.model.sap.documents.base.PixControleData
 import br.andrew.sap.model.sap.cadastro.BussinessPlace
 import br.andrew.sap.model.sap.documents.base.Document
 import br.andrew.sap.model.sap.partner.Address
@@ -27,13 +28,13 @@ class RequestPixDueDateBuilder(
         return document.documentInstallments?.filter { parcelas.contains(it.InstallmentId) }?.map {
             val dueDate = it.dueDate ?: throw Exception("Data de vencimento não informada")
             val dueDateLocal = LocalDate.parse(dueDate)
-            val now = LocalDate.now()
+            val now = PixControleData.hoje()
             val effectiveDueDate = if (dueDateLocal.isBefore(now)) now.plusDays(1) else dueDateLocal
             val juros = it.calcularJurosPix(jurosMoraPercent)
             RequestPixDueDate(
                 it.createExternalIdentifier(document),
                 conta,
-                BigDecimal(it.total + juros).setScale(2, RoundingMode.HALF_EVEN),
+                (it.valorACobrar() + BigDecimal(juros)).setScale(2, RoundingMode.HALF_EVEN),
                 effectiveDueDate.toString(),
                 getPayer(),
                 conta.cnpj)

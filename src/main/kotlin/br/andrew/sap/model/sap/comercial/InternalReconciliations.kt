@@ -1,11 +1,11 @@
 package br.andrew.sap.model.sap.comercial
+import br.andrew.sap.services.rastreio.CarimboPortal
 import br.andrew.sap.model.enums.YesNo
 import br.andrew.sap.services.batch.BatchId
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonInclude
 import tools.jackson.databind.PropertyNamingStrategies
 import tools.jackson.databind.annotation.JsonNaming
-import java.text.SimpleDateFormat
 import java.util.*
 
 @JsonNaming(PropertyNamingStrategies.UpperCamelCaseStrategy::class)
@@ -13,7 +13,7 @@ import java.util.*
 @JsonInclude(JsonInclude.Include.NON_EMPTY)
 class InternalReconciliations : BatchId {
     var reconNum: Int? = null
-    var reconDate: String? = SimpleDateFormat("yyyy-MM-dd").format(Date())
+    var reconDate: String? = CarimboPortal.hoje().toString()
     var cardOrAccount: String? = null
     var reconType: ReconType? = null
     var total: Double? = null

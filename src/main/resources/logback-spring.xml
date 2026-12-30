@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+O mesmo log padrao do Spring Boot (formato, console e, se logging.file estiver configurado, arquivo), so que sem as chaves dos registros
+do SAP nos enderecos do Service Layer. O painel do Grafana le estas linhas: nao mudar o formato.
+packagingData: o padrao do Spring mostra o jar em cada linha da pilha; um arquivo de configuracao desliga isso se nao pedir.
+-->
+<configuration packagingData="true">
+	<include resource="org/springframework/boot/logging/logback/defaults.xml"/>
+	<conversionRule conversionWord="m" class="br.andrew.sap.infrastructure.log.MensagemSemChaveSap"/>
+	<conversionRule conversionWord="wex" class="br.andrew.sap.infrastructure.log.ErroSemChaveSap"/>
+	<conversionRule conversionWord="wEx" class="br.andrew.sap.infrastructure.log.ErroDetalhadoSemChaveSap"/>
+
+	<include resource="org/springframework/boot/logging/logback/console-appender.xml"/>
+	<root level="INFO">
+		<appender-ref ref="CONSOLE"/>
+	</root>
+
+	<condition class="ch.qos.logback.core.boolex.IsPropertyDefinedCondition">
+		<key>LOG_FILE</key>
+	</condition>
+	<if>
+		<then>
+			<include resource="org/springframework/boot/logging/logback/file-appender.xml"/>
+			<root level="INFO">
+				<appender-ref ref="FILE"/>
+			</root>
+		</then>
+	</if>
+</configuration>

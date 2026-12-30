@@ -4,10 +4,17 @@ Não substitui homologação no HANA. Executar com python3 -m unittest discover
 -s src/test/python -p 'test_sanitizacao_contratos_sql.py'. Sem dependências externas.
 """
 import pathlib
+import re
 import sqlite3
 import unittest
 
 SQL = pathlib.Path(__file__).resolve().parents[2] / 'main/resources/odbc'
+
+
+def carregar(nome):
+    """O SQL com o trecho {{nome:alias}} no lugar, como o SqlResource."""
+    return re.sub(r'\{\{([a-z-]+):(\w+)}}', lambda m: '\n'.join(l.split('--')[0] for l in
+        (SQL / f'trecho/{m[1]}.sql').read_text().splitlines()).replace('{j}', m[2]), (SQL / nome).read_text())
 
 
 class SanitizacaoSqlTest(unittest.TestCase):
@@ -17,7 +24,8 @@ class SanitizacaoSqlTest(unittest.TestCase):
         self.db.create_function('TO_NVARCHAR', 1, str)
         self.db.executescript('''
             CREATE TABLE OJDT (TransId INTEGER, Ref1 TEXT, TransCode TEXT, TransType INTEGER,
-                StornoToTr INTEGER DEFAULT 0, RefDate TEXT DEFAULT '2026-09-24');
+                StornoToTr INTEGER DEFAULT 0, RefDate TEXT DEFAULT '2026-09-24', FinncPriod INTEGER);
+            CREATE TABLE OFPR (AbsEntry INTEGER, PeriodStat TEXT);
             CREATE TABLE OINV (DocEntry INTEGER, DocNum INTEGER, U_venda_futura INTEGER,
                 BPLId INTEGER, CardCode TEXT, CardName TEXT, DocTotal NUMERIC, CANCELED TEXT,
                 U_entrega_vf TEXT DEFAULT '1', U_TX_DocEntryRef INTEGER, SeqCode INTEGER,
@@ -48,7 +56,7 @@ class SanitizacaoSqlTest(unittest.TestCase):
         self.db.close()
 
     def query(self, name='candidatos', **params):
-        sql = (SQL / f'sanitizacao-contratos-{name}.sql').read_text()
+        sql = carregar(f'sanitizacao-contratos-{name}.sql')
         if name == 'candidatos':
             params = dict({'apos': 0, 'transId': 0}, **params)
         return [dict(row) for row in self.db.execute(sql, params)]
@@ -58,10 +66,10 @@ class SanitizacaoSqlTest(unittest.TestCase):
         self.db.execute('INSERT INTO ORIN (DocEntry,DocNum,DocTotal,CANCELED) VALUES (50,60,?,?)', (quantidade * 10, cancelada))
         self.db.execute('INSERT INTO RIN1 VALUES (50,20,13,0,?)', (quantidade,))
 
-    def test_cancelada_e_vfec_elegivel_para_analise(self):
+    def test_cancelada_vfec_e_vfet_entram_na_previa(self):
         self.assertEqual([10], [r['TransId'] for r in self.query()])
         self.db.execute("UPDATE OJDT SET TransCode='VFET'")
-        self.assertEqual([], self.query())
+        self.assertEqual([('VFET', 10)], [(r['TransCode'], r['TransId']) for r in self.query()])
 
     def test_origem_ativa_sem_devolucao_nao_entra(self):
         self.db.execute("UPDATE OINV SET CANCELED='N'")
@@ -135,7 +143,7 @@ class SanitizacaoSqlTest(unittest.TestCase):
         self.db.executemany('INSERT INTO JDT1 (TransId,ShortName,BPLId) VALUES (?,\'C1\',1)', ((i,) for i in range(11,212)))
         page = self.query()
         self.assertEqual(200, len(page))
-        sql = (SQL / 'sanitizacao-contratos-candidatos.sql').read_text()
+        sql = carregar('sanitizacao-contratos-candidatos.sql')
         page2 = self.db.execute(sql, dict(apos=page[-1]['TransId'], transId=0)).fetchall()
         self.assertEqual(2, len(page2))
 

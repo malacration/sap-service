@@ -1,5 +1,10 @@
 package br.andrew.sap.services.batch
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
+import org.slf4j.LoggerFactory
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -43,6 +48,7 @@ OData-Version: 4.0
         assertFalse(response.success)
         assertEquals(400, response.statusCode)
         assertEquals(2, response.contentId)
+        assertNull(response.corpoJson())
         assertEquals("-5002", response.errorCode)
         assertEquals(
             "242000043 - This document row does not support the \"Free of Charge Business Partner\" feature",
@@ -126,5 +132,27 @@ HTTP/1.1 204 No Content
         assertTrue(resultado.first().success)
         assertEquals(204, resultado.first().statusCode)
         assertNull(resultado.first().errorMessage)
+    }
+    @Test
+    fun `parte de sucesso ilegivel avisa uma vez sem dados do corpo`() {
+        val logger = LoggerFactory.getLogger(BatchResponse::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().also { it.start(); logger.addAppender(it) }
+        try {
+            val dados = "CONTEUDO_DE_TESTE"
+            val (semCorpo, ilegivel) = respostaMultipartSap(204 to null, 201 to "{\"CardCode\": \"$dados\"")
+            assertNull(semCorpo.corpoJson())
+            assertNull(BatchResponse(201, null, true).corpoJson())
+            assertNull(ilegivel.corpoJson())
+            assertNull(ilegivel.corpoJson())
+
+            val aviso = appender.list.single()
+            assertEquals(Level.WARN, aviso.level)
+            assertTrue(aviso.formattedMessage.contains("HTTP 201, Content-ID 2"))
+            assertFalse(aviso.formattedMessage.contains(dados))
+            assertNull(aviso.throwableProxy)
+        } finally {
+            logger.detachAppender(appender)
+            appender.stop()
+        }
     }
 }

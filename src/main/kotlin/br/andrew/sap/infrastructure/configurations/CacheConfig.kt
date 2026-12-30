@@ -65,6 +65,8 @@ class CacheConfigurationProperties(@Value("\${otp.ttl:300}") val otpTTL : Long) 
         cacheExpirations["unidade-grupo"] = timeoutSeconds
         // Mesma janela das filiais: o vinculo decide de onde elas vem no login SSO.
         cacheExpirations["employee-salesperson"] = 5 * 60
+        cacheExpirations["colaborador-por-vendedor"] = timeoutSeconds
+        cacheExpirations["colaborador-contato"] = timeoutSeconds
         cacheExpirations["cobranca-dominio"] = timeoutSeconds
         // Nao usa timeoutSeconds (1h) de proposito: o cobrador registra uma acao e espera
         // ver o numero mexer. 5 minutos ainda poupa as ~16 consultas que cada resumo faz

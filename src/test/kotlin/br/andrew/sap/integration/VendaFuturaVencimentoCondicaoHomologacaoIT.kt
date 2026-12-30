@@ -60,7 +60,7 @@ class VendaFuturaVencimentoCondicaoHomologacaoIT {
     //o schedule e @Profile("!test"): montado a mao, novaReclassificacao so usa adiantamentos e a conta controle
     private val reclassificacao by lazy {
         ReclassificacaoEntregaVendaFuturaSchedule(mock(), mock(), mock(), mock(), mock(), mock(), mock(),
-            adiantamentos, mock(), mock(), listOf(), "", 79, contaControle)
+            adiantamentos, mock(), mock(), mock(), listOf(), "", 79, contaControle)
     }
 
     @BeforeEach

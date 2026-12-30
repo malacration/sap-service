@@ -14,10 +14,14 @@ import br.andrew.sap.services.financeiro.InternalReconciliationsService
 import br.andrew.sap.services.documents.CreditNotesService
 import br.andrew.sap.services.documents.DownPaymentService
 import br.andrew.sap.services.documents.InvoiceService
+import br.andrew.sap.services.comercial.devolucao.v2.CentavosDevolucao
 import br.andrew.sap.services.journal.JournalEntriesService
+import br.andrew.sap.services.odbc.OdbcClient
+import br.andrew.sap.services.odbc.SqlResource
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Service
+import java.math.BigDecimal
 
 /**
  * Reversão da reclassificação de uma devolução de venda futura: lançamento contábil VFDV e,
@@ -44,6 +48,7 @@ class EstornoReclassificacaoVendaFuturaService(
     @Value("\${venda-futura.conta-adiantamento:none}") val contaAdiantamento: String,
     @Value("\${venda-futura.adiantamento-item:none}") val vfItemAdiantamento: String,
     @Value("\${venda-futura.conta-controle:none}") val contaControleRedutoraPassivo: String,
+    private val odbc: OdbcClient,
 ) {
 
     val logger = LoggerFactory.getLogger(EstornoReclassificacaoVendaFuturaService::class.java)
@@ -68,29 +73,103 @@ class EstornoReclassificacaoVendaFuturaService(
      * a reclassificação inicial quando fizer sentido (fluxo avulso do controller).
      */
     /**
-     * Apropriações de adiantamento vinculadas às notas de saída [baseInvoiceEntries]. Se não
-     * estiver vazio, a reclassificação da entrega já foi apropriada (transcode VFEC).
+     * Apropriações de adiantamento ATIVAS vinculadas às notas de saída [baseInvoiceEntries]. Se não
+     * estiver vazio, a reclassificação da entrega está apropriada (transcode VFEC).
+     *
+     * Só `CancelStatus = csNo`: a apropriação cancelada (csYes) e o documento de cancelamento
+     * (csCancellation) copiam U_TX_DocEntryRef e SequenceCode, e sem o filtro uma entrega cuja
+     * apropriação foi desfeita (devolução v2, sanitização) cairia no caminho antigo do [estornar]
+     * (VFDV contra o adiantamento + novo ODPI), creditando o cliente duas vezes. Conferido em HMG:
+     * NF 75633 devolvia a cancelada 273634 e o cancelamento 275214 sem o filtro.
      */
     fun apropriacoes(baseInvoiceEntries: List<Int>): List<Invoice> {
         return baseInvoiceEntries.flatMap { baseEntry ->
             val filter = Filter(
                 Predicate("U_TX_DocEntryRef", baseEntry, Condicao.EQUAL),
                 Predicate("SequenceCode", sequenceCode, Condicao.EQUAL),
+                Predicate("CancelStatus", "csNo", Condicao.EQUAL),
             )
             this.inoviceService.get(filter).tryGetValues<Invoice>()
         }
     }
 
-    fun estornar(devolucao: Invoice, baseInvoiceEntries: List<Int>): JournalEntry {
-        val apropriacoes = apropriacoes(baseInvoiceEntries)
+    /**
+     * Legacy AROUs were keyed only by the appropriation number. One is accepted only when its reconciliation proves that it
+     * belongs to other returns of the same invoice; without that proof, or when it is this return's, do not guess.
+     */
+    private fun verificarArouLegado(devolucao: Invoice, apropriacoes: List<Invoice>) {
+        val filial = devolucao.getBPL_IDAssignedToInvoice().toIntOrNull()
+            ?: throw IllegalStateException("Devolução sem filial")
+        apropriacoes.forEach { apropriacao ->
+            val numero = apropriacao.docNum ?: throw IllegalStateException("Apropriação sem número")
+            val memo = "Baixa adiantamento com devolucao. venda futura [${devolucao.U_venda_futura}]. NF Num $numero"
+            val antigos = journalEntriesService.get(Filter(
+                Predicate("Reference", numero, Condicao.EQUAL),
+                Predicate("TransactionCode", TransactionCodeTypes.AROU.toString(), Condicao.EQUAL),
+                Predicate("Memo", memo, Condicao.EQUAL),
+            )).tryGetValues<JournalEntry>().filter { it.getFilial() == filial && !deOutraDevolucao(it, apropriacao, devolucao) }
+            check(antigos.isEmpty()) { "Existe AROU legado para a apropriação $numero; confira a devolução no SAP antes de prosseguir" }
+        }
+    }
+
+    private fun deOutraDevolucao(arou: JournalEntry, apropriacao: Invoice, devolucao: Invoice): Boolean {
+        val lancamento = arou.JdtNum ?: return false
+        val nota = apropriacao.docEntry ?: return false
+        val donas = odbc.consultar(SqlResource.carregar("odbc/arou-legado-devolucoes.sql"),
+            mapOf("arou" to lancamento, "apropriacao" to nota), 200).rows
+            .map { requireNotNull(it["Devolucao"]) { "Consulta do AROU legado sem Devolução" }.toString().toBigDecimal().intValueExact() }
+        return donas.isNotEmpty() && devolucao.docEntry !in donas
+    }
+
+    internal fun arouDaDevolucao(devolucao: Invoice, linhas: List<JournalEntryLines>): JournalEntry {
+        val docEntry = devolucao.docEntry ?: throw IllegalStateException("Devolução sem DocEntry")
+        val docNum = devolucao.docNum ?: throw IllegalStateException("Devolução sem DocNum")
+        return JournalEntry(linhas,
+            "Baixa adiantamento devolucao VF [${devolucao.U_venda_futura}]. ORIN $docNum ($docEntry)").also {
+            it.Reference = docNum
+            it.TransactionCode = TransactionCodeTypes.AROU.toString()
+        }
+    }
+
+    /**
+     * Valor do VFDV contra a redutora: o total da devolucao, limitado ao que resta da reclassificacao da nota. Quando as
+     * devolucoes de uma nota passam dela por centavos de arredondamento, o VFDV inteiro deixaria a redutora credora para
+     * sempre; limitado, a reclassificacao fecha e o centavo fica como credito do cliente na propria ORIN (nunca ganho).
+     *
+     * O limite usa os VFDV ja lancados, nao os totais das ORINs: com duas devolucoes a processar, so a ultima e limitada.
+     */
+    private fun valorContraRedutora(devolucao: Invoice, bases: List<Int>, total: BigDecimal): BigDecimal {
+        val nota = bases.distinct().singleOrNull() ?: return total
+        val linhas = odbc.consultar(SqlResource.carregar("odbc/devolucao-entrega-estornos.sql"),
+            mapOf("nota" to nota, "conta" to contaControleRedutoraPassivo), 200).rows
+        fun Map<String, Any?>.decimal(campo: String) = requireNotNull(this[campo]) { "Consulta de estornos sem $campo" }.toString().toBigDecimal()
+        val (propria, outras) = linhas.partition { it.decimal("Devolucao").intValueExact() == devolucao.docEntry }
+        if (propria.size != 1 || linhas.any { it.decimal("Notas").compareTo(BigDecimal.ONE) != 0 }) return total
+        val resta = propria.single().decimal("TotalNota") - outras.fold(BigDecimal.ZERO) { soma, it -> soma + it.decimal("Estornado") }
+        val excesso = total - resta
+        if (resta.signum() <= 0 || !CentavosDevolucao.residuo(excesso)) return total
+        logger.warn("Devolucao {} passa em R$ {} do que resta da nota {}; VFDV de R$ {} e a diferenca fica como credito do cliente",
+            devolucao.docNum, excesso, nota, resta)
+        return resta
+    }
+
+    /**
+     * [semApropriacao]: a devolucao do portal ja cancelou a apropriacao no mesmo changeset da ORIN; uma
+     * apropriacao ativa que aparecer depois e a reapropriacao do saldo feita pela propria operacao, e o
+     * caminho antigo (VFDV contra o adiantamento + ODPI novo) creditaria o cliente de novo na nova tentativa.
+     */
+    fun estornar(devolucao: Invoice, baseInvoiceEntries: List<Int>, semApropriacao: Boolean = false): JournalEntry {
+        val apropriacoes = if (semApropriacao) listOf() else apropriacoes(baseInvoiceEntries)
+        if (apropriacoes.isNotEmpty()) verificarArouLegado(devolucao, apropriacoes)
 
         val filial = devolucao.getBPL_IDAssignedToInvoice()
-        val docTotal = devolucao.DocTotal?.toDoubleOrNull() ?: throw Exception("valor Documento nao e valido")
+        val total = devolucao.DocTotal?.toBigDecimalOrNull() ?: throw Exception("O valor da devolução não é válido")
+        val docTotal = (if (apropriacoes.isEmpty()) valorContraRedutora(devolucao, baseInvoiceEntries, total) else total).toDouble()
 
         val deb = JournalEntryLines(
-            devolucao.controlAccount ?: throw Exception("Lancamento sem conta controle"),
+            devolucao.controlAccount ?: throw Exception("Lançamento sem conta controle"),
             docTotal, 0.0,
-            filial.toIntOrNull() ?: throw Exception("Lancamento sem filial")
+            filial.toIntOrNull() ?: throw Exception("Lançamento sem filial")
         ).also {
             it.ShortName = devolucao.CardCode
         }
@@ -99,14 +178,14 @@ class EstornoReclassificacaoVendaFuturaService(
                 contaAdiantamento,
                 0.0,
                 docTotal,
-                filial.toIntOrNull() ?: throw Exception("Lancamento sem filial")
+                filial.toIntOrNull() ?: throw Exception("Lançamento sem filial")
             )
         else
             JournalEntryLines(
                 contaControleRedutoraPassivo,
                 0.0,
                 docTotal,
-                filial.toIntOrNull() ?: throw Exception("Lancamento sem filial")
+                filial.toIntOrNull() ?: throw Exception("Lançamento sem filial")
             ).also {
                 it.ShortName = devolucao.CardCode
             }
@@ -119,14 +198,14 @@ class EstornoReclassificacaoVendaFuturaService(
                 ).also {
                     it.TransactionCode = TransactionCodeTypes.VFDV.toString()
                     it.Reference = devolucao.docNum
-                })
+                }, comMemo = true)
 
         //Teve apropriacao entao fazer estorno do adiantamento
         if (apropriacoes.isNotEmpty()) {
             val cred = JournalEntryLines(
-                devolucao.controlAccount ?: throw Exception("Lancamento sem conta controle"),
+                devolucao.controlAccount ?: throw Exception("Lançamento sem conta controle"),
                 0.0, docTotal,
-                filial.toIntOrNull() ?: throw Exception("Lancamento sem filial")
+                filial.toIntOrNull() ?: throw Exception("Lançamento sem filial")
             ).also {
                 it.ShortName = devolucao.CardCode
             }
@@ -134,20 +213,15 @@ class EstornoReclassificacaoVendaFuturaService(
                 contaAdiantamento,
                 docTotal,
                 0.0,
-                filial.toIntOrNull() ?: throw Exception("Lancamento sem filial")
+                filial.toIntOrNull() ?: throw Exception("Lançamento sem filial")
             )
-            val memo =
-                "Baixa adiantamento com devolucao. venda futura [${devolucao.U_venda_futura}]. NF Num ${apropriacoes.first().docNum}"
             val devolucaoApropriacao = journalEntriesService
-                .saveOrRecouverReference(JournalEntry(listOf(cred, deb), memo).also {
-                    it.Reference = apropriacoes.first().docNum
-                    it.TransactionCode = TransactionCodeTypes.AROU.toString()
-                })
+                .saveOrRecouverReference(arouDaDevolucao(devolucao, listOf(cred, deb)), comMemo = true)
 
             //----- adiantamento ----
 
             if (vfItemAdiantamento == "none")
-                throw Exception("O parametro [venda-futura.adiantamento-item] nao pode ser $vfItemAdiantamento")
+                throw Exception("O parâmetro [venda-futura.adiantamento-item] não pode ser $vfItemAdiantamento")
             val linhas = listOf(Product(vfItemAdiantamento, "1", docTotal.toString()))
             val adiantamento = DownPayment(
                 devolucao.CardCode,
@@ -167,13 +241,23 @@ class EstornoReclassificacaoVendaFuturaService(
             if (adiantamentoSalvo == null)
                 adiantamentoSalvo = adiantamentoService.save(adiantamento).tryGetValue<DownPayment>()
 
-            internalReconciliationsService.save(
-                InternalReconciliationsBuilder(
-                    adiantamentoSalvo,
-                    devolucaoApropriacao
-                ).build()
-            )
+            // Retry after a later step failed: SAP has nothing left open to reconcile between the two.
+            val adiantamentoEntry = checkNotNull(adiantamentoSalvo.docEntry) { "Adiantamento da devolução sem DocEntry" }
+            val lancamento = checkNotNull(devolucaoApropriacao.JdtNum) { "AROU da devolução sem número" }
+            if (internalReconciliationsService.reconciliacaoEntre(adiantamentoEntry, DocumentTypes.oDownPayments.value,
+                    lancamento, OBJETO_LANCAMENTO).isEmpty())
+                internalReconciliationsService.save(
+                    InternalReconciliationsBuilder(
+                        adiantamentoSalvo,
+                        devolucaoApropriacao
+                    ).build()
+                )
         }
         return vfdv
+    }
+
+    companion object {
+        /** ObjType do lancamento contabil (OJDT) na conciliacao interna. */
+        private const val OBJETO_LANCAMENTO = 30
     }
 }

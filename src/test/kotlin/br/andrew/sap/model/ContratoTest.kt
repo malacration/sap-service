@@ -132,7 +132,7 @@ class ContratoTest {
         val exception =  assertThrows<Throwable> {
             contrato.troca(pedridoTroca,itemServiceMock,comissaoServiceMock)
         }
-        Assertions.assertEquals("Nao e possivel trocar uma quantidade superior ao contrato", exception.message)
+        Assertions.assertEquals("Não é possível trocar uma quantidade superior ao contrato", exception.message)
     }
 
     @Test

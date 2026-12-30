@@ -21,4 +21,8 @@ data class InstallmentPixPersistido(
     val pixLink: String?,
     @JsonProperty("U_pix_due_date")
     val pixDueDate: String?,
+    @JsonProperty("U_pix_consulta_final")
+    val pixConsultaFinal: String? = null,
+    @JsonProperty("U_pix_proxima_consulta_em")
+    val pixProximaConsultaEm: String? = null,
 )
