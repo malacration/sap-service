@@ -308,7 +308,7 @@ class CarregamentoService(val batchService: BatchService, val pedidoVendaService
         val rows = odbc.consultar(SqlResource.carregar("odbc/carregamento-pedidos.sql"), parametrosPedidos(dataInicial,
             dataFinal, filial, localidade, vendedor, cidade, pagina, porPagina, utilizacoes.lista, sinaisFrete), 10000).rows
         val total = rows.firstOrNull()?.get("TotalDocumentos")?.toString()?.toIntOrNull() ?: 0
-        return rows.map { OData(LinkedHashMap(it)).tryGetValue<OrderSales>() } to (total > (pagina + 1) * porPagina)
+        return rows.map { OData(LinkedHashMap(it)).tryGetValue<OrderSales>() } to (total > Math.multiplyExact(Math.addExact(pagina, 1), porPagina))
     }
 
     /**
@@ -579,6 +579,8 @@ class CarregamentoService(val batchService: BatchService, val pedidoVendaService
         }
 
         const val MAX_LOCALIDADES = 10
+        /** Last page of the order search; beyond it the request is refused (400). */
+        const val MAX_PAGINA = 1_000_000
 
         //Pedido cancelado ou fechado no SAP nao aceita PATCH (ORDR.DocTotal/DiscPrcnt, ODBC -1029): nao ha o que vincular nem liberar.
         //Fechado continua contando no faturamento (as views nao o filtram); so deixa de ser alterado.
@@ -1282,8 +1284,8 @@ class CarregamentoService(val batchService: BatchService, val pedidoVendaService
             "filial" to filial,
             "vendedor" to (vendedor ?: -2),
             "vendedorDisable" to (if (vendedor == null) -2 else Int.MAX_VALUE),
-            "inicio" to pagina * porPagina,
-            "fim" to (pagina + 1) * porPagina,
+            "inicio" to Math.multiplyExact(pagina, porPagina),
+            "fim" to Math.multiplyExact(Math.addExact(pagina, 1), porPagina),
             "utilizacoes" to utilizacoes,
             "sinaisFrete" to sinaisFrete,
         )

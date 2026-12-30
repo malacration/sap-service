@@ -2,6 +2,7 @@ package br.andrew.sap.controllers.comercial
 
 import br.andrew.sap.services.abstracts.SapIndisponivelException
 import br.andrew.sap.services.abstracts.nadaEnviado
+import br.andrew.sap.infrastructure.log.paraLog
 import br.andrew.sap.infrastructure.sha256Hex
 import br.andrew.sap.model.authentication.User
 import br.andrew.sap.model.dto.AutorizacaoPendenteDto
@@ -78,7 +79,7 @@ class RetiradaComChave(private val store: OperacaoStore, private val odbc: OdbcC
                 throw SapIndisponivelException(e)
             }
             if (!recusada(e)) {
-                logger.error("Retirada {} sem resultado conhecido", id, e)
+                logger.error("Retirada {} sem resultado conhecido", id.paraLog(), e)
                 throw RetiradaIncertaException(e)
             }
             guardar(executando.com(SituacaoOperacao.ERRO, e.message, emptyList()))
@@ -153,7 +154,7 @@ class RetiradaComChave(private val store: OperacaoStore, private val odbc: OdbcC
 
     /** A cotacao ja teve o seu resultado: falha aqui so faz a repeticao procura-la no SAP. */
     private fun guardar(operacao: OperacaoVendaFutura) {
-        try { store.salvar(operacao) } catch (e: Exception) { logger.error("Resultado da retirada {} nao registrado", operacao.id, e) }
+        try { store.salvar(operacao) } catch (e: Exception) { logger.error("Resultado da retirada {} nao registrado", operacao.id.paraLog(), e) }
     }
 
     companion object {

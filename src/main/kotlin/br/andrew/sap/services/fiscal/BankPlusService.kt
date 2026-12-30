@@ -85,10 +85,10 @@ class BankPlusService(val envrioment: BankPlusEnvrioment, val restTemplate: Rest
 
     // comPrazo: a ordem de carregamento segura uma trava durante a geracao; o adiantamento segue sem prazo.
     fun geraBoletos(idFilial : Int, entryId : Int, parcela : Int, tipoDocumento : OrigemBoletoEnum, comPrazo: Boolean = false): ByteArray {
-        val empresa = getEmpresas().firstOrNull { it.codigoDaFilial == idFilial.toString() } ?:throw Exception("Filial nao encontrada")
-        val url = "$url/api/v2/${envrioment.base}/cobranca/${empresa.codigoDaFilial}/${tipoDocumento}/$entryId/boletos?parcela=$parcela&impresso=S"
+        if (getEmpresas().none { it.codigoDaFilial == idFilial.toString() }) throw Exception("Filial nao encontrada")
+        val endereco = "$url/api/v2/${envrioment.base}/cobranca/{filial}/{tipo}/{documento}/boletos?parcela={parcela}&impresso=S"
         return cliente(comPrazo).exchange(
-            RequestEntity.post(url)
+            RequestEntity.post(endereco, idFilial, tipoDocumento.name, entryId, parcela)
                 .header("Authorization", envrioment.token)
                 .build(),ByteArray::class.java)
             .body ?: throw Exception("Nao retornou nenhuma empresa")

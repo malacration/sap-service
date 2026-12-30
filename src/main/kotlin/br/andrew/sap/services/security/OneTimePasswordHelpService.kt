@@ -1,6 +1,6 @@
 package br.andrew.sap.services.security
 
-import java.util.Random
+import java.security.SecureRandom
 import java.util.function.Supplier
 
 class OneTimePasswordHelpService {
@@ -11,7 +11,7 @@ class OneTimePasswordHelpService {
 
     fun createRandomOneTimePassword(): Supplier<Int> {
         return Supplier<Int> {
-            val random = Random()
+            val random = SecureRandom()
             val oneTimePassword = StringBuilder()
             for (i in 0 until LENGTH) {
                 val randomNumber: Int = random.nextInt(10)

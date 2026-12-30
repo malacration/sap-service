@@ -1,5 +1,6 @@
 package br.andrew.sap.controllers.sistema
 import br.andrew.sap.controllers.handler.ErroDto
+import br.andrew.sap.infrastructure.log.paraLog
 import br.andrew.sap.model.authentication.UserOriginEnum
 import br.andrew.sap.model.dto.MeuUsuarioDto
 import br.andrew.sap.model.dto.VendedorVinculadoDto
@@ -82,7 +83,7 @@ class IndexController(
     fun nextLink(@RequestBody(required = false) query: String?, auth : Authentication) : ResponseEntity<ErroDto> {
         // so o nome da consulta ou entidade: o resto do endereco pode ter codigo de cliente
         val nome = query?.let { ENTIDADE.find(it) }?.groupValues?.let { it[2].ifEmpty { it[1] } } ?: "?"
-        logger.warn("POST /nextlink recusado: login={} consulta={}", (auth as? User)?.id, nome)
+        logger.warn("POST /nextlink recusado: login={} consulta={}", (auth as? User)?.id, nome.paraLog())
         return ResponseEntity.badRequest().body(ErroDto("Página inválida; faça a busca de novo", ""))
     }
 

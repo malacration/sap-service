@@ -1,6 +1,7 @@
 package br.andrew.sap.services.journal.importacao
 
 import br.andrew.sap.infrastructure.json.asIntJackson2
+import br.andrew.sap.infrastructure.log.paraLog
 import br.andrew.sap.services.batch.BatchList
 import br.andrew.sap.services.batch.BatchMethod
 import br.andrew.sap.services.batch.BatchRecusadoException
@@ -97,7 +98,7 @@ class ImportacaoLancamentoService(
         lote.add(BatchMethod.PATCH, ImportacaoLancamentoStatus(id, ImportacaoLancamentoLog.IMPORTADO), logService)
 
         logger.info("Importacao de lancamentos {}: usuario={}, arquivo={}, linhas={}, total={}, forcado={}",
-            id, usuarioId, arquivo, previa.totalLinhas, previa.totalValor, forcarDuplicado)
+            id, usuarioId, arquivo.paraLog(), previa.totalLinhas, previa.totalValor, forcarDuplicado)
         val respostas = try {
             batchService.run(lote)
         } catch (e: Exception) {

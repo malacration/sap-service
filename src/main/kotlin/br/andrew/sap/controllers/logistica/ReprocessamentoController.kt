@@ -1,6 +1,7 @@
 package br.andrew.sap.controllers.logistica
 import JournalEntry
 import br.andrew.sap.controllers.cadastro.BranchController
+import br.andrew.sap.infrastructure.log.paraLog
 import br.andrew.sap.infrastructure.odata.OData
 import br.andrew.sap.model.calculadora.Receita
 import br.andrew.sap.model.exceptions.SapGenericException
@@ -131,7 +132,7 @@ class ReprocessamentoController(
             "\"$observacao Reprocessamento de Produtos ${reprocessamento.id}\"."
 
     private fun incerta(reprocessamento: Reprocessamento, e: Exception, mensagem: String): OperacaoIncertaException {
-        logger.error("Reprocessamento ${reprocessamento.id} precisa de conferencia no SAP: $mensagem", e)
+        logger.error("Reprocessamento ${reprocessamento.id.paraLog()} precisa de conferencia no SAP: ${mensagem.paraLog(2000)}", e)
         return OperacaoIncertaException(mensagem, e)
     }
 }

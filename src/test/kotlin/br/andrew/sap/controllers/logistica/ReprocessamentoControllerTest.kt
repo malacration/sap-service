@@ -17,6 +17,9 @@ import br.andrew.sap.services.comercial.operacao.OperacaoIncertaException
 import br.andrew.sap.services.inventory.InventoryGenEntries
 import br.andrew.sap.services.inventory.InventoryGenExits
 import br.andrew.sap.services.journal.JournalEntriesService
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -162,5 +165,20 @@ class ReprocessamentoControllerTest {
         aoGravarEntrada(null)
         controller.reprocessar(pedido)
         assertEquals(listOf("Entrada"), enviados)
+    }
+
+    @Test
+    fun `codigo de produto com quebra de linha nao cria outra linha no log, e a mensagem da tela nao muda`() {
+        val log = ListAppender<ILoggingEvent>().also { it.start() }
+        val logger = controller.logger as Logger
+        logger.addAppender(log)
+        try {
+            whenever(saidas.save(any())).thenThrow(perdida)
+            val erro = assertThrows<OperacaoIncertaException> { controller.reprocessar(Reprocessamento("PAC1\r\nERROR falso", "10", "500.01", "GRA1", listOf())) }
+            assertTrue("PAC1\r\nERROR falso" in erro.message!!)
+            val linha = log.list.single().formattedMessage
+            assertTrue("PAC1  ERROR falso" in linha && linha.none { it.isISOControl() }, linha)
+            assertTrue(linha.endsWith("a operação pode ser repetida."), linha)
+        } finally { logger.detachAppender(log) }
     }
 }

@@ -18,6 +18,10 @@ import br.andrew.sap.services.documents.QuotationsService
 import br.andrew.sap.services.odbc.OdbcClient
 import br.andrew.sap.services.odbc.QueryResponse
 import br.andrew.sap.services.odbc.SqlResource
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
+import org.slf4j.LoggerFactory
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertSame
@@ -161,5 +165,16 @@ class RetiradaComChaveTest {
     @Test fun `cotacao cancelada nao conta como a da tentativa sem resposta`() {
         val sql = SqlResource.carregar("odbc/retiradas-depois.sql")
         assertTrue("c.\"CANCELED\" = 'N'" in sql, sql)
+    }
+
+    @Test fun `log do resultado incerto traz a chave inteira`() {
+        val log = ListAppender<ILoggingEvent>().also { it.start() }
+        val logger = LoggerFactory.getLogger(RetiradaComChave::class.java) as Logger
+        logger.addAppender(log)
+        try {
+            val chave = "a".repeat(64)
+            assertThrows<RetiradaIncertaException> { enviar(pedido(chave = chave)) { throw ResourceAccessException("read timed out") } }
+            assertEquals("Retirada retirada:690:$chave sem resultado conhecido", log.list.single().formattedMessage)
+        } finally { logger.detachAppender(log) }
     }
 }
