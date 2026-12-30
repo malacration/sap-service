@@ -9,6 +9,8 @@ import br.andrew.sap.services.comercial.FiltroContrato
 import br.andrew.sap.services.comercial.FiltrosContratos
 import br.andrew.sap.services.comercial.PaginaContratos
 import br.andrew.sap.services.comercial.PedidoRecusadoException
+import br.andrew.sap.services.comercial.ResumoContrato
+import br.andrew.sap.services.comercial.SituacaoResumo
 import br.andrew.sap.services.comercial.VendedorDaLista
 import br.andrew.sap.services.comercial.leiturasDeTeste
 import br.andrew.sap.services.odbc.OdbcException
@@ -30,7 +32,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders
 class ListaContratosHttpTest {
     private val lista = mock<ContratosListaService>()
     private val mvc = MockMvcBuilders.standaloneSetup(ContratoVendaFuturaController(mock(), mock(), mock(), mock(), mock(), mock(),
-        mock(), mock(), mock(), mock(), mock(), mock(), 9, mock(), mock(), mock(), mock()).also { it.lista = lista; it.leituras = leiturasDeTeste() })
+        mock(), mock(), mock(), mock(), mock(), mock(), 9, mock(), mock(), mock(), mock()).also { it.lista = lista; it.leituras = leiturasDeTeste(); it.leitura = LeituraContratoVendaFutura(mock()) })
         .setControllerAdvice(ConsultaEmAndamentoHandler(), VendaFuturaStatusHandler()).build()
 
     private fun pedir(pedido: MockHttpServletRequestBuilder) =
@@ -46,7 +48,7 @@ class ListaContratosHttpTest {
             "Bplname":"Filial","U_valorFrete":10,"U_valorProdutos":100.5,"U_Localidade":null,"U_RegiaoCode":null,"U_condicaoPagamento":76,
             "CondicaoPagamentoNome":"VF 3X","U_status":"aberto","U_dataCriacao":"2026-12-10","Entregue":40.25,"AEntregar":60.25,"Desbalanceado":true,
             "TituloVencido":false,"Problemas":["NF 1 solta"]}],"nextLink":"contratos?x","total":21}""", JsonCompareMode.STRICT))
-        verify(lista).primeiraPagina(any(), org.mockito.kotlin.eq(FiltrosContratos(Status.aberto)))
+        verify(lista).primeiraPagina(any(), org.mockito.kotlin.eq(FiltrosContratos(setOf(Status.aberto))))
     }
 
     @Test
@@ -54,7 +56,11 @@ class ListaContratosHttpTest {
         whenever(lista.primeiraPagina(any(), any())).thenReturn(PaginaContratos(emptyList(), "", 0))
         pedir(get("/contrato-venda-futura?status=todos&filial=2&cliente=C1&vendedor=-1&idContrato=5&filtros=problema,tituloVencido")).andExpect(status().isOk)
         verify(lista).primeiraPagina(any(), org.mockito.kotlin.eq(FiltrosContratos(null, 5, 2, "C1", -1, setOf(FiltroContrato.problema, FiltroContrato.tituloVencido))))
-        pedir(get("/contrato-venda-futura?status=outro")).andExpect(status().isBadRequest)
+        pedir(get("/contrato-venda-futura?status=entregue,aberto")).andExpect(status().isOk)
+        verify(lista).primeiraPagina(any(), org.mockito.kotlin.eq(FiltrosContratos(setOf(Status.aberto, Status.entregue))))
+        listOf("outro", "aberto,outro", "todos,aberto", "aberto,", "ABERTO").forEach {
+            pedir(get("/contrato-venda-futura").param("status", it)).andExpect(status().isBadRequest)
+        }
         pedir(get("/contrato-venda-futura?filtros=outro")).andExpect(status().isBadRequest)
     }
 
@@ -69,6 +75,20 @@ class ListaContratosHttpTest {
             pedir(it).andExpect(status().isServiceUnavailable)
                 .andExpect(jsonPath("$.mensagem").value("Não foi possível consultar os contratos agora. Tente novamente em instantes."))
         }
+    }
+
+    @Test
+    fun `resumo de um contrato, sem contrato e com o sap-odbc fora do ar`() {
+        val admin = User("1", "Fulano", UserOriginEnum.EmployeesInfo, "a", "", "", listOf(2), listOf("admin"))
+        fun resumo(id: Int) = mvc.perform(get("/contrato-venda-futura/$id?resumo=1").principal(admin))
+        val v = "10".toBigDecimal()
+        whenever(lista.resumo(658)).thenReturn(ResumoContrato(658, SituacaoResumo.CANCELADO, v, v, v, null, null, v, v, null, null, null))
+        resumo(658).andExpect(status().isOk).andExpect(content().json("""{"contrato":658,"situacao":"CANCELADO","total":10,"frete":10,"entregue":10,
+            "aEntregar":null,"freteAEntregar":null,"adiantamentos":10,"recebido":10,"diferenca":null,"entregueSemCobertura":null,"diferencaDasNotas":null}""",
+            JsonCompareMode.STRICT))
+        resumo(9).andExpect(status().isNotFound)
+        whenever(lista.resumo(7)).thenThrow(OdbcException("indisponivel", "tecnico", "detalhe tecnico"))
+        resumo(7).andExpect(status().isServiceUnavailable)
     }
 
     @Test

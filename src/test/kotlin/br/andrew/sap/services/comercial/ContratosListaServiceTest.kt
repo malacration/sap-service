@@ -80,6 +80,57 @@ class ContratosListaServiceTest {
 
     private fun ve(todos: Int, vendedor: Int, vararg filiais: Int) = Triple<Any?, Any?, Any?>(todos, vendedor, filiais.toList().ifEmpty { listOf(-2) })
 
+    private val valores = mapOf<String, Any?>("TotalContrato" to "120.504", "Diferenca" to "20.504", "Adiantamentos" to "100", "Recebido" to "30",
+        "FreteAEntregar" to "5", "U_valorFrete" to "20", "Entregue" to "40.25", "AEntregar" to "75.25")
+
+    private fun resumo(vararg mudar: Pair<String, Any?>): ResumoContrato {
+        linhas = listOf(linha(7) + valores + mudar)
+        return service.resumo(7)!!
+    }
+
+    @Test fun `resumo le o contrato pela consulta da lista, sem recorte, em qualquer status e com nenhum filtro ligado`() {
+        resumo()
+        val c = consultas.single()
+        assertEquals(mapOf("todos" to 1, "idContrato" to 7, "status" to listOf("todos"), "filial" to -1, "cliente" to "-1", "vendedorFiltro" to -2,
+            "soProblemas" to 0, "soDesbalanceados" to 0, "soPendentes" to 0, "soVencidos" to 0, "aposContrato" to 0), c.params.filterKeys {
+            it !in setOf("vendedor", "filiais", "hoje", "apropriacao", "problemas", "aposData") })
+        linhas = emptyList()
+        assertNull(service.resumo(7))
+        // -1 na consulta e "sem filtro": traria o contrato de outro
+        assertThrows<IllegalArgumentException> { service.resumo(-1) }
+        assertThrows<IllegalStateException> { linhas = listOf(linha(8) + valores); service.resumo(7) }
+    }
+
+    @Test fun `resumo diz se falta ou sobra adiantamento pelo sinal e pela regra da lista`() {
+        fun de(vararg mudar: Pair<String, Any?>) = resumo(*mudar).let { it.situacao to it.diferenca?.toPlainString() }
+        assertEquals(SituacaoResumo.FALTAM to "20.50", de())
+        assertEquals(SituacaoResumo.SOBRAM to "20.50", de("Diferenca" to "-20.504"))
+        assertEquals(SituacaoResumo.BALANCEADO to "0.00", de("Diferenca" to "0.10", "Desbalanceado" to 0))
+        assertEquals(SituacaoResumo.CANCELADO to null, de("U_status" to "cancelado", "Desbalanceado" to 0, "AEntregar" to null, "FreteAEntregar" to null))
+    }
+
+    @Test fun `resumo separa o frete a entregar e explica a conta que nao fecha`() {
+        resumo().let {
+            assertEquals(listOf("120.50", "20.00", "40.25", "75.25", "5.00", "100.00", "30.00"),
+                listOf(it.total, it.frete, it.entregue, it.aEntregar, it.freteAEntregar, it.adiantamentos, it.recebido).map { v -> v?.toPlainString() })
+            // 120,504 - 40,25 - 75,25 - 5 = 0,004: dentro da folga
+            assertEquals(listOf("0.00", "0.00"), listOf(it.diferencaDasNotas, it.entregueSemCobertura).map { v -> v?.toPlainString() })
+        }
+        assertEquals("30.25", resumo("Entregue" to "10").diferencaDasNotas?.toPlainString())
+        assertEquals("-9.75", resumo("Entregue" to "50").diferencaDasNotas?.toPlainString())
+        assertEquals("0.00", resumo("Entregue" to "100.10").entregueSemCobertura?.toPlainString())
+        assertEquals("0.11", resumo("Entregue" to "100.11").entregueSemCobertura?.toPlainString())
+        resumo("U_status" to "cancelado", "Desbalanceado" to 0, "AEntregar" to null, "FreteAEntregar" to null, "Entregue" to "500").let {
+            assertEquals(listOf(null, null, null, null), listOf(it.aEntregar, it.freteAEntregar, it.diferencaDasNotas, it.entregueSemCobertura))
+        }
+    }
+
+    @Test fun `valor que nao veio e erro, nunca zero`() {
+        listOf("TotalContrato", "Diferenca", "Adiantamentos", "Recebido", "Entregue").forEach { campo ->
+            assertThrows<IllegalArgumentException>(campo) { resumo(campo to null) }
+        }
+    }
+
     @Test fun `admin ve todas e o vendedor so os proprios, sem filial`() {
         listOf(arrayOf("admin"), arrayOf("admin", "vendedor_admin")).forEach {
             assertEquals(1, emTudo(usuario(*it, id = "99", origem = UserOriginEnum.EmployeesInfo, filiais = listOf(4))).first)
@@ -120,11 +171,11 @@ class ContratosListaServiceTest {
     }
 
     @Test fun `os filtros vao por parametro e o vendedor filtrado nao troca a carteira`() {
-        service.primeiraPagina(usuario("vendedor"), FiltrosContratos(Status.entregue, filial = 4, cliente = "x' OR 1=1", vendedor = -1,
+        service.primeiraPagina(usuario("vendedor"), FiltrosContratos(setOf(Status.entregue, Status.aberto), filial = 4, cliente = "x' OR 1=1", vendedor = -1,
             situacoes = setOf(FiltroContrato.tituloVencido)))
         val c = consultas.single()
         assertFalse("x' OR" in c.sql)
-        assertEquals(mapOf("todos" to 0, "vendedor" to 60, "filiais" to listOf(-2), "status" to "entregue", "filial" to 4, "idContrato" to -1,
+        assertEquals(mapOf("todos" to 0, "vendedor" to 60, "filiais" to listOf(-2), "status" to listOf("aberto", "entregue"), "filial" to 4, "idContrato" to -1,
             "cliente" to "x' OR 1=1", "vendedorFiltro" to -1, "soVencidos" to 1, "soPendentes" to 0, "soDesbalanceados" to 0, "soProblemas" to 0,
             "problemas" to listOf(-2), "hoje" to CarimboPortal.hoje().toString(), "apropriacao" to "APROP", "aposContrato" to 0,
             "aposData" to "1900-01-01"), c.params)
@@ -137,8 +188,8 @@ class ContratosListaServiceTest {
     }
 
     @Test fun `numero do contrato ignora o status, mas nao o recorte`() {
-        service.primeiraPagina(usuario("vendedor"), FiltrosContratos(Status.aberto, idContrato = 658))
-        consultas.single().params.let { assertEquals("todos", it["status"]); assertEquals(658, it["idContrato"]); assertEquals(60, it["vendedor"]) }
+        service.primeiraPagina(usuario("vendedor"), FiltrosContratos(setOf(Status.aberto), idContrato = 658))
+        consultas.single().params.let { assertEquals(listOf("todos"), it["status"]); assertEquals(658, it["idContrato"]); assertEquals(60, it["vendedor"]) }
     }
 
     @Test fun `a linha leva valores, sinais e problemas, e o a vista tem nome`() {
@@ -169,6 +220,22 @@ class ContratosListaServiceTest {
         consultas.clear()
         service.proximaPagina(usuario("admin"), p.nextLink)
         assertEquals(primeira + mapOf("aposContrato" to 21, "aposData" to "2026-12-10"), consultas.single().params)
+    }
+
+    @Test fun `varios status seguem para a pagina seguinte, e o recorte de cada papel e o mesmo com um, dois ou todos`() {
+        linhas = (40 downTo 20).map { linha(it, 33) }
+        val pedidos = mapOf(setOf(Status.aberto) to listOf("aberto"), setOf(Status.cancelado, Status.aberto) to listOf("aberto", "cancelado"),
+            Status.entries.toSet() to listOf("aberto", "entregue", "concluido", "cancelado"), null to listOf("todos"))
+        listOf("admin", "vendedor", "vendedor_admin", "vendedor_viewer", "vf_adiantamento", "vf_devolucao_entrega", "cobranca").forEach { papel ->
+            val u = usuario(papel, origem = UserOriginEnum.EmployeesInfo, filiais = listOf(4))
+            val recortes = pedidos.map { (status, esperado) ->
+                recorte {
+                    service.proximaPagina(u, service.primeiraPagina(u, FiltrosContratos(status)).nextLink)
+                    assertEquals(listOf(esperado, esperado), consultas.map { it.params["status"] }, papel)
+                }
+            }
+            assertEquals(1, recortes.toSet().size, papel)
+        }
     }
 
     @Test fun `com o filtro de problemas procura em todos os visiveis e sem nenhum nem consulta a pagina`() {
@@ -240,7 +307,7 @@ class ContratosListaServiceTest {
         assertEquals(listOf<VendedorDaLista>(), service.vendedores(usuario("vendedor")))
         verifyNoInteractions(odbc)
         assertEquals(listOf(VendedorDaLista(5, "Vendedor 5")), service.vendedores(usuario("vendedor_admin")))
-        consultas.single().params.let { assertEquals(listOf(2), it["filiais"]); assertEquals(0, it["todos"]); assertEquals("todos", it["status"]) }
+        consultas.single().params.let { assertEquals(listOf(2), it["filiais"]); assertEquals(0, it["todos"]); assertEquals(listOf("todos"), it["status"]) }
     }
 
     @Test fun `link de outra consulta, com campo a mais, repetido ou invalido e recusado sem consultar`() {
@@ -248,7 +315,8 @@ class ContratosListaServiceTest {
         service.proximaPagina(usuario("vendedor"), bom)
         consultas.clear()
         listOf("", "x", "%zz", "../v2/Users", "SQLQueries('contratos-vendafutura-v2.sql')/List?status='aberto'&\$skip=20", "$bom&todos=1", "$bom&vendedor=1",
-            bom.replace("filial=-1&", ""), bom.replace("status=aberto", "status=outro"), bom.replace("filtros=", "filtros=outro"),
+            bom.replace("filial=-1&", ""), bom.replace("status=aberto", "status=outro"),
+            bom.replace("status=aberto", "status=aberto%2Coutro"), bom.replace("status=aberto", "status=todos%2Caberto"), bom.replace("status=aberto", "status="), bom.replace("filtros=", "filtros=outro"),
             bom.replace("vendedor=", "vendedor=x"), bom.replace("_21", "_0"), bom.replace("_21", ""), bom.replace("2026-12-10", "ontem"),
             bom.replace("cliente=-1", "cliente=%zz")).forEach {
             assertThrows<PedidoRecusadoException>(it) { service.proximaPagina(usuario("vendedor"), it) }

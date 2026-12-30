@@ -8,6 +8,11 @@
 --   de 2026-12-30).
 --   Desbalanceado = |total com frete - adiantamentos| > 0,10. Cada adiantamento conta como em
 --               AdiantamentoContrato.valorConsiderado (devolvido: so o que foi pago; credito de devolucao: nada).
+--   Diferenca = o mesmo total menos os adiantamentos: positiva falta adiantamento, negativa sobra. Recebido = quanto do que esta em
+--               Adiantamentos ja foi pago (fechado no SAP conta inteiro, mesmo sem recebimento: AdiantamentoContrato.disponivel).
+--   FreteAEntregar = frete do contrato menos o ja cobrado nas notas (FreteResidualContrato: vale o negociado, e a devolucao abate).
+--               Sem quantidade pendente, ou com o frete todo cobrado, as proximas notas nao levam frete: zero.
+--               As colunas desta linha e da anterior, com TotalContrato, so aparecem no resumo do detalhe (ContratosListaService.resumo).
 --   Vencido   = adiantamento valido (nem cancelado nem devolvido) com saldo em aberto e vencimento antes de :hoje.
 -- :apos* = ultima linha da pagina anterior (0 = primeira): contrato criado entre uma pagina e outra nao repete nem esconde linha.
 -- "Total" = todos os contratos do filtro, nao so os desta pagina.
@@ -57,20 +62,24 @@ WITH alvo AS (
     LEFT JOIN entregue e ON e."Contrato" = c."Contrato" AND e."Item" = c."Item"
     GROUP BY c."Contrato"
 ), documentos AS (
-    SELECT n."U_venda_futura" AS "Contrato", n."DocTotal" AS "Valor"
+    SELECT n."U_venda_futura" AS "Contrato", n."DocTotal" AS "Valor",
+           (SELECT SUM(CASE WHEN g."U_frete_negociado" > 0 THEN g."U_frete_negociado" ELSE g."LineTotal" END)
+            FROM "INV3" g WHERE g."DocEntry" = n."DocEntry" AND g."ExpnsCode" = 1) AS "Frete"
     FROM "OINV" n
     INNER JOIN alvo x ON x."DocEntry" = n."U_venda_futura"
     WHERE n."CANCELED" = 'N' AND n."U_entrega_vf" = '1'
       AND NOT EXISTS (SELECT 1 FROM "INV1" a WHERE a."DocEntry" = n."DocEntry" AND a."BaseType" = 203)
     UNION ALL
-    SELECT n."U_venda_futura", 0 - n."DocTotal"
+    SELECT n."U_venda_futura", 0 - n."DocTotal",
+           (SELECT 0 - SUM(CASE WHEN g."U_frete_negociado" > 0 THEN g."U_frete_negociado" ELSE g."LineTotal" END)
+            FROM "RIN3" g WHERE g."DocEntry" = n."DocEntry" AND g."ExpnsCode" = 1)
     FROM "ORIN" n
     INNER JOIN alvo x ON x."DocEntry" = n."U_venda_futura"
     WHERE n."CANCELED" = 'N'
       AND (n."DpmAmntSC" = 0 OR NOT EXISTS (SELECT 1 FROM "RIN1" a WHERE a."DocEntry" = n."DocEntry" AND a."ItemCode" = :apropriacao))
       AND NOT EXISTS (SELECT 1 FROM "RIN1" a WHERE a."DocEntry" = n."DocEntry" AND a."BaseType" = 203)
 ), valor_entregue AS (
-    SELECT d."Contrato", SUM(d."Valor") AS "Valor" FROM documentos d GROUP BY d."Contrato"
+    SELECT d."Contrato", SUM(d."Valor") AS "Valor", SUM(IFNULL(d."Frete", 0)) AS "Frete" FROM documentos d GROUP BY d."Contrato"
 ), devolvido AS (
     SELECT DISTINCT l."BaseEntry" AS "Adiantamento"
     FROM "RIN1" l
@@ -88,6 +97,8 @@ WITH alvo AS (
     SELECT d."U_venda_futura" AS "Contrato",
            SUM(CASE WHEN c."DocEntry" IS NOT NULL THEN 0 WHEN r."Adiantamento" IS NOT NULL THEN IFNULL(p."Valor", 0)
                ELSE d."DocTotal" END) AS "Considerado",
+           SUM(CASE WHEN c."DocEntry" IS NOT NULL THEN 0 WHEN r."Adiantamento" IS NULL AND d."DocStatus" = 'C' THEN d."DocTotal"
+               ELSE IFNULL(p."Valor", 0) END) AS "Recebido",
            MAX(CASE WHEN r."Adiantamento" IS NULL AND d."DocStatus" = 'O' AND d."DocTotal" > IFNULL(d."PaidToDate", 0)
                AND d."DocDueDate" < :hoje THEN 1 ELSE 0 END) AS "Vencido"
     FROM "ODPI" d
@@ -103,7 +114,13 @@ WITH alvo AS (
            CASE WHEN a."Status" <> 'cancelado' THEN s."Pendente" ELSE 0 END AS "Pendente",
            CASE WHEN a."Status" <> 'cancelado' THEN IFNULL(t."Vencido", 0) ELSE 0 END AS "Vencido",
            CASE WHEN a."Status" <> 'cancelado'
-               AND ABS(ROUND(s."Produtos" + IFNULL(a."Frete", 0), 2) - IFNULL(t."Considerado", 0)) > 0.10 THEN 1 ELSE 0 END AS "Desbalanceado"
+               AND ABS(ROUND(s."Produtos" + IFNULL(a."Frete", 0), 2) - IFNULL(t."Considerado", 0)) > 0.10 THEN 1 ELSE 0 END AS "Desbalanceado",
+           ROUND(s."Produtos" + IFNULL(a."Frete", 0), 2) AS "TotalContrato",
+           ROUND(s."Produtos" + IFNULL(a."Frete", 0), 2) - IFNULL(t."Considerado", 0) AS "Diferenca",
+           IFNULL(t."Considerado", 0) AS "Adiantamentos", IFNULL(t."Recebido", 0) AS "Recebido",
+           CASE WHEN a."Status" = 'cancelado' THEN NULL
+               WHEN s."Pendente" = 1 AND IFNULL(a."Frete", 0) > IFNULL(v."Frete", 0) THEN a."Frete" - IFNULL(v."Frete", 0)
+               ELSE 0 END AS "FreteAEntregar"
     FROM alvo a
     INNER JOIN saldo s ON s."Contrato" = a."DocEntry"
     LEFT JOIN valor_entregue v ON v."Contrato" = a."DocEntry"
@@ -119,6 +136,7 @@ SELECT c."DocEntry", c."DocNum", c."Series", c."U_orderDocEntry", c."U_cardCode"
        c."U_dataCriacao", g."PymntGroup" AS "CondicaoPagamentoNome", v."SlpName" AS "SalesEmployeeName",
        p."DocNum" AS "OrderDocNum", b."BPLName" AS "Bplname",
        f."Entregue", ROUND(f."AEntregar", 2) AS "AEntregar", f."Desbalanceado", f."Vencido",
+       f."TotalContrato", f."Diferenca", f."Adiantamentos", f."Recebido", ROUND(f."FreteAEntregar", 2) AS "FreteAEntregar",
        (SELECT COUNT(*) FROM filtrado) AS "Total"
 FROM filtrado f
 INNER JOIN "@AR_CONTRATO_FUTURO" c ON c."DocEntry" = f."DocEntry"

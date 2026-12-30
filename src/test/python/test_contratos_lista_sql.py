@@ -32,9 +32,10 @@ TABELAS = {
     'RIN1': 'DocEntry, ItemCode, Quantity, BaseType, BaseEntry',
     'ITR1': 'ReconNum, TransId', 'OITR': 'ReconNum, Canceled',
     'ODPI': 'DocEntry, U_venda_futura, CANCELED, DocStatus, DocTotal, PaidToDate, DocDueDate, U_TX_DocEntryRef, U_TX_DocTypeRef',
+    'INV3': 'DocEntry, ExpnsCode, LineTotal, U_frete_negociado', 'RIN3': 'DocEntry, ExpnsCode, LineTotal, U_frete_negociado',
     'RCT2': 'DocEntry, DocNum, InvType, SumApplied', 'ORCT': 'DocEntry, Canceled',
 }
-TODOS = dict(todos=1, vendedor=-2, filiais=[-2], idContrato=-1, filial=-1, cliente='-1', vendedorFiltro=-2, status='todos')
+TODOS = dict(todos=1, vendedor=-2, filiais=[-2], idContrato=-1, filial=-1, cliente='-1', vendedorFiltro=-2, status=['todos'])
 PAGINA = dict(hoje='2026-12-30', apropriacao='APROP', soProblemas=0, problemas=[-2], soDesbalanceados=0, soPendentes=0, soVencidos=0,
               aposContrato=0, aposData='1900-01-01')
 
@@ -150,12 +151,26 @@ class QuemVeOQueTest(unittest.TestCase):
                 self.PAPEIS, ('aberto', 'entregue', 'concluido', 'cancelado', 'todos'), (-1, 2), ('-1', 'C1')):
             with self.subTest(papel=papel, status=status, filial=filial, cliente=cliente):
                 esperado = self.antiga(papel, status, filial=filial, cliente=cliente)
-                filtros = dict(self.acesso(papel), status=status, filial=filial, cliente=cliente)
+                filtros = dict(self.acesso(papel), status=[status], filial=filial, cliente=cliente)
                 self.assertEqual(esperado, self.b.todas(**filtros))
                 self.assertEqual(sorted(esperado), sorted(linha['DocEntry'] for linha in self.b.ler(IDS, {**TODOS, **filtros})))
                 self.assertEqual({len(esperado)} if esperado else set(), {linha['Total'] for linha in self.b.pagina(**filtros)})
         self.assertEqual(120, len(self.antiga('admin', 'todos')))
         self.assertEqual([], self.antiga('sem carteira nem filial', 'todos'))
+
+    def test_varios_status_somam_os_de_cada_um_e_nunca_alargam_o_que_o_papel_ve(self):
+        nomes = ('aberto', 'entregue', 'concluido', 'cancelado')
+        for papel, quantos in itertools.product(self.PAPEIS, range(1, 5)):
+            pode = self.antiga(papel, 'todos')
+            for status in itertools.combinations(nomes, quantos):
+                with self.subTest(papel=papel, status=status):
+                    filtros = dict(self.acesso(papel), status=list(status))
+                    de_cada = set().union(*(self.antiga(papel, um) for um in status))
+                    visto = self.b.todas(**filtros)
+                    self.assertEqual([id for id in pode if id in de_cada], visto)
+                    self.assertEqual(sorted(visto), sorted(linha['DocEntry'] for linha in self.b.ler(IDS, {**TODOS, **filtros})))
+                    self.assertEqual({len(visto)} if visto else set(), {linha['Total'] for linha in self.b.pagina(**filtros)})
+            self.assertEqual(pode, self.b.todas(**self.acesso(papel), status=list(nomes)))
 
     def test_busca_por_numero_nao_abre_contrato_alheio(self):
         for papel, id in itertools.product(self.PAPEIS, range(1, 36)):
@@ -277,7 +292,7 @@ class ValoresESinaisTest(unittest.TestCase):
         self.assertEqual((0, 0), (linha['Desbalanceado'], linha['Vencido']))
         for filtro in ('soDesbalanceados', 'soPendentes', 'soVencidos'):
             with self.subTest(filtro=filtro):
-                self.assertEqual([], self.ids(status='cancelado', **{filtro: 1}))
+                self.assertEqual([], self.ids(status=['cancelado'], **{filtro: 1}))
                 self.assertIn(3, self.ids(**{filtro: 1}))
                 self.assertNotIn(2, self.ids(**{filtro: 1}))
 
@@ -305,6 +320,85 @@ class ValoresESinaisTest(unittest.TestCase):
         self.assertEqual([2, 1], self.ids(soDesbalanceados=1))
         self.assertEqual([1], self.ids(soDesbalanceados=1, soVencidos=1, soPendentes=1))
         self.assertEqual([2], self.ids(soDesbalanceados=1, soProblemas=1, problemas=[2]))
+
+
+class ResumoTest(unittest.TestCase):
+    """As colunas do resumo do contrato aberto (ContratosListaService.resumo): a mesma linha da lista."""
+    def setUp(self):
+        self.b = Banco()
+        self.b.contrato(1, frete=20.0, itens=(('A', 10.0, 5.0), ('B', 4.0, 25.0)))
+
+    def valores(self, *campos, id=1):
+        linha = self.b.linha(id)
+        return tuple(round(v, 2) if isinstance(v, float) else v for v in (linha[c] for c in campos))
+
+    def frete(self, tabela, documento, valor, negociado=None, codigo=1):
+        self.b.por(tabela, DocEntry=documento, ExpnsCode=codigo, LineTotal=valor, U_frete_negociado=negociado)
+
+    def test_falta_sobra_e_folga(self):
+        self.assertEqual((170.0, 170.0, 0, 1), self.valores('TotalContrato', 'Diferenca', 'Adiantamentos', 'Desbalanceado'))
+        self.b.titulo(30, 1, 169.90)
+        self.assertEqual((0.1, 169.9, 0), self.valores('Diferenca', 'Adiantamentos', 'Desbalanceado'))
+        self.b.titulo(31, 1, 50.10)
+        self.assertEqual((-50.0, 220.0, 1), self.valores('Diferenca', 'Adiantamentos', 'Desbalanceado'))
+
+    def test_recebido_e_so_do_que_conta_em_adiantamentos(self):
+        self.b.titulo(30, 1, 100.0, pago=70.0)
+        self.assertEqual((100.0, 70.0), self.valores('Adiantamentos', 'Recebido'))
+        # devolvido: conta o que foi pago; cancelado e credito de devolucao: nada
+        self.b.devolucao(20, 1, 100.0, 1.0, item='X', base=(203, 30))
+        self.assertEqual((70.0, 70.0), self.valores('Adiantamentos', 'Recebido'))
+        self.b.devolucao(21, 1, 0.0, 0.0, item='X')
+        self.b.titulo(31, 1, 500.0, pago=500.0, ref=21)
+        self.b.titulo(32, 1, 40.0, cancelado='Y', status='C')
+        self.assertEqual((70.0, 70.0), self.valores('Adiantamentos', 'Recebido'))
+        # fechado por conciliacao, sem recebimento, esta pago
+        self.b.titulo(33, 1, 30.0, status='C')
+        self.assertEqual((100.0, 100.0), self.valores('Adiantamentos', 'Recebido'))
+
+    def test_frete_a_entregar_e_o_do_contrato_menos_o_ja_cobrado(self):
+        self.assertEqual((20.0,), self.valores('FreteAEntregar'))
+        self.b.nota(10, 1, 28.0, 4.0)
+        self.frete('INV3', 10, 8.0)
+        self.frete('INV3', 10, 99.0, codigo=5)
+        self.assertEqual((28.0, 130.0, 12.0, 170.0), self.valores('Entregue', 'AEntregar', 'FreteAEntregar', 'TotalContrato'))
+        self.b.devolucao(20, 1, 7.0, 1.0, base=(13, 10))
+        self.frete('RIN3', 20, 2.0)
+        self.assertEqual((21.0, 135.0, 14.0), self.valores('Entregue', 'AEntregar', 'FreteAEntregar'))
+
+    def test_frete_com_icms_desonerado_vale_o_negociado(self):
+        self.b.nota(10, 1, 28.0, 4.0)
+        self.frete('INV3', 10, 9.88, negociado=8.0)
+        self.assertEqual((12.0,), self.valores('FreteAEntregar'))
+
+    def test_frete_de_documento_que_nao_e_entrega_nao_conta(self):
+        self.b.nota(10, 1, 28.0, 4.0, cancelada='Y')
+        self.b.nota(11, 1, 28.0, 4.0, entrega='0')
+        self.b.devolucao(20, 1, 50.0, 1.0, base=(203, 9))
+        for tabela, documento in (('INV3', 10), ('INV3', 11), ('RIN3', 20)):
+            self.frete(tabela, documento, 8.0)
+        self.assertEqual((20.0,), self.valores('FreteAEntregar'))
+
+    def test_sem_nada_a_entregar_ou_com_frete_a_mais_nao_ha_frete_a_entregar(self):
+        self.b.nota(10, 1, 50.0, 10.0)
+        self.frete('INV3', 10, 25.0)
+        self.assertEqual((100.0, 0), self.valores('AEntregar', 'FreteAEntregar'))
+        self.b.contrato(2, frete=20.0)
+        self.b.nota(11, 2, 50.0, 10.0)
+        self.assertEqual((0, 0), self.valores('AEntregar', 'FreteAEntregar', id=2))
+
+    def test_cancelado_nao_tem_o_que_entregar_nem_desbalanceia(self):
+        self.b.contrato(2, status='cancelado', frete=20.0)
+        self.assertEqual((None, None, 0), self.valores('AEntregar', 'FreteAEntregar', 'Desbalanceado', id=2))
+
+    def test_um_contrato_so_da_a_mesma_linha_da_lista(self):
+        for id in range(2, 6):
+            self.b.contrato(id, frete=id * 3.0)
+            self.b.nota(id * 10, id, 12.0, 2.0)
+            self.frete('INV3', id * 10, 2.0)
+            self.b.titulo(id, id, 40.0, pago=15.0)
+        for linha in self.b.pagina():
+            self.assertEqual({**linha, 'Total': 1}, self.b.linha(linha['DocEntry']))
 
 
 class PaginasTest(unittest.TestCase):

@@ -23,7 +23,6 @@ import br.andrew.sap.services.rastreio.HistoricoContratoService
 import br.andrew.sap.services.rastreio.EventoContratoDto
 import br.andrew.sap.model.self.vendafutura.Item
 import br.andrew.sap.model.self.vendafutura.PedidoTroca
-import br.andrew.sap.model.self.vendafutura.Status
 import br.andrew.sap.model.self.vendafutura.VincularDevolucao
 import br.andrew.sap.model.sap.comercial.InternalReconciliationsBuilder
 import br.andrew.sap.services.comercial.SaldoItemContrato
@@ -41,6 +40,7 @@ import br.andrew.sap.services.comercial.ContratosListaService
 import br.andrew.sap.services.comercial.FiltroContrato
 import br.andrew.sap.services.comercial.FiltrosContratos
 import br.andrew.sap.services.comercial.PaginaContratos
+import br.andrew.sap.services.comercial.ResumoContrato
 import br.andrew.sap.services.comercial.VendedorDaLista
 import br.andrew.sap.services.odbc.OdbcException
 import br.andrew.sap.services.comercial.EmissaoAdiantamentoVendaFuturaService
@@ -119,7 +119,7 @@ class ContratoVendaFuturaController(
     @Autowired lateinit var classificacaoAdiantamentos: br.andrew.sap.services.comercial.AdiantamentoContratoService
     @Autowired lateinit var statusContrato: br.andrew.sap.services.comercial.StatusContratoVendaFuturaService
 
-    /** [status] "todos" = qualquer situacao; [filtros] = [FiltroContrato] que o contrato precisa atender, todos juntos. */
+    /** [status] um ou varios separados por virgula, ou "todos" = qualquer situacao; [filtros] = [FiltroContrato] que o contrato precisa atender, todos juntos. */
     @GetMapping("")
     fun get(
         auth : Authentication,
@@ -132,10 +132,11 @@ class ContratoVendaFuturaController(
             ): ResponseEntity<PaginaContratos> {
         if(auth !is User)
             return ResponseEntity.noContent().build()
-        val situacao = if (status == ContratosListaService.TODOS) null else Status.entries.firstOrNull { it.name == status }
-            ?: throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Status inválido: $status")
+        val situacao = try { ContratosListaService.statusPedidos(status) } catch (e: IllegalArgumentException) {
+            throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Status inválido: $status")
+        }
         val pedido = FiltrosContratos(situacao, idContrato, filial, cliente, vendedor, filtros)
-        return ResponseEntity.ok(leituras.lista(auth, listOf(status, idContrato, filial, cliente, vendedor, filtros.sorted())) {
+        return ResponseEntity.ok(leituras.lista(auth, listOf(situacao?.sorted(), idContrato, filial, cliente, vendedor, filtros.sorted())) {
             naLista { lista.primeiraPagina(auth, pedido) }
         })
     }
@@ -202,6 +203,18 @@ class ContratoVendaFuturaController(
         if (itens.isEmpty())
             throw ResponseStatusException(HttpStatus.NOT_FOUND, "O contrato $id não foi encontrado ou não tem itens.")
         return ResponseEntity.ok(itens)
+    }
+
+    /**
+     * Total, entregue, a entregar e adiantamentos, pela consulta da lista. E o GET /{id} com ?resumo=1, e nao outra rota, para valer
+     * exatamente o acesso de abrir o contrato: o vendedor_viewer tem as rotas uma a uma no rules.yml.
+     */
+    @GetMapping("/{id}", params = ["resumo"])
+    fun resumo(@PathVariable id : Int, auth : Authentication): ResponseEntity<ResumoContrato> {
+        if(auth !is User)
+            return ResponseEntity.noContent().build()
+        return ResponseEntity.ok(leituras.contrato("resumo", id, autorizar = { leitura.exigir(id, auth) }) { naLista { lista.resumo(id) } }
+            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "O contrato $id não foi encontrado ou não tem itens."))
     }
 
     @PostMapping("/nextlink")

@@ -23,7 +23,7 @@ enum class FiltroContrato { desbalanceado, entregaPendente, tituloVencido, probl
 
 /** O que a tela pediu. -1 = sem filtro, como a tela sempre mandou; [status] nulo = todos; [vendedor] nulo = todos (-1 e um "vendedor" do SAP). */
 data class FiltrosContratos(
-    val status: Status? = Status.aberto, val idContrato: Int = -1, val filial: Int = -1, val cliente: String = "-1",
+    val status: Set<Status>? = setOf(Status.aberto), val idContrato: Int = -1, val filial: Int = -1, val cliente: String = "-1",
     val vendedor: Int? = null, val situacoes: Set<FiltroContrato> = emptySet(),
 )
 
@@ -68,7 +68,8 @@ data class VendedorDaLista(val codigo: Int, val nome: String)
  * A lista "Venda Futura", direto do HANA pelo sap-odbc. Quem ve o que: admin tudo; os demais os contratos da propria carteira
  * ([AcessoLeituraDocumentoVenda.vendedorDaCarteira]) e, com papel de filial, os das filiais de leitura do login - o mesmo recorte do
  * detalhe do contrato. Esse recorte vai nos parametros de TODA consulta daqui ([acesso]) e nunca vem da tela nem do link da pagina
- * seguinte; os filtros so estreitam. O SQL dele esta num lugar so: odbc/trecho/contratos-visiveis.sql.
+ * seguinte; os filtros so estreitam. O SQL dele esta num lugar so: odbc/trecho/contratos-visiveis.sql. A unica excecao e [resumo], de um
+ * contrato que o controller ja liberou.
  */
 @Service
 class ContratosListaService(
@@ -96,7 +97,7 @@ class ContratosListaService(
             Posicao(try { LocalDate.parse(apos.substringBefore("_")).toString() } catch (e: Exception) { recusar() }, contrato)
         }
         val filtros = FiltrosContratos(
-            status = valores.getValue("status").let { if (it == TODOS) null else Status.entries.firstOrNull { s -> s.name == it } ?: recusar() },
+            status = try { statusPedidos(valores.getValue("status")) } catch (e: IllegalArgumentException) { recusar() },
             idContrato = inteiro("idContrato"), filial = inteiro("filial"), cliente = valores.getValue("cliente"),
             vendedor = valores.getValue("vendedor").ifEmpty { null }?.let { it.toIntOrNull() ?: recusar() },
             situacoes = valores.getValue("filtros").split(",").filter { it.isNotEmpty() }
@@ -120,18 +121,40 @@ class ContratosListaService(
         val comProblema = if (!soProblemas) null else
             pernasSoltas.problemas(consultar("contratos-lista-ids", base, MAX_LINHAS).map { it.inteiro("DocEntry") }, SEGUNDOS_CONSULTA)
                 .ifEmpty { return PaginaContratos(emptyList(), "", 0) }
-        fun ligado(filtro: FiltroContrato) = if (filtro in filtros.situacoes) 1 else 0
-        val linhas = consultar("contratos-lista", base + mapOf(
-            "hoje" to CarimboPortal.hoje().toString(), "apropriacao" to itemApropriacao,
-            "soProblemas" to if (soProblemas) 1 else 0, "problemas" to (comProblema?.keys?.toList() ?: listOf(NENHUM)),
-            "soDesbalanceados" to ligado(FiltroContrato.desbalanceado), "soPendentes" to ligado(FiltroContrato.entregaPendente),
-            "soVencidos" to ligado(FiltroContrato.tituloVencido),
-            "aposContrato" to (posicao?.contrato ?: 0), "aposData" to (posicao?.data ?: "1900-01-01")), PAGINA + 1)
+        val linhas = linhas(base, filtros.situacoes, comProblema?.keys, posicao)
         val daPagina = linhas.take(PAGINA)
         val problemas = comProblema ?: problemasDaPagina(daPagina.map { it.inteiro("DocEntry") }, inicio)
         val contratos = daPagina.map { contrato(it, problemas) }
         return PaginaContratos(contratos, if (linhas.size > PAGINA) link(filtros, contratos.last()) else "",
             linhas.firstOrNull()?.inteiro("Total") ?: 0)
+    }
+
+    /** [comProblema] nulo = sem o filtro de problemas. */
+    private fun linhas(base: Map<String, Any>, situacoes: Set<FiltroContrato>, comProblema: Set<Int>?, posicao: Posicao?): List<Map<String, Any?>> {
+        fun ligado(filtro: FiltroContrato) = if (filtro in situacoes) 1 else 0
+        return consultar("contratos-lista", base + mapOf(
+            "hoje" to CarimboPortal.hoje().toString(), "apropriacao" to itemApropriacao,
+            "soProblemas" to if (comProblema != null) 1 else 0, "problemas" to (comProblema?.toList() ?: listOf(NENHUM)),
+            "soDesbalanceados" to ligado(FiltroContrato.desbalanceado), "soPendentes" to ligado(FiltroContrato.entregaPendente),
+            "soVencidos" to ligado(FiltroContrato.tituloVencido),
+            "aposContrato" to (posicao?.contrato ?: 0), "aposData" to (posicao?.data ?: "1900-01-01")), PAGINA + 1)
+    }
+
+    /**
+     * Os valores de um contrato, pela mesma consulta da lista: as duas telas nunca discordam. Sem recorte por login: quem chama ja conferiu
+     * o acesso a este contrato (LeituraContratoVendaFutura), e a resposta e igual para todos. Nulo = a lista tambem nao o mostra a ninguem.
+     */
+    fun resumo(contrato: Int): ResumoContrato? {
+        check(itemApropriacao.isNotBlank()) { "Configure venda-futura.adiantamento-item" }
+        require(contrato > 0) { "Contrato inválido: $contrato" }
+        val semRecorte = mapOf("todos" to 1, "vendedor" to NENHUM, "filiais" to listOf(NENHUM))
+        val l = linhas(semRecorte + basicos(FiltrosContratos(idContrato = contrato)), emptySet(), null, null).firstOrNull() ?: return null
+        check(l.inteiro("DocEntry") == contrato) { "Resumo do contrato $contrato: veio o ${l["DocEntry"]}" }
+        // valor que nao veio nunca vira zero no resumo
+        fun valor(campo: String) = requireNotNull(l[campo]) { "Resumo do contrato $contrato sem $campo" }.toString().toBigDecimal()
+        return ResumoContrato.de(contrato, l["U_status"].toString(), valor("TotalContrato"), l.decimal("U_valorFrete"), valor("Entregue"),
+            l["AEntregar"]?.let { valor("AEntregar") }, l["FreteAEntregar"]?.let { valor("FreteAEntregar") }, valor("Adiantamentos"),
+            valor("Recebido"), valor("Diferenca"), l.inteiro("Desbalanceado") == 1)
     }
 
     /**
@@ -165,10 +188,10 @@ class ContratosListaService(
     /** Busca por ID ignora o status: quem digita o numero do contrato nao precisa saber em que situacao ele esta. */
     private fun basicos(f: FiltrosContratos): Map<String, Any> = mapOf(
         "idContrato" to f.idContrato, "filial" to f.filial, "cliente" to f.cliente, "vendedorFiltro" to (f.vendedor ?: NENHUM),
-        "status" to if (f.idContrato != -1) TODOS else f.status?.name ?: TODOS)
+        "status" to if (f.idContrato != -1) listOf(TODOS) else f.status?.sorted()?.map { it.name } ?: listOf(TODOS))
 
     private fun link(f: FiltrosContratos, ultimo: ContratoNaLista) = PREFIXO_LINK + listOf(
-        "status" to (f.status?.name ?: TODOS), "idContrato" to f.idContrato, "filial" to f.filial, "cliente" to f.cliente,
+        "status" to (f.status?.sorted()?.joinToString(",") ?: TODOS), "idContrato" to f.idContrato, "filial" to f.filial, "cliente" to f.cliente,
         "vendedor" to (f.vendedor ?: ""), "filtros" to f.situacoes.sorted().joinToString(","),
         "apos" to "${ultimo.criado}_${ultimo.docEntry}",
     ).joinToString("&") { (nome, valor) -> "$nome=${URLEncoder.encode(valor.toString(), Charsets.UTF_8)}" }
@@ -193,7 +216,10 @@ class ContratosListaService(
         requireNotNull(this[campo]) { "Lista de contratos sem $campo" }.toString().toBigDecimal().intValueExact()
 
     companion object {
-        const val TODOS = "todos"
+        private const val TODOS = "todos"
+        /** "todos" (nulo), um status ou varios separados por virgula. O que nao for status e recusado, nunca ignorado. */
+        fun statusPedidos(texto: String): Set<Status>? =
+            if (texto == TODOS) null else texto.split(",").map { Status.valueOf(it) }.toSet()
         /** Linhas por pagina. A consulta traz uma a mais (LIMIT 21) para saber se ha outra pagina. */
         private const val PAGINA = 20
         private const val MAX_LINHAS = 10_000

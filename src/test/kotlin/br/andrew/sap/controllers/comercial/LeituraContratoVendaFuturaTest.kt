@@ -19,6 +19,7 @@ import br.andrew.sap.services.comercial.BoletoBanco
 import br.andrew.sap.services.comercial.BoletoBancoContratoService
 import br.andrew.sap.services.comercial.CondicaoPagamentoContratoService
 import br.andrew.sap.services.comercial.ContratoVendaFuturaService
+import br.andrew.sap.services.comercial.ContratosListaService
 import br.andrew.sap.services.comercial.SaldoContratoVendaFuturaService
 import br.andrew.sap.services.comercial.SaldoItemContrato
 import br.andrew.sap.services.comercial.StatusContratoVendaFuturaService
@@ -66,10 +67,11 @@ class LeituraContratoVendaFuturaTest {
     private val leitura = LeituraContratoVendaFutura(contratos)
     private val prazo = leiturasDeTeste()
     private val saldo = mock<SaldoContratoVendaFuturaService>()
+    private val lista = mock<ContratosListaService>()
     private val contrato = Contrato(10, "C1", mutableListOf(), 7, "Cliente", 2).also { it.DocEntry = 1 }
     private val controller = ContratoVendaFuturaController(contratos, mock(), mock(), mock(), mock(), mock(), mock(), mock(),
         mock(), mock(), mock(), mock(), 9, mock(), mock(), mock<CondicaoPagamentoContratoService>().also { whenever(it.preencheNome(any())).doReturn(contrato) }, mock()).also {
-        it.leitura = leitura; it.leituras = prazo; it.historico = mock(); it.saldoContrato = saldo
+        it.leitura = leitura; it.leituras = prazo; it.historico = mock(); it.saldoContrato = saldo; it.lista = lista
         it.statusContrato = mock<StatusContratoVendaFuturaService>(); it.devolvidoPorNota = mock()
     }
     private val mvc = MockMvcBuilders.standaloneSetup(controller, NegociacaoContratoController(mock(), prazo, leitura),
@@ -95,7 +97,7 @@ class LeituraContratoVendaFuturaTest {
     private fun ler(rota: String, u: User) = mvc.perform(get(rota).principal(u)).andReturn().response
 
     private val historico = "/contrato-venda-futura/1/historico"
-    private val rotas = listOf("/contrato-venda-futura/1", "/contrato-venda-futura/1/produtos", "/contrato-venda-futura/1/saldo", "/contrato-venda-futura/entregas/1",
+    private val rotas = listOf("/contrato-venda-futura/1", "/contrato-venda-futura/1/produtos", "/contrato-venda-futura/1/saldo", "/contrato-venda-futura/1?resumo=1", "/contrato-venda-futura/entregas/1",
         "/contrato-venda-futura/1/negociacao", "/future-sales/pedidos/1", "/down-payment/contrato-venda-futura/1", "/down-payment/contrato-venda-futura/1?banco=1", historico)
 
     @Test
@@ -118,7 +120,7 @@ class LeituraContratoVendaFuturaTest {
                 assertTrue("Você não tem permissão para ver este contrato." in r.getContentAsString(Charsets.UTF_8), it)
             }
         }
-        verifyNoInteractions(telegram, saldo, boletos)
+        verifyNoInteractions(telegram, saldo, boletos, lista)
     }
 
     @Test
