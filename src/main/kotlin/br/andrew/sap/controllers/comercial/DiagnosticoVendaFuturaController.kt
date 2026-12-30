@@ -42,9 +42,16 @@ class DiagnosticoVendaFuturaController(private val service: DiagnosticoVendaFutu
         return service.devolucoesEntregaPendentes(contrato)
     }
 
+    /** Devolucoes que a rotina automatica nao consegue terminar ha mais de uma hora, com ou sem a nota ja marcada. */
+    @GetMapping("devolucoes-paradas")
+    fun devolucoesParadas(@RequestParam(required = false) contrato: Int?, auth: Authentication): List<Map<String, Any?>> {
+        exigeAdmin(auth)
+        return service.devolucoesParadas(contrato)
+    }
+
     private fun exigeAdmin(auth: Authentication) {
         if (auth !is User || !auth.isAdmin())
-            throw ResponseStatusException(HttpStatus.FORBIDDEN, "Voce nao tem permissao para acessar este recurso.")
+            throw ResponseStatusException(HttpStatus.FORBIDDEN, "Você não tem permissão para acessar este recurso.")
     }
 
     @ExceptionHandler(IllegalArgumentException::class)
@@ -52,5 +59,5 @@ class DiagnosticoVendaFuturaController(private val service: DiagnosticoVendaFutu
 
     @ExceptionHandler(OdbcException::class)
     fun odbc(e: OdbcException) = ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(mapOf("mensagem" to
-        if (e.codigo == "resultado_truncado") "O diagnostico excedeu o limite de linhas; filtre por contrato." else e.message))
+        if (e.codigo == "resultado_truncado") "O diagnóstico excedeu o limite de linhas; filtre por contrato." else e.message))
 }

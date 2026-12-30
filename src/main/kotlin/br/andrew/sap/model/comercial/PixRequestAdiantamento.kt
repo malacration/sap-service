@@ -14,7 +14,7 @@ class PixRequestAdiantamento(
     val idFilial : Int,
     val docEntry : Int? = null,
     val documentTypes : DocumentTypes? = null,
-    val ttlSeconds : Int = 86400
+    val ttlSeconds : Int = TTL_PADRAO_SEGUNDOS
 ) {
     init {
         if ((docEntry == null) != (documentTypes == null)) {
@@ -71,6 +71,7 @@ class PixRequestAdiantamento(
     }
 
     companion object {
+        const val TTL_PADRAO_SEGUNDOS = 86_400
         private var uzziPayEnvrioment: UzziPayEnvrioment? = null
 
         fun setUzziPayEnvrioment(uzziPayEnvrioment: UzziPayEnvrioment) {

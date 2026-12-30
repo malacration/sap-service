@@ -49,7 +49,7 @@ class LancamentoRetornoServiceTest {
         data: LocalDate? = dia,
         divergencia: String? = null,
         situacao: Int? = 15,
-    ) = TituloDescontado(nossoNumero, "1592", "CLI0004105", "CLIENTE", data, LocalDate.of(2026, 10, 2),
+    ) = TituloDescontado(nossoNumero, "1592", "CLI9000013", "CLIENTE", data, LocalDate.of(2026, 10, 2),
         BigDecimal(face), BigDecimal(iof), BigDecimal(juros), divergencia, situacao)
 
     /**
@@ -173,7 +173,7 @@ class LancamentoRetornoServiceTest {
         whenever(bankPlus.buscar(4745)).thenReturn(retorno4745())
         whenever(journal.save(any())).thenAnswer { salvoComo(it.arguments[0], 900) }
 
-        val resultado = service.lancar(4745, "MANUAL", "FRANCISCO")!!
+        val resultado = service.lancar(4745, "MANUAL", "USUARIO1")!!
 
         assertEquals(900, resultado.jdtNum)
         assertFalse(resultado.jaExistia)
@@ -192,7 +192,7 @@ class LancamentoRetornoServiceTest {
     @Test
     fun retornoJaLancadoDevolveOLcmSemGravar() {
         whenever(bankPlus.buscar(4745)).thenReturn(retorno4745(lcm = 1500000))
-        val resultado = service.lancar(4745, "MANUAL", "FRANCISCO")!!
+        val resultado = service.lancar(4745, "MANUAL", "USUARIO1")!!
         assertEquals(1500000, resultado.jdtNum)
         assertTrue(resultado.jaExistia)
         verify(journal, never()).save(any())
@@ -201,7 +201,7 @@ class LancamentoRetornoServiceTest {
     @Test
     fun comErroNaoGravaENaoLancaExcecao() {
         whenever(bankPlus.buscar(4745)).thenReturn(retorno4745(lcmBankPlus = 1493027))
-        val resultado = service.lancar(4745, "MANUAL", "FRANCISCO")!!
+        val resultado = service.lancar(4745, "MANUAL", "USUARIO1")!!
         assertNull(resultado.jdtNum)
         assertFalse(resultado.previa.podeLancar)
         verify(journal, never()).save(any())
@@ -210,7 +210,7 @@ class LancamentoRetornoServiceTest {
     @Test
     fun retornoInexistenteDevolveNull() {
         assertNull(service.previa(1))
-        assertNull(service.lancar(1, "MANUAL", "FRANCISCO"))
+        assertNull(service.lancar(1, "MANUAL", "USUARIO1"))
     }
 
     @Test
@@ -225,7 +225,7 @@ class LancamentoRetornoServiceTest {
         }
         val pool = Executors.newFixedThreadPool(2)
         val largada = CountDownLatch(1)
-        val resultados = (1..2).map { pool.submit<Boolean> { largada.await(); service.lancar(4745, "MANUAL", "FRANCISCO")!!.jaExistia } }
+        val resultados = (1..2).map { pool.submit<Boolean> { largada.await(); service.lancar(4745, "MANUAL", "USUARIO1")!!.jaExistia } }
         largada.countDown()
         val jaExistia = resultados.map { it.get(5, TimeUnit.SECONDS) }
         pool.shutdown()
@@ -255,20 +255,20 @@ class LancamentoRetornoServiceTest {
     fun historicoRegistraLancadoComOValorDoLcm() {
         whenever(bankPlus.buscar(4745)).thenReturn(retorno4745())
         whenever(journal.save(any())).thenAnswer { salvoComo(it.arguments[0], 900) }
-        service.lancar(4745, "MANUAL", "FRANCISCO")
-        verify(historico).registrar("MANUAL", "LANCADO", "FRANCISCO", 4745, 900, BigDecimal("392239.93"))
+        service.lancar(4745, "MANUAL", "USUARIO1")
+        verify(historico).registrar("MANUAL", "LANCADO", "USUARIO1", 4745, 900, BigDecimal("392239.93"))
     }
 
     @Test
     fun falhaNoSapVaiParaOHistoricoESobeAExcecao() {
         whenever(bankPlus.buscar(4745)).thenReturn(retorno4745())
         whenever(journal.save(any())).thenThrow(RuntimeException("Periodo contabil bloqueado"))
-        assertThrows<RuntimeException> { service.lancar(4745, "MANUAL", "FRANCISCO") }
-        verify(historico).registrar("MANUAL", "ERRO", "FRANCISCO", 4745, mensagem = "Periodo contabil bloqueado")
+        assertThrows<RuntimeException> { service.lancar(4745, "MANUAL", "USUARIO1") }
+        verify(historico).registrar("MANUAL", "ERRO", "USUARIO1", 4745, mensagem = "Periodo contabil bloqueado")
     }
 
     private fun automaticoLigadoEm(data: String?, ativo: String = "Y") =
-        whenever(automatico.estado()).thenReturn(LancamentoRetornoAutomatico("AUTOMATICO", "AUTOMATICO", ativo, "FRANCISCO", data))
+        whenever(automatico.estado()).thenReturn(LancamentoRetornoAutomatico("AUTOMATICO", "AUTOMATICO", ativo, "USUARIO1", data))
 
     private fun pendente(retorno: Int, lcm: Int? = null) = RetornoDescontado(retorno, "CBR643.RET", dia, 3, "3515854", 2,
         "Matriz", 2, 0, 0, BigDecimal("368592.05"), BigDecimal("4008.27"), BigDecimal("19639.61"), lcm, null)

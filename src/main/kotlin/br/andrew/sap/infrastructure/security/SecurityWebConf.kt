@@ -99,6 +99,8 @@ class SecurityWebConf(
                         addFilterBefore(SegurancaDesativadaContasPagarFilter(), RoleBasedAuthorizationFilter::class.java)
                 }
                 .authorizeHttpRequests { it
+                    // antes do permitAll de /business-partners/key/**: gerar o link publico de um cliente exige login
+                    .requestMatchers("/business-partners/key/*/create").authenticated()
                     .requestMatchers(
                         "/",
                         "/ws",
@@ -114,7 +116,6 @@ class SecurityWebConf(
                         "/invoice/cardcode/*/payment/**",
                         "/installment/*/paid",
                         "/barter/**",
-                        "/invoice/*/parcela/**",
                         "/logar",
                     ).permitAll()
                     .requestMatchers(HttpMethod.POST,

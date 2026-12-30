@@ -96,7 +96,7 @@ class FreteTrocaTest {
         assertEquals(bd("7.2000"), r.adicionado!!.porUnidade)
         assertEquals(bd("252.00"), r.freteNovo)
         assertTrue(r.erros.isEmpty())
-        assertTrue(r.avisos.single().contains("minimo de entrega"))
+        assertTrue(r.avisos.single().contains("mínimo de entrega"))
     }
 
     @Test
@@ -151,8 +151,8 @@ class FreteTrocaTest {
     @Test
     fun `cadastro de frete faltando vira erro legivel`() {
         val r = FreteTroca.calcular(entrada(frete = "100", qtdAtual = "30", add = "10", rem = "0", saldo = saldo("100", "30"),
-            tabela = { throw Exception("A localidade 36 nao esta vinculada a regiao de frete X") }))
-        assertTrue(r.erros.single().contains("nao esta vinculada"))
+            tabela = { throw Exception("A localidade 36 não está vinculada a regiao de frete X") }))
+        assertTrue(r.erros.single().contains("não está vinculada"))
         assertEquals(bd("100"), r.freteNovo)
     }
 }

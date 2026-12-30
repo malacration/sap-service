@@ -18,5 +18,6 @@ import org.springframework.context.annotation.Profile
 class DevolucaoEntregaConfiguration(fieldService: UserFieldsMDService) {
     init {
         fieldService.findOrCreate(FieldMd("operacao_portal", "Operacao do portal", "OINV", DbType.db_Alpha).also { it.size = 100 })
+        fieldService.findOrCreate(FieldMd("vf_contexto", "Contexto devolucao VF", "OINV", DbType.db_Alpha).also { it.size = 254 })
     }
 }

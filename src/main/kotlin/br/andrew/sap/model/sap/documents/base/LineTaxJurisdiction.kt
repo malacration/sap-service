@@ -10,4 +10,5 @@ class LineTaxJurisdiction {
     var JurisdictionCode : String? = null
     var TaxAmount : Double? = null
     var TaxRate : Double? = null
+    var Unencumbered : String? = null
 }

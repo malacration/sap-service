@@ -5,6 +5,8 @@ import br.andrew.sap.infrastructure.odata.OData
 import br.andrew.sap.model.sap.documents.Invoice
 import br.andrew.sap.model.sap.documents.base.Product
 import br.andrew.sap.services.comercial.EstornoReclassificacaoVendaFuturaService
+import br.andrew.sap.services.comercial.ListaCorrecaoPendencias
+import br.andrew.sap.services.comercial.travaLocal
 import br.andrew.sap.services.documents.CreditNotesService
 import org.junit.jupiter.api.Test
 import org.mockito.kotlin.any
@@ -24,10 +26,11 @@ class EstornoDevolucaoPortalTest {
 
     private val creditNotes = mock<CreditNotesService>()
     private val estorno = mock<EstornoReclassificacaoVendaFuturaService>()
+    private val lista = mock<ListaCorrecaoPendencias>()
     private val schedule = ReclassificacaoEntregaVendaFuturaSchedule(
-        mock(), mock(), mock(), mock(), creditNotes, mock(), mock(), mock(), estorno, mock(),
+        mock(), mock(), mock(), mock(), creditNotes, mock(), mock(), mock(), estorno, mock(), lista,
         listOf(11), "FIN0000002", 79, "2.1.2.001.00004"
-    )
+    ).also { it.trava = travaLocal() }
 
     private fun devolucao(operacao: String?) = Invoice("C1", null, listOf(Product("PAC0000099", "3", "0").also {
         it.BaseType = 13; it.BaseEntry = 273730; it.BaseLine = 0
@@ -59,6 +62,63 @@ class EstornoDevolucaoPortalTest {
         noSap(devolucao(null))
         schedule.estorno()
         verify(creditNotes).update(eq("{ \"U_conciliar_automatico\" : \"0\"}"), eq("326673"))
+    }
+
+    @Test
+    fun `devolucao da lista de correcao fica com a correcao`() {
+        noSap(devolucao(null))
+        org.mockito.kotlin.whenever(lista.contemDevolucao(326673)).doReturn(true)
+        nadaEstornado()
+    }
+
+    @Test
+    fun `contrato da lista de correcao e pulado inteiro, mesmo com devolucao fora dela`() {
+        noSap(devolucao(null))
+        org.mockito.kotlin.whenever(lista.contemContrato(627)).doReturn(true)
+        nadaEstornado()
+    }
+
+    /** Lista real de producao: a devolucao nao existia no levantamento, a nota sim (C6-68004, contrato 392). */
+    @Test
+    fun `devolucao nova de nota da lista nao e estornada, nem com outro contrato`() {
+        val catalogo = br.andrew.sap.services.comercial.correcao.CatalogoCorrecoes("SBOGRUPOROVEMA")
+        val correcao = mock<br.andrew.sap.services.comercial.correcao.CorrecaoPendenciaService>()
+        val lista = br.andrew.sap.services.comercial.correcao.ContratosEmCorrecao(catalogo, correcao, mock())
+        val real = ReclassificacaoEntregaVendaFuturaSchedule(mock(), mock(), mock(), mock(), creditNotes, mock(), mock(), mock(), estorno,
+            mock(), lista, listOf(11), "FIN0000002", 79, "2.1.2.001.00004").also { it.trava = travaLocal() }
+        listOf(392 to 152168, 392 to 999998, 999997 to 152168).forEach { (contrato, nota) ->
+            val nova = devolucao(null).also { it.docEntry = 999999; it.U_venda_futura = contrato; it.DocumentLines.single().BaseEntry = nota }
+            org.junit.jupiter.api.Assertions.assertFalse(catalogo.contemDevolucao(999999))
+            noSap(nova)
+            real.estorno()
+        }
+        verify(estorno, never()).estornar(any(), any(), any())
+        verify(creditNotes, never()).update(any<String>(), any<String>())
+        noSap(devolucao(null).also { it.docEntry = 999999; it.U_venda_futura = 999997; it.DocumentLines.single().BaseEntry = 999998 })
+        real.estorno()
+        verify(creditNotes).update(any<String>(), eq("999999"))
+
+        // terminadas as correcoes do contrato, a devolucao nova volta a ser da rotina
+        org.mockito.kotlin.whenever(correcao.andamento(any())).doAnswer { c ->
+            c.getArgument<List<br.andrew.sap.services.comercial.correcao.CorrecaoPendencia>>(0)
+                .associate { it.id to br.andrew.sap.services.comercial.correcao.AndamentoCorrecao.CONCLUIDA } }
+        lista.agora = { java.time.Instant.now().plusSeconds(3600) }
+        noSap(devolucao(null).also { it.docEntry = 999998; it.U_venda_futura = 392; it.DocumentLines.single().BaseEntry = 152168 })
+        real.estorno()
+        verify(creditNotes).update(any<String>(), eq("999998"))
+    }
+
+    @Test
+    fun `falha ao ler a lista nao estorna nada`() {
+        noSap(devolucao(null))
+        org.mockito.kotlin.whenever(lista.contemContrato(any())).thenThrow(IllegalStateException("lista ilegivel"))
+        nadaEstornado()
+    }
+
+    private fun nadaEstornado() {
+        schedule.estorno()
+        verify(estorno, never()).estornar(any(), any(), any())
+        verify(creditNotes, never()).update(any<String>(), any<String>())
     }
 
     @Test

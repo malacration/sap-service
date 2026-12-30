@@ -1,17 +1,23 @@
 package br.andrew.sap.controllers.handler
 
+import br.andrew.sap.services.uzzipay.UzziPayClient
+import br.andrew.sap.services.uzzipay.UzziPayHttpException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
-import org.springframework.http.HttpHeaders
+import org.junit.jupiter.api.assertThrows
 import org.springframework.http.HttpStatus
-import org.springframework.web.client.HttpClientErrorException
-import java.nio.charset.StandardCharsets
+import org.springframework.http.MediaType
+import org.springframework.http.RequestEntity
+import org.springframework.test.web.client.MockRestServiceServer
+import org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo
+import org.springframework.test.web.client.response.MockRestResponseCreators.withStatus
+import org.springframework.web.client.RestTemplate
 
 class UzziPayErrorCauseTranslatorTest {
 
     @Test
     fun traduzErroDeEmailDaUzzipay() {
-        val body = """
+        assertEquals("E-mail do cliente invalido para gerar Pix na Uzzipay.", causaDaRecusa("""
             {
               "code":"BadRequest",
               "errors":[
@@ -24,43 +30,32 @@ class UzziPayErrorCauseTranslatorTest {
               "traceId":"0HNNHE09LTMH7:00000003",
               "message":"Dados invalidos"
             }
-        """.trimIndent()
-        val cause = HttpClientErrorException.create(
-            HttpStatus.BAD_REQUEST,
-            "Bad Request",
-            HttpHeaders.EMPTY,
-            body.toByteArray(),
-            StandardCharsets.UTF_8
-        )
-        val erro = RuntimeException("Falha de comunicacao com a uzzipay", cause)
-
-        assertEquals(
-            "E-mail do cliente invalido para gerar Pix na Uzzipay.",
-            UzziPayErrorCauseTranslator.causeBy(erro)
-        )
+        """.trimIndent()))
     }
 
     @Test
-    fun retornaMensagemDaUzzipayParaErrosSemTraducao() {
-        val body = """
+    fun retornaMensagemConhecidaDeValorInvalido() {
+        assertEquals("Dados invalidos: Amount must be greater than zero.", causaDaRecusa("""
             {
               "errors":[{"field":"amount","description":"Amount must be greater than zero."}],
               "message":"Dados invalidos"
             }
-        """.trimIndent()
-        val cause = HttpClientErrorException.create(
-            HttpStatus.BAD_REQUEST,
-            "Bad Request",
-            HttpHeaders.EMPTY,
-            body.toByteArray(),
-            StandardCharsets.UTF_8
-        )
-        val erro = RuntimeException("Falha de comunicacao com a uzzipay", cause)
+        """.trimIndent()))
+    }
 
-        assertEquals(
-            "Dados invalidos: Amount must be greater than zero.",
-            UzziPayErrorCauseTranslator.causeBy(erro)
-        )
+    @Test
+    fun naoRepassaTextoDesconhecidoDaUzzipay() {
+        assertEquals(null, causaDaRecusa("""{"errors":[{"field":"x","description":"Bearer token-de-teste"}],"message":"token-de-teste"}"""))
+    }
+
+    private fun causaDaRecusa(body: String): String? {
+        val url = "https://pix.example.invalid/qr"
+        val rest = RestTemplate()
+        MockRestServiceServer.bindTo(rest).build().expect(requestTo(url))
+            .andRespond(withStatus(HttpStatus.BAD_REQUEST).contentType(MediaType.APPLICATION_JSON).body(body))
+        val erro = assertThrows<UzziPayHttpException> {
+            UzziPayClient.exchange(rest, String::class.java) { RequestEntity.get(url).build() }
+        }
+        return UzziPayErrorCauseTranslator.causeBy(erro)
     }
 }
-

@@ -24,8 +24,12 @@ import org.springframework.web.server.ResponseStatusException
 class HistoricoContratoEndpointTest {
     private val contratos = mock<ContratoVendaFuturaService>()
     private val historico = mock<HistoricoContratoService>()
-    private val controller = ContratoVendaFuturaController(contratos, mock(), mock(), mock(), mock(), mock(), mock(), mock(),
-        mock(), mock(), mock(), mock(), mock(), mock(), 9, mock(), mock(), mock(), mock()).also { it.historico = historico }
+    private val controller = ContratoVendaFuturaController(contratos, mock(), mock(), mock(), mock(), mock(),
+        mock(), mock(), mock(), mock(), mock(), mock(), 9, mock(), mock(), mock(), mock()).also {
+            it.historico = historico
+            it.leitura = br.andrew.sap.controllers.comercial.LeituraContratoVendaFutura(contratos)
+            it.leituras = br.andrew.sap.services.comercial.leiturasDeTeste()
+        }
 
     init {
         val contrato = Contrato(1, "C1", mutableListOf(Item("A", "Produto A", 1.0, 1.0, 1.0, 0.0, 0.0, "SC")), 45, "X", 2).also { it.DocEntry = 700 }

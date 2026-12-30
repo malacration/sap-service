@@ -1,10 +1,10 @@
 package br.andrew.sap.services.comercial
+import br.andrew.sap.services.rastreio.CarimboPortal
 import br.andrew.sap.model.comercial.ParcelasAberto
 import br.andrew.sap.services.odbc.OdbcClient
 import br.andrew.sap.services.odbc.SqlResource
 import org.springframework.stereotype.Service
 import java.math.BigDecimal
-import java.time.LocalDate
 
 @Service
 class ParcelasAbertoService(private val odbc: OdbcClient) {
@@ -17,7 +17,7 @@ class ParcelasAbertoService(private val odbc: OdbcClient) {
      * saem de um UNION ALL, que o SQLQueries nao aceita.
      */
     fun getAllBySql(slpCode : Int) : List<ParcelasAberto> {
-        val params = mapOf("slpCode" to slpCode, "data" to LocalDate.now().minusDays(3).toString())
+        val params = mapOf("slpCode" to slpCode, "data" to CarimboPortal.hoje().minusDays(3).toString())
         return odbc.consultar(sql, params, MAX_LINHAS).rows
             .map(::paraParcela)
             .sortedWith(compareBy({ it.DueDate }, { it.CardCode }, { it.Serial }, { it.InstlmntID }))

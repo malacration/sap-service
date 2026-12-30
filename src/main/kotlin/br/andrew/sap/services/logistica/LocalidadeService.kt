@@ -1,11 +1,11 @@
 package br.andrew.sap.services.logistica
 import br.andrew.sap.infrastructure.odata.NextLink
-import br.andrew.sap.infrastructure.odata.Parameter
 import br.andrew.sap.model.authentication.User
 import br.andrew.sap.model.sistema.SapEnvrioment
 import br.andrew.sap.model.sap.cadastro.Localidade
 import br.andrew.sap.model.sap.partner.CpfCnpj
 import br.andrew.sap.services.abstracts.EntitiesService
+import br.andrew.sap.services.abstracts.PaginaBusca
 import br.andrew.sap.services.abstracts.SqlQueriesService
 import org.springframework.stereotype.Service
 import org.springframework.web.client.RestTemplate
@@ -62,21 +62,10 @@ class LocalidadeService(val sqlQueriesService : SqlQueriesService, env : SapEnvr
     }
 
     fun fullSearchTextFallBack(fullText: String, user: User): NextLink<Localidade> {
-        if((fullText.startsWith("SQLQueries('localidade-search.sql')") || fullText.startsWith("SQLQueries('search-locality.sql')"))
-            && fullText.contains("?"))
-            return sqlQueriesService.nextLink(fullText)!!.tryGetNextValues()
-        if(fullText.startsWith("SQLQueries('localidade-search.sql')") || fullText.startsWith("SQLQueries('search-locality.sql')"))
-            return NextLink(listOf(), "")
-        val busca = if(fullText.toDoubleOrNull() == null)
-            normalizaBusca(fullText).replace("*", "%")
-        else
-            CpfCnpj(fullText).getWithMask()
-        val parametros = listOf(
-            Parameter("search","'%${Parameter.termoLike(busca)}%'"),
-        )
-        return sqlQueriesService
-            .execute("search-locality.sql", parametros)!!
-            .tryGetNextValues()
+        val busca = PaginaBusca.de(fullText, "search-locality.sql", "search") {
+            if(it.toDoubleOrNull() == null) normalizaBusca(it).replace("*", "%") else CpfCnpj(it).getWithMask()
+        }
+        return busca.comLinkProprio(busca.consultar(sqlQueriesService).tryGetNextValues())
     }
 
     private fun normalizaCodigo(value: String?): String {

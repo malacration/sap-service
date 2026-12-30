@@ -18,7 +18,7 @@ class EntregaFaturaReservaTest {
     private val mapper = JacksonMappers.kotlin()
 
     private fun linha(lineNum: Int = 0, cfop: String = "6922", openQty: String = "550") = LinhaFaturaReserva(
-        "CLI0006212", 2, 7, "11261009054087000154550020000060221653602385", lineNum, "PAC0000242",
+        "CLI9000017", 2, 7, "11261011222333000181550020000060221653602385", lineNum, "PAC0000242",
         BigDecimal("1000"), BigDecimal(openQty), BigDecimal("55625.86"), cfop, "500.01", BigDecimal("4005.06"))
 
     private fun retirada(qtd: Double, lineNum: Int = 0) =
@@ -35,7 +35,7 @@ class EntregaFaturaReservaTest {
         val l = entrega["DocumentLines"][0]
 
         Assertions.assertEquals(7.2, entrega["DiscountPercent"].asDouble(), 0.000001)
-        Assertions.assertEquals("11261009054087000154550020000060221653602385", entrega["U_ChaveAcesso"].asText())
+        Assertions.assertEquals("11261011222333000181550020000060221653602385", entrega["U_ChaveAcesso"].asText())
         Assertions.assertEquals(88, entrega["SequenceCode"].asInt())
         Assertions.assertEquals(7, entrega["SalesPersonCode"].asInt())
         Assertions.assertEquals(13, l["BaseType"].asInt())

@@ -17,13 +17,16 @@ class TelegramRequestService(val config: TelegramConfig, val template: RestTempl
 
     val logger: Logger = LoggerFactory.getLogger(TelegramRequestService::class.java)
 
+    /** Sem token nada e enviado, e sem erro. */
+    fun ligado() = config.token.isNotEmpty()
+
     fun send(mensagem: String) {
         send(mensagem,TipoMensagem.geral)
     }
 
     fun send(mensagem: String, tipo : TipoMensagem) {
         try{
-            if(config.token.isNotEmpty())
+            if(ligado())
                 template.postForEntity(config.messageUrl, Mensagem(config.chatId,mensagem.replace("<EOL>",""),tipo),String::class.java)
         }catch (t : Throwable){
             logger.error("Erro ao enviar mensagem ao telegram! ${t.message}",t)

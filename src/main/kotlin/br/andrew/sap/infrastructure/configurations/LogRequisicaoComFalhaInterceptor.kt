@@ -37,6 +37,8 @@ class LogRequisicaoComFalhaInterceptor : ClientHttpRequestInterceptor {
     companion object {
         private const val SERVICE_LAYER = "/b1s/v1/"
         private const val LOGIN = "/b1s/v1/Login"
+        /** Code repetido e o esperado na nova tentativa; quem grava o evento ja registra a recusa de verdade como erro, com o motivo. */
+        private const val HISTORICO_CONTRATO = "/AR_CF_EVENTO"
         private const val LIMITE_CORPO = 20_000
 
         //"password":"x" / "Senha" : "x" / "client_secret":"x" -> valor trocado por ***
@@ -48,12 +50,20 @@ class LogRequisicaoComFalhaInterceptor : ClientHttpRequestInterceptor {
     override fun intercept(request: HttpRequest, body: ByteArray,
                            execution: ClientHttpRequestExecution): ClientHttpResponse {
         val response = execution.execute(request, body)
-        if (response.statusCode.isError && body.isNotEmpty() && podeLogarCorpo(request))
-            logger.error("${request.method} ${request.uri} respondeu ${response.statusCode}. " +
+        if (response.statusCode.is4xxClientError && request.uri.path?.endsWith(HISTORICO_CONTRATO) == true)
+            logger.info("${request.method} ${endereco(request)} respondeu ${response.statusCode}")
+        else if (response.statusCode.isError && body.isNotEmpty() && podeLogarCorpo(request))
+            logger.error("${request.method} ${endereco(request)} respondeu ${response.statusCode}. " +
                 "Corpo enviado: ${corpoSeguro(body)}")
         else if (response.statusCode.isError)
-            logger.error("${request.method} ${request.uri} respondeu ${response.statusCode}")
+            logger.error("${request.method} ${endereco(request)} respondeu ${response.statusCode}")
         return response
+    }
+
+    /** Sem a consulta (filtros, e token em algumas integracoes) e, no Service Layer, sem as chaves dos registros. */
+    private fun endereco(request: HttpRequest): String = request.uri.run {
+        val porta = if (port > 0) ":$port" else ""
+        "$scheme://$host$porta" + if (path?.contains("/b1s/") == true) CaminhoServiceLayer.mascarar(path) else path.orEmpty()
     }
 
     private fun podeLogarCorpo(request: HttpRequest): Boolean {

@@ -9,6 +9,6 @@ object CobrancaEscopo {
     }
 
     fun vendedorEfetivo(auth: User, vendedorSolicitado: Int?): Int? {
-        return if (temAcessoTotal(auth)) vendedorSolicitado else auth.getIdInt()
+        return if (temAcessoTotal(auth)) vendedorSolicitado else auth.codigoDoRecorte()
     }
 }

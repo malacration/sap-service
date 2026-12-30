@@ -72,6 +72,16 @@ class CarimboPortalTest {
     }
 
     @Test
+    fun `hoje e o dia do negocio, tambem depois das 20h, quando no UTC ja e amanha`() {
+        CarimboPortal.clock = Clock.fixed(Instant.parse("2026-12-18T01:00:00Z"), ZoneId.of("UTC"))
+        assertEquals("2026-12-17", CarimboPortal.hoje().toString())
+        assertEquals("2026-12-17", br.andrew.sap.model.self.vendafutura.Contrato(1, "C1", mutableListOf(), 1, "Cliente", 1).U_dataCriacao)
+        CarimboPortal.zona = ZoneId.of("UTC")
+        assertEquals("2026-12-18", CarimboPortal.hoje().toString())
+        CarimboPortal.zona = ZoneId.of("America/Porto_Velho")
+    }
+
+    @Test
     fun `alteracao grava so o alterado, e e-mail desconhecido vai nulo para nao ficar o do anterior`() {
         CarimboPortal.resolver = IdentidadePortal::doLogin
         logar()

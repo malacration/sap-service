@@ -5,6 +5,7 @@ import br.andrew.sap.services.comercial.ContratoOcupadoException
 import br.andrew.sap.services.comercial.TravaContratoVendaFutura
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -21,7 +22,7 @@ class ExecutorOperacoesVendaFuturaTest {
     private val redis = mock<ObjectProvider<StringRedisTemplate>>()
     private val store = RedisOperacaoStore(redis)
     private val pendentes = mutableListOf<Runnable>()
-    private val trava = TravaContratoVendaFutura(redis)
+    private val trava = TravaContratoVendaFutura(redis, true)
 
     private fun executor(direto: Boolean = true) =
         ExecutorOperacoesVendaFutura(store, trava, Executor { if (direto) it.run() else pendentes += it })
@@ -50,6 +51,22 @@ class ExecutorOperacoesVendaFuturaTest {
     }
 
     @Test
+    fun `consulta da operacao interrompida responde erro sem mudar o registro, e a que ainda roda continua em execucao`() {
+        val velha = OperacaoVendaFutura("op-x", "VINCULO", 1, SituacaoOperacao.EXECUTANDO, "Fulano", atualizadaEm = OffsetDateTime.now().minusMinutes(6).toString())
+        store.salvar(velha)
+        trava.executar(1) { assertEquals(SituacaoOperacao.EXECUTANDO, executor().consultar("op-x")!!.situacao) }
+        val lida = executor().consultar("op-x")!!
+        assertEquals(SituacaoOperacao.ERRO to "RESULTADO_DESCONHECIDO", lida.situacao to lida.codigo)
+        assertEquals(velha, store.buscar("op-x"))
+        store.salvar(velha.copy(situacao = SituacaoOperacao.PENDENTE))
+        assertEquals("RESULTADO_DESCONHECIDO", executor().consultar("op-x")!!.codigo)
+        store.salvar(velha.copy(situacao = SituacaoOperacao.CONCLUIDO))
+        assertEquals(SituacaoOperacao.CONCLUIDO, executor().consultar("op-x")!!.situacao)
+        store.salvar(velha.copy(atualizadaEm = OffsetDateTime.now().toString()))
+        assertEquals(SituacaoOperacao.EXECUTANDO, executor().consultar("op-x")!!.situacao)
+    }
+
+    @Test
     fun `recusa do SAP, conflito e falha desconhecida viram erro e podem ser repetidas`() {
         val ex = executor()
         val recusa = ex.iniciar("op-3", "VINCULO", 1, "Fulano") { throw BatchRecusadoException("3 - ORIN recusada") }
@@ -59,8 +76,27 @@ class ExecutorOperacoesVendaFuturaTest {
         assertEquals("ocupado", ocupado.operacao.mensagem)
         val desconhecida = ex.iniciar("op-3", "VINCULO", 1, "Fulano") { throw RuntimeException("timeout") }
         assertTrue(desconhecida.operacao.mensagem!!.contains("Resultado desconhecido"))
+        assertEquals(listOf(null, null, "RESULTADO_DESCONHECIDO"), listOf(recusa, ocupado, desconhecida).map { it.operacao.codigo })
         val ok = ex.iniciar("op-3", "VINCULO", 1, "Fulano") { emptyList() }
         assertEquals(SituacaoOperacao.CONCLUIDO, ok.operacao.situacao)
+    }
+
+    @Test
+    fun `falha no meio devolve o codigo e o que ja foi gravado, e a repeticao comeca sem eles`() {
+        val ex = executor()
+        val gerado = DocumentoGerado("ADIANTAMENTO", 7, 70)
+        val parcial = ex.iniciar("op-9", "EMISSAO", 1, "Fulano") {
+            val andamento = AndamentoOperacao().apply { documentos += gerado }
+            throw andamento.falha(BatchRecusadoException("recusado"), "Repita.")
+        }.operacao
+        assertEquals(SituacaoOperacao.ERRO, parcial.situacao)
+        assertEquals("GRAVADO_PARCIAL", parcial.codigo)
+        assertEquals(listOf(gerado), store.buscar("op-9")!!.documentos)
+        val nada = ex.iniciar("op-9", "EMISSAO", 1, "Fulano") {
+            throw AndamentoOperacao().falha(BatchRecusadoException("recusado"), "Repita.")
+        }.operacao
+        assertEquals("NADA_GRAVADO", nada.codigo)
+        assertTrue(nada.documentos.isEmpty())
     }
 
     @Test
@@ -81,9 +117,16 @@ class ExecutorOperacoesVendaFuturaTest {
     }
 
     @Test
-    fun `fila cheia registra erro`() {
+    fun `fila cheia registra erro com codigo proprio, e repetir quando ha vaga roda sem o codigo`() {
         val ex = ExecutorOperacoesVendaFutura(store, trava, Executor { throw java.util.concurrent.RejectedExecutionException() })
-        assertEquals(SituacaoOperacao.ERRO, ex.iniciar("op-6", "VINCULO", 1, "Fulano") { emptyList() }.operacao.situacao)
+        val recusada = ex.iniciar("op-6", "VINCULO", 1, "Fulano") { emptyList() }.operacao
+        assertEquals(SituacaoOperacao.ERRO, recusada.situacao)
+        assertEquals("FILA_CHEIA", recusada.codigo)
+        assertTrue(recusada.mensagem!!.startsWith("Fila de opera"))
+        assertEquals("FILA_CHEIA", store.buscar("op-6")!!.codigo)
+        val repetida = executor().iniciar("op-6", "VINCULO", 1, "Fulano") { emptyList() }.operacao
+        assertEquals(SituacaoOperacao.CONCLUIDO, repetida.situacao)
+        assertNull(repetida.codigo)
     }
 
     @Test
@@ -129,7 +172,7 @@ class ExecutorOperacoesVendaFuturaTest {
         val r = executor().iniciar("op-9", "VINCULO", 1, "Fulano") {
             val atual = store.buscar("op-9")!!
             store.salvar(atual.copy(execucao = "outra"))
-            throw ContratoOcupadoException("Operacao em andamento")
+            throw ContratoOcupadoException("Operação em andamento")
         }
         assertEquals(SituacaoOperacao.EXECUTANDO, store.buscar("op-9")!!.situacao)
         assertEquals("outra", store.buscar("op-9")!!.execucao)
@@ -146,4 +189,16 @@ class ExecutorOperacoesVendaFuturaTest {
         val op = OperacaoVendaFutura("x", "VINCULO", 1, SituacaoOperacao.ERRO, "F")
         assertFalse(RedisOperacaoStore(provider).substituir(op, op.com(SituacaoOperacao.PENDENTE)))
     }
+
+    @Test
+    fun `concluida que deixou de valer no SAP roda de novo com o mesmo id`() {
+        var execucoes = 0
+        val ex = executor()
+        ex.iniciar("op-6", "VINCULO", 1, "Fulano") { execucoes++; emptyList() }
+        assertFalse(ex.iniciar("op-6", "VINCULO", 1, "Fulano", concluidaValida = { true }) { execucoes++; emptyList() }.nova)
+        val refeita = ex.iniciar("op-6", "VINCULO", 1, "Fulano", concluidaValida = { false }) { execucoes++; emptyList() }
+        assertTrue(refeita.nova)
+        assertEquals(2, execucoes)
+    }
 }
+

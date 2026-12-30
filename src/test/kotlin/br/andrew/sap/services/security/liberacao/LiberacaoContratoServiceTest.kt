@@ -1,5 +1,9 @@
 package br.andrew.sap.services.security.liberacao
 
+import org.mockito.kotlin.whenever
+import br.andrew.sap.services.cadastro.EmployeesInfoService
+import br.andrew.sap.model.authentication.UserOriginEnum
+import br.andrew.sap.model.authentication.User
 import br.andrew.sap.services.integracao.TelegramRequestService
 import br.andrew.sap.services.security.TravaOtpService
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -83,7 +87,7 @@ class LiberacaoContratoServiceTest {
     fun `codigo sem registro de quem gerou e recusado`() {
         val semRegistro = otp.gerar("FRETE_TROCA", janela, "658")
         val erro = assertThrows<IllegalArgumentException> { service.trocarCodigo(658, "FRETE_TROCA", semRegistro, vendedor) }
-        assertTrue(erro.message!!.contains("nao reconhecido"))
+        assertTrue(erro.message!!.contains("não reconhecido"))
     }
 
     @Test
@@ -160,8 +164,8 @@ class LiberacaoContratoServiceTest {
 
         assertNotEquals(primeiro, segundo)
         assertEquals(1, store.nonces.size)
-        assertTrue(service.faltantes(658, "V1", listOf(primeiro), setOf(RegraLiberacaoContrato.FRETE_TROCA)).isNotEmpty())
-        assertTrue(service.faltantes(658, "V1", listOf(segundo), setOf(RegraLiberacaoContrato.FRETE_TROCA)).isEmpty())
+        assertTrue(service.disponiveis(658, "V1", listOf(primeiro)).isEmpty())
+        assertEquals(setOf(RegraLiberacaoContrato.FRETE_TROCA), service.disponiveis(658, "V1", listOf(segundo)).keys)
     }
 
     @Test
@@ -200,9 +204,9 @@ class LiberacaoContratoServiceTest {
     }
 
     @Test
-    fun `exigir sem nonce lista o que falta`() {
+    fun `reservar sem nonce lista o que falta`() {
         val erro = assertThrows<LiberacaoNecessariaException> {
-            service.exigir(658, "V1", null, setOf(RegraLiberacaoContrato.FRETE_TROCA, RegraLiberacaoContrato.DESCONTO_CONTRATO))
+            service.reservar(658, "V1", null, setOf(RegraLiberacaoContrato.FRETE_TROCA, RegraLiberacaoContrato.DESCONTO_CONTRATO))
         }
         assertEquals(setOf(RegraLiberacaoContrato.FRETE_TROCA, RegraLiberacaoContrato.DESCONTO_CONTRATO), erro.regras)
     }
@@ -210,23 +214,24 @@ class LiberacaoContratoServiceTest {
     @Test
     fun `nonce de outro usuario ou contrato nao serve`() {
         val n = nonce()
-        assertThrows<LiberacaoNecessariaException> { service.exigir(658, "OUTRO", listOf(n), setOf(RegraLiberacaoContrato.FRETE_TROCA)) }
-        assertThrows<LiberacaoNecessariaException> { service.exigir(517, "V1", listOf(n), setOf(RegraLiberacaoContrato.FRETE_TROCA)) }
-        assertThrows<LiberacaoNecessariaException> { service.exigir(658, "V1", listOf(n), setOf(RegraLiberacaoContrato.DESCONTO_CONTRATO)) }
+        assertThrows<LiberacaoNecessariaException> { service.reservar(658, "OUTRO", listOf(n), setOf(RegraLiberacaoContrato.FRETE_TROCA)) }
+        assertThrows<LiberacaoNecessariaException> { service.reservar(517, "V1", listOf(n), setOf(RegraLiberacaoContrato.FRETE_TROCA)) }
+        assertThrows<LiberacaoNecessariaException> { service.reservar(658, "V1", listOf(n), setOf(RegraLiberacaoContrato.DESCONTO_CONTRATO)) }
     }
 
     @Test
     fun `nonce expirado nao serve`() {
         val n = nonce()
         service.clock = Clock.fixed(agora.plusSeconds(1801), ZoneOffset.UTC)
-        assertThrows<LiberacaoNecessariaException> { service.exigir(658, "V1", listOf(n), setOf(RegraLiberacaoContrato.FRETE_TROCA)) }
+        assertThrows<LiberacaoNecessariaException> { service.reservar(658, "V1", listOf(n), setOf(RegraLiberacaoContrato.FRETE_TROCA)) }
     }
 
     @Test
     fun `previa confere sem consumir`() {
         val n = nonce()
-        service.exigir(658, "V1", listOf(n), setOf(RegraLiberacaoContrato.FRETE_TROCA))
-        service.exigir(658, "V1", listOf(n), setOf(RegraLiberacaoContrato.FRETE_TROCA))
+        repeat(2) {
+            assertEquals(setOf(RegraLiberacaoContrato.FRETE_TROCA), service.disponiveis(658, "V1", listOf(n)).keys)
+        }
         assertEquals(1, store.nonces.size)
         assertTrue(store.reservas.isEmpty())
     }
@@ -268,7 +273,7 @@ class LiberacaoContratoServiceTest {
         val erro = assertThrows<IllegalStateException> {
             service.reservar(658, "V1", listOf(n), setOf(RegraLiberacaoContrato.FRETE_TROCA))
         }
-        assertTrue(erro.message!!.contains("ja esta sendo usada"))
+        assertTrue(erro.message!!.contains("já está sendo usada"))
     }
 
     @Test
@@ -282,7 +287,7 @@ class LiberacaoContratoServiceTest {
         val n = nonce()
         store.indisponivel = true
         assertThrows<LiberacaoIndisponivelException> {
-            service.executar(658, vendedor, listOf(n), setOf(RegraLiberacaoContrato.FRETE_TROCA)) { "nao pode" }
+            service.executar(658, vendedor, listOf(n), setOf(RegraLiberacaoContrato.FRETE_TROCA)) { "não pode" }
         }
         assertThrows<LiberacaoIndisponivelException> {
             service.registrarEmissao(RegraLiberacaoContrato.FRETE_TROCA, 658, janela, liberador, frete = java.math.BigDecimal.ONE)
@@ -328,8 +333,69 @@ class LiberacaoContratoServiceTest {
         val erro = assertThrows<IllegalArgumentException> {
             service.trocarCodigo(658, "FRETE_TROCA", otp.gerar("FRETE_TROCA", j, "658"), proprio)
         }
-        assertTrue(erro.message!!.contains("gerado por voce"))
+        assertTrue(erro.message!!.contains("gerado por você"))
         assertTrue(store.nonces.isEmpty())
+    }
+
+    private fun sso(empId: Int, vendedor: Int?, falhou: Boolean = false) = Solicitante.de(User((vendedor ?: empId).toString(), "Fulano",
+        if (vendedor != null) UserOriginEnum.SalePerson else UserOriginEnum.EmployeesInfo, "f", bussinesPlace = listOf())
+        .also { it.employeeId = empId; it.salesPersonCode = vendedor; it.vinculoVendedorFalhou = falhou })
+    private fun interno(id: Int, origem: UserOriginEnum) = Solicitante.de(User("$id", "Fulano", origem, "f", bussinesPlace = listOf()))
+
+    private fun usar(gerou: Solicitante, usa: Solicitante): LiberacaoEmitida {
+        store.codigosUsados.clear()
+        service.registrarEmissao(RegraLiberacaoContrato.FRETE_TROCA, 658, janela, gerou, frete = java.math.BigDecimal.ONE)
+        return service.trocarCodigo(658, "FRETE_TROCA", otp.gerar("FRETE_TROCA", janela, "658"), usa)
+    }
+
+    @Test
+    fun `a mesma pessoa com outro login nao usa o proprio codigo`() {
+        service.colaboradores = mock<EmployeesInfoService>().also {
+            whenever(it.getEmployeeIdBySalesPersonCode(45)).thenReturn(10)
+            whenever(it.getEmployeeIdBySalesPersonCode(46)).thenReturn(11)
+        }
+        val comVendedor = sso(10, 45)
+        val vendedorInterno = interno(45, UserOriginEnum.SalePerson)
+        val colaboradorInterno = interno(10, UserOriginEnum.EmployeesInfo)
+        listOf(comVendedor to vendedorInterno, comVendedor to colaboradorInterno, vendedorInterno to colaboradorInterno,
+            sso(10, null) to comVendedor).flatMap { (a, b) -> listOf(a to b, b to a) }.forEach { (gerou, usa) ->
+            val erro = assertThrows<IllegalArgumentException> { usar(gerou, usa) }
+            assertTrue(erro.message!!.contains("gerado por você"), "$gerou -> $usa")
+        }
+        assertTrue(store.nonces.isEmpty())
+        // outra pessoa, inclusive quando o numero de um e o codigo do outro
+        usar(comVendedor, interno(46, UserOriginEnum.SalePerson))
+        usar(comVendedor, interno(45, UserOriginEnum.EmployeesInfo))
+    }
+
+    @Test
+    fun `sem saber quem e a pessoa nao se gera, troca nem usa codigo`() {
+        val incerto = sso(10, null, falhou = true)
+        assertThrows<IllegalStateException> {
+            service.registrarEmissao(RegraLiberacaoContrato.FRETE_TROCA, 658, janela, incerto, frete = java.math.BigDecimal.ONE)
+        }
+        assertTrue(store.emissoes.isEmpty())
+        assertThrows<IllegalStateException> { usar(liberador, incerto) }
+        assertTrue(store.nonces.isEmpty() && store.falhasPor.isEmpty())
+
+        // a liberacao obtida antes da falha tambem nao vale durante ela
+        val nonce = usar(liberador, sso(10, null)).nonce
+        val regras = setOf(RegraLiberacaoContrato.FRETE_TROCA)
+        assertThrows<IllegalStateException> { service.executar(658, incerto, listOf(nonce), regras) { error("nao deve gravar") } }
+        assertEquals("ok", service.executar(658, incerto, null, emptySet()) { "ok" })
+        assertEquals("ok", service.executar(658, sso(10, null), listOf(nonce), regras) { "ok" })
+    }
+
+    @Test
+    fun `falha ao ler o colaborador do vendedor recusa em vez de liberar`() {
+        service.colaboradores = mock<EmployeesInfoService>().also {
+            whenever(it.getEmployeeIdBySalesPersonCode(45)).thenThrow(IllegalStateException("SAP fora"))
+        }
+        val vendedorInterno = interno(45, UserOriginEnum.SalePerson)
+        assertThrows<IllegalStateException> { usar(vendedorInterno, liberador) }
+        // mais vezes que o teto de tentativas: a queda do SAP nao gasta nenhuma, nem da pessoa nem do contrato
+        repeat(30) { assertThrows<PessoaNaoConfirmadaException> { usar(interno(10, UserOriginEnum.EmployeesInfo), vendedorInterno) } }
+        assertTrue(store.nonces.isEmpty() && store.falhasPor.isEmpty())
     }
 
     @Test
@@ -343,9 +409,9 @@ class LiberacaoContratoServiceTest {
         // vendedor com o mesmo numero nao usa o nonce do colaborador
         val vendedorL1 = Solicitante("L1", "Vendedor", "SalePerson")
         assertThrows<LiberacaoNecessariaException> {
-            service.exigir(658, vendedorL1.chave, listOf(emitida.nonce), setOf(RegraLiberacaoContrato.FRETE_TROCA))
+            service.reservar(658, vendedorL1.chave, listOf(emitida.nonce), setOf(RegraLiberacaoContrato.FRETE_TROCA))
         }
-        service.exigir(658, colaborador.chave, listOf(emitida.nonce), setOf(RegraLiberacaoContrato.FRETE_TROCA))
+        service.reservar(658, colaborador.chave, listOf(emitida.nonce), setOf(RegraLiberacaoContrato.FRETE_TROCA))
     }
 
     @Test
@@ -404,7 +470,7 @@ class LiberacaoContratoServiceTest {
     fun `cancelar apaga o nonce ativo`() {
         val n = nonce()
         service.cancelar(658, "FRETE_TROCA", vendedor)
-        assertTrue(service.faltantes(658, "V1", listOf(n), setOf(RegraLiberacaoContrato.FRETE_TROCA)).isNotEmpty())
+        assertTrue(service.disponiveis(658, "V1", listOf(n)).isEmpty())
     }
     @Test
     fun `nome de login cpf nao vai para detalhe da liberacao`() {

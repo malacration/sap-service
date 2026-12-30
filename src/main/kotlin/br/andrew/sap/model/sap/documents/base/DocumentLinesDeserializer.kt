@@ -42,6 +42,7 @@ class DocumentLinesDeserializer : ValueDeserializer<DocumentLines>() {
                 it.JurisdictionCode = j.get("JurisdictionCode")?.takeIf { n -> !n.isNull }?.asTextJackson2()
                 it.TaxAmount = j.get("TaxAmount")?.takeIf { n -> !n.isNull }?.asDoubleJackson2()
                 it.TaxRate = j.get("TaxRate")?.takeIf { n -> !n.isNull }?.asDoubleJackson2()
+                it.Unencumbered = j.get("Unencumbered")?.takeIf { n -> !n.isNull }?.asTextJackson2()
             }
         }
     }

@@ -23,7 +23,6 @@ import java.math.RoundingMode
  */
 @Service
 class CondicaoPagamentoContratoService(
-    private val contratoService: ContratoVendaFuturaService,
     private val orderService: OrdersService,
     private val prazoPagamentoService: PrazoPagamentoService,
     private val itemService: ItemsService,
@@ -35,28 +34,13 @@ class CondicaoPagamentoContratoService(
     //mesma folga de centavo do arredondamento do front (Item.formula, toFixed(2))
     private val TOLERANCIA_PRECO = BigDecimal("0.01")
 
-    /**
-     * Preenche a condicao de pagamento de um contrato criado antes deste campo, lendo-a do
-     * pedido original. Sob demanda: o front chama ao abrir a troca de um contrato legado.
-     *
-     * O valor vem SEMPRE do pedido no SAP, nunca do cliente da API - o front so pede a
-     * sanitizacao. Contrato que ja tem a condicao volta como esta (idempotente: clique duplo ou
-     * duas abas nao sobrescrevem nada).
-     */
-    fun sanitiza(docEntry: Int): Contrato {
-        val contrato = contratoService.getById(docEntry).tryGetValue<Contrato>()
-        if(contrato.U_condicaoPagamento != null)
-            return contrato
-
+    /** Condicao do pedido que originou o contrato, para o contrato criado antes deste campo. So le: a troca grava junto com ela. */
+    fun condicaoDoPedido(contrato: Contrato): Int {
         val pedido = orderService.getById(contrato.U_orderDocEntry).tryGetValue<OrderSales>()
         //-1 e condicao valida (a vista, ver Document.isAvista) - so nulo e ausencia de condicao
-        val condicao = pedido.paymentGroupCode
-            ?: throw Exception("O pedido original ${pedido.docNum ?: contrato.U_orderDocEntry} do contrato $docEntry " +
-                "nao possui condicao de pagamento - nao ha como definir o desconto da troca")
-
-        contratoService.update(mapOf("U_condicaoPagamento" to condicao), docEntry.toString())
-        contrato.U_condicaoPagamento = condicao
-        return contrato
+        return pedido.paymentGroupCode
+            ?: throw Exception("O pedido original ${pedido.docNum ?: contrato.U_orderDocEntry} do contrato ${contrato.DocEntry} " +
+                "não possui condição de pagamento - não há como definir o desconto da troca")
     }
 
     /**
@@ -66,17 +50,6 @@ class CondicaoPagamentoContratoService(
     fun preencheNome(contrato: Contrato): Contrato {
         contrato.CondicaoPagamentoNome = nome(contrato.U_condicaoPagamento ?: return contrato)
         return contrato
-    }
-
-    /**
-     * Fallback da listagem (contratos-vendafutura.sql): o nome vem do LEFT JOIN com OCTG, que nao
-     * tem linha para o -1 - sem isto o contrato a vista aparecia sem rotulo na lista. Nao consulta
-     * o SAP: as demais condicoes ja trazem o nome do proprio join.
-     */
-    fun preencheNomeAVista(contratos: List<Contrato>): List<Contrato> {
-        contratos.filter { it.U_condicaoPagamento == A_VISTA && it.CondicaoPagamentoNome == null }
-            .forEach { it.CondicaoPagamentoNome = NOME_A_VISTA }
-        return contratos
     }
 
     fun nome(condicao: Int): String? {
@@ -101,30 +74,36 @@ class CondicaoPagamentoContratoService(
      */
     fun validaPrecosDaTroca(contrato: Contrato, pedidoTroca: PedidoTroca) {
         val condicao = contrato.U_condicaoPagamento
-            ?: throw Exception("O contrato ${contrato.DocEntry} nao possui condicao de pagamento. " +
-                "Reabra a troca para atualizar o contrato com a condicao do pedido original.")
+            ?: throw Exception("O contrato ${contrato.DocEntry} não possui condição de pagamento. " +
+                "Reabra a troca para atualizar o contrato com a condição do pedido original.")
 
         val prazosPorTabela = mutableMapOf<Int, List<PrazoPagamentoDto>>()
         pedidoTroca.itemRecebido.forEach { item ->
-            val tabela = item.PriceList ?: throw Exception("IdTabela nao pode ser nulo")
-            val itemCode = item.ItemCode ?: throw Exception("A propriedade ItemCode nao pode ser null")
+            val tabela = item.PriceList ?: throw Exception("IdTabela não pode ser nulo")
+            val itemCode = item.ItemCode ?: throw Exception("A propriedade ItemCode não pode ser null")
             val prazo = prazosPorTabela
                 .getOrPut(tabela) { prazoPagamentoService.getByTabelaParaContrato(tabela) }
                 .firstOrNull { it.GroupNum == condicao.toString() }
-                ?: throw Exception("A condicao de pagamento $condicao do contrato nao esta disponivel para a " +
-                    "tabela de preco $tabela do produto $itemCode - escolha o produto em outra tabela")
+                ?: throw Exception("A condição de pagamento $condicao do contrato não está disponível para a " +
+                    "tabela de preço $tabela do produto $itemCode - escolha o produto em outra tabela")
 
             val esperado = precoComCondicao(itemService.getPriceBase(itemCode, tabela), prazo, item.DiscountPercent ?: 0.0)
             val enviado = BigDecimal((item.U_preco_negociado ?: 0.0).toString())
             if(esperado.subtract(enviado).abs() > TOLERANCIA_PRECO)
-                throw Exception("Preco do produto $itemCode divergente da condicao de pagamento do contrato " +
-                    "(enviado: R$ ${enviado.setScale(2, RoundingMode.HALF_UP)}, esperado: R$ $esperado)")
+                throw Exception("Preço do produto $itemCode divergente da condição de pagamento do contrato " +
+                    "(enviado: ${enviado.emReais()}, esperado: ${esperado.emReais()})")
         }
     }
 
     companion object {
         const val A_VISTA = -1
         const val NOME_A_VISTA = "À vista"
+
+        /**
+         * Nome para a listagem (odbc/contratos-lista.sql), que o traz do LEFT JOIN com OCTG. A condicao -1 nao tem linha la: sem isto o
+         * contrato a vista aparecia sem rotulo. Nao consulta o SAP.
+         */
+        fun nomeNaLista(condicao: Int?, nome: String?): String? = nome ?: if (condicao == A_VISTA) NOME_A_VISTA else null
 
         fun precoComCondicao(precoTabela: Double, prazo: PrazoPagamentoDto, descontoVendedor: Double): BigDecimal {
             val cem = BigDecimal(100)

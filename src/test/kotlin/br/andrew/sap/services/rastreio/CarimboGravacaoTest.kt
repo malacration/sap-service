@@ -310,7 +310,7 @@ class CarimboGravacaoTest {
         SecurityContextHolder.getContext().authentication = usuario
         val pendentes = mutableListOf<Runnable>()
         val redis = mock<ObjectProvider<StringRedisTemplate>>()
-        val executor = ExecutorOperacoesVendaFutura(RedisOperacaoStore(redis), TravaContratoVendaFutura(redis), Executor { pendentes += it })
+        val executor = ExecutorOperacoesVendaFutura(RedisOperacaoStore(redis), TravaContratoVendaFutura(redis, true), Executor { pendentes += it })
         var visto: Any? = null
         executor.iniciar("op-r", "DEVOLUCAO", 1, "Fulano") { visto = SecurityContextHolder.getContext().authentication; listOf() }
         val worker = Thread { pendentes.single().run() }

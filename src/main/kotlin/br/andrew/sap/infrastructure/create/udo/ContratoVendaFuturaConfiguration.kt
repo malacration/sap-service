@@ -63,7 +63,7 @@ class ContratoVendaFuturaConfiguration(val userFieldsMDService: UserFieldsMDServ
 
             //Condicao de pagamento (OCTG.GroupNum) do pedido original - define o desconto
             //financeiro dos produtos novos na troca. Contrato antigo nasce sem e e preenchido
-            //sob demanda (CondicaoPagamentoContratoService.sanitiza).
+            //pela primeira troca (CondicaoPagamentoContratoService.condicaoDoPedido).
             FieldMd("condicaoPagamento","Condição de Pagamento","@AR_CONTRATO_FUTURO", DbType.db_Numeric),
 
             FieldMd("filial","Filial","@AR_CONTRATO_FUTURO", DbType.db_Numeric),
@@ -135,7 +135,6 @@ class ContratoVendaFuturaConfiguration(val userFieldsMDService: UserFieldsMDServ
         )
         val result = udoService.get(Filter(predicates))
         if(!result.tryGetValues<UserDefinedObject>().isEmpty()){
-            println("Excluindo code objet")
             return udoService.delete("'${ud.Code}'")
         }
         return null

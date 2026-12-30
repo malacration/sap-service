@@ -1,6 +1,5 @@
 package br.andrew.sap.model.payment
 
-import br.andrew.sap.model.self.vendafutura.Contrato
 import java.math.BigDecimal
 import java.time.LocalDate
 
@@ -31,10 +30,6 @@ class HandlePaymentTermsLines(val paymenetLines: List<PaymentTermsLines>) {
                 index = 0
         }
         return dueDates
-    }
-
-    fun calculaVencimentos(total: Contrato, carenciaEmDias: Int = 0): List<PaymentDueDates> {
-        return calculaVencimentos(total.total().toString(),LocalDate.now(),carenciaEmDias)
     }
 }
 

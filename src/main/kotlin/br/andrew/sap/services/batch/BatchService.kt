@@ -9,6 +9,8 @@ import br.andrew.sap.services.rastreio.RestauracaoAuditoriaPortal
 import org.springframework.http.RequestEntity
 import org.springframework.stereotype.Service
 import org.springframework.web.client.RestTemplate
+import java.nio.CharBuffer
+import java.nio.charset.CharacterCodingException
 import java.util.*
 
 
@@ -136,16 +138,21 @@ class BatchService(val rest : RestTemplate,
         // esta desligado para a proxima tentativa).
         if (recusouCarimbo && batchGroups.count { it.isNotEmpty() } == 1 && corpo.toString(Charsets.UTF_8).contains("U_portal_")) {
             val (_, segunda, omissoesSegunda) = enviar(batchGroups, semCarimbo = true)
-            val errosSegunda = segunda.filter { !it.success }
-            if (errosSegunda.isNotEmpty())
-                throw BatchRecusadoException(mensagemDeErro(errosSegunda, batchGroups.filter { it.isNotEmpty() }))
+            if (segunda.any { !it.success }) throw recusaDoLote(segunda, batchGroups)
             restaurar(omissoesSegunda)
             return segunda
         }
-        if (erros.isNotEmpty())
-            throw BatchRecusadoException(mensagemDeErro(erros, batchGroups.filter { it.isNotEmpty() }))
+        if (erros.isNotEmpty()) throw recusaDoLote(resposta, batchGroups)
         restaurar(omissoes)
         return resposta
+    }
+
+    internal fun recusaDoLote(resposta: List<BatchResponse>, grupos: List<BatchList>): BatchRecusadoException {
+        val ativos = grupos.filter { it.isNotEmpty() }
+        val erros = resposta.filterNot { it.success }
+        // O SAP devolve uma unica resposta de erro quando recusa o changeset inteiro.
+        val recusaAtomica = resposta.singleOrNull()?.takeIf { ativos.size == 1 && !it.success }
+        return BatchRecusadoException(mensagemDeErro(erros, ativos), recusaAtomica)
     }
 
     /**
@@ -179,7 +186,18 @@ class BatchService(val rest : RestTemplate,
                 .header("Content-Length",body.size.toString())
             rest.exchange(request.body(body), String::class.java).body
         }
-        return Envio(body, BatchRespondeHandler().parseBatchResponse(retorno!!), omissoes)
+        return Envio(body, BatchRespondeHandler().parseBatchResponse(comAcentos(retorno!!)), omissoes)
+    }
+
+    /**
+     * Sem charset no Content-Type o Spring le a resposta como ISO-8859-1, e os acentos do SAP (UTF-8) chegam trocados
+     * ("disponÃ­vel"). Desfaz so quando os bytes sao mesmo UTF-8; texto ja certo volta como veio.
+     */
+    internal fun comAcentos(resposta: String): String = try {
+        val bytes = Charsets.ISO_8859_1.newEncoder().encode(CharBuffer.wrap(resposta))
+        Charsets.UTF_8.newDecoder().decode(bytes).toString()
+    } catch (_: CharacterCodingException) {
+        resposta
     }
 
     /**

@@ -29,7 +29,9 @@ data class PixGeradoResponse(
     val jurosValor: Double,
     val valorTitulo: Double,
     val valorTotal: Double,
-    var docNum : String? = null
+    var docNum : String? = null,
+    /** Quanto o PIX emitido cobra de fato. Ausente = nao se sabe; [valorTotal] nao serve no lugar. */
+    val valorCobradoPix: java.math.BigDecimal? = null
 ) {
     constructor(installment: Installment, taxaJurosMoraPercent: Double) : this(
         dueDate = installment.dueDate,
@@ -49,6 +51,7 @@ data class PixGeradoResponse(
         taxaJurosMoraPercent = taxaJurosMoraPercent,
         jurosValor = installment.calcularJurosPix(taxaJurosMoraPercent),
         valorTitulo = installment.total,
-        valorTotal = installment.total + installment.calcularJurosPix(taxaJurosMoraPercent)
+        valorTotal = installment.total + installment.calcularJurosPix(taxaJurosMoraPercent),
+        valorCobradoPix = installment.valorCobradoPix()
     )
 }

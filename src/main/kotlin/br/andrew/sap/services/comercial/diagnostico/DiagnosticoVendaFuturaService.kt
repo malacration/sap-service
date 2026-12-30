@@ -15,36 +15,36 @@ enum class ConsultaDiagnostico(val arquivo: String, val titulo: String) {
     Q6("q6-vencimento-renovado", "Boleto residual com vencimento posterior ao do boleto vencido que substituiu"),
     Q7("q7-odpi-devolvido-vinculado", "ODPI devolvido e ainda vinculado ao contrato"),
     Q8("q8-odpi-pago-devolvido", "ODPI com pagamento que foi devolvido"),
-    Q9("q9-entregue-maior-que-contratado", "Item com entrega liquida maior que a quantidade contratada");
+    Q9("q9-entregue-maior-que-contratado", "Item com entrega líquida maior que a quantidade contratada");
 
     val recurso: String get() = "odbc/diagnostico-vf-$arquivo.sql"
 }
 
 /** [consultas]: de quais consultas a causa depende. Se alguma falhou, a causa nao e avaliada (ver montar). */
 enum class CausaDiagnostico(val descricao: String, val tratamento: String, val consultas: Set<ConsultaDiagnostico>) {
-    C1("Frete inflado pelo recalculo do contrato inteiro",
-        "Sem pagamento: corrigir o frete pelo Service Layer, devolver o ODPI e emitir so o saldo. Com pagamento: financeiro decide entre reembolso e credito.",
+    C1("Frete inflado pelo recálculo do contrato inteiro",
+        "Sem pagamento: corrigir o frete pelo Service Layer, devolver o ODPI e emitir só o saldo. Com pagamento: financeiro decide entre reembolso e crédito.",
         setOf(ConsultaDiagnostico.Q1, ConsultaDiagnostico.Q3)),
     C2("Vencimento renovado para hoje + 5 sobre boleto vencido",
-        "Nao reemitir so por isso. Informar a cobranca e considerar o vencimento original para inadimplencia.",
+        "Não reemitir só por isso. Informar a cobrança e considerar o vencimento original para inadimplência.",
         setOf(ConsultaDiagnostico.Q6)),
     C3("Vencimento do complementar tirado de ODPI devolvido",
-        "Valor certo: manter e ajustar so o vencimento, se a cobranca pedir. Valor errado: tratar como C1.",
+        "Valor certo: manter e ajustar só o vencimento, se a cobrança pedir. Valor errado: tratar como C1.",
         setOf(ConsultaDiagnostico.Q3, ConsultaDiagnostico.Q7)),
     C4("ODPI devolvido e ainda vinculado",
-        "Zerar o U_venda_futura pelo Service Layer e confirmar a baixa no banco. Nao mexe em valor.",
+        "Zerar o U_venda_futura pelo Service Layer e confirmar a baixa no banco. Não mexe em valor.",
         setOf(ConsultaDiagnostico.Q7)),
     C5("UPDATE direto do frete, sem log",
         "Regravar o valor correto pelo Service Layer (passa a ter log) e conciliar os boletos pela Q2.",
         setOf(ConsultaDiagnostico.Q1, ConsultaDiagnostico.Q2, ConsultaDiagnostico.Q5)),
     C6("ODPI com pagamento devolvido pela troca",
-        "Financeiro decide (credito ou reembolso). A troca nao devolve mais ODPI com pagamento.",
+        "Financeiro decide (crédito ou reembolso). A troca não devolve mais ODPI com pagamento.",
         setOf(ConsultaDiagnostico.Q8)),
     C7("Quantidade entregue removida pela troca",
         "Restaurar as linhas do contrato pelo Service Layer e recalcular os boletos pela Q2.",
         setOf(ConsultaDiagnostico.Q9)),
     // C8 e o que sobra depois de C1 e C5: sem Q1/Q5 a sobra seria falsamente maior
-    C8("Boleto substituto criado a mao sem vinculo",
+    C8("Boleto substituto criado à mão sem vínculo",
         "Conferir o cliente: vincular (U_venda_futura) se o valor estiver certo; senao, devolver e emitir o saldo.",
         setOf(ConsultaDiagnostico.Q1, ConsultaDiagnostico.Q2, ConsultaDiagnostico.Q5)),
 }
@@ -77,7 +77,7 @@ class DiagnosticoVendaFuturaService(private val odbc: OdbcClient) {
     private val log = LoggerFactory.getLogger(DiagnosticoVendaFuturaService::class.java)
 
     fun diagnosticar(contrato: Int?): DiagnosticoVendaFutura {
-        require(contrato == null || contrato > 0) { "Contrato invalido: $contrato" }
+        require(contrato == null || contrato > 0) { "Contrato inválido: $contrato" }
         val params = mapOf("contrato" to (contrato ?: 0))
         val resultados = mutableMapOf<ConsultaDiagnostico, List<Map<String, Any?>>>()
         val falhas = mutableMapOf<ConsultaDiagnostico, String>()
@@ -109,8 +109,19 @@ class DiagnosticoVendaFuturaService(private val odbc: OdbcClient) {
             linha + ("Diferenca" to nota + vfdv - vfet)
         }
 
+    /**
+     * Devolucoes que a rotina tenta ha mais de [PARADA_MINUTOS] e nao termina, qualquer que seja o motivo (que fica no log).
+     * Inclui as que ela pula de proposito: contrato na lista da Correcao de pendencias e devolucao do portal inacabada.
+     */
+    fun devolucoesParadas(contrato: Int?): List<Map<String, Any?>> =
+        odbc.consultar(SqlResource.carregar("odbc/diagnostico-devolucao-entrega-parada.sql"),
+            mapOf("contrato" to (contrato ?: 0)), LIMITE_LINHAS).rows.filter {
+            requireNotNull(it["MinutosParada"]) { "Consulta de devoluções paradas sem MinutosParada" }.toString().toBigDecimal() >= PARADA_MINUTOS
+        }
+
     companion object {
         const val LIMITE_LINHAS = 5000
+        private val PARADA_MINUTOS = BigDecimal(60)
         private const val TAMANHO_MOTIVO = 300
 
         internal fun motivo(e: Exception): String =
@@ -161,14 +172,14 @@ class DiagnosticoVendaFuturaService(private val odbc: OdbcClient) {
             })
 
             val observacoes = buildList {
-                falhas.toSortedMap().forEach { (q, motivo) -> add("$q indisponivel: $motivo") }
+                falhas.toSortedMap().forEach { (q, motivo) -> add("$q indisponível: $motivo") }
                 if (naoAvaliadas.isNotEmpty())
-                    add("Causas nao avaliadas por falta de consulta: ${naoAvaliadas.joinToString(", ")}.")
+                    add("Causas não avaliadas por falta de consulta: ${naoAvaliadas.joinToString(", ")}.")
                 if (linhas(ConsultaDiagnostico.Q4).isNotEmpty())
-                    add("Q4: ${contratos(linhas(ConsultaDiagnostico.Q4)).size} contrato(s) com Incoterms e frete inconsistentes; a troca recusa esses contratos ate a correcao.")
+                    add("Q4: ${contratos(linhas(ConsultaDiagnostico.Q4)).size} contrato(s) com Incoterms e frete inconsistentes; a troca recusa esses contratos até a correção.")
                 if (q2.any { (it["BoletosQueValem"]?.toString()?.toBigDecimalOrNull() ?: BigDecimal.ZERO).signum() == 0 })
-                    add("Q2: contrato sem boleto emitido aparece com diferenca igual ao total; nao e erro.")
-                add("C8 e heuristica: confirme pelo cliente se existe ODPI avulso sem U_venda_futura antes de vincular.")
+                    add("Q2: contrato sem boleto emitido aparece com diferença igual ao total; não é erro.")
+                add("C8 é uma heurística: confirme pelo cliente se existe ODPI avulso sem U_venda_futura antes de vincular.")
             }
             return DiagnosticoVendaFutura(contrato, sinais,
                 ConsultaDiagnostico.entries.map { ResultadoConsulta(it, it.titulo, linhas(it), falhas[it]) }, observacoes,

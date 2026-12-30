@@ -1,8 +1,8 @@
 package br.andrew.sap.services.comercial.devolucao.v2
 
+import br.andrew.sap.infrastructure.sha256Hex
 import java.math.BigDecimal
 import java.math.RoundingMode
-import java.security.MessageDigest
 
 /** Uma linha de odbc/devolucao-entrega-apropriacao.sql. */
 data class LinhaPlanoApropriacao(
@@ -173,7 +173,6 @@ data class PlanoApropriacao(
         }
 
         /** SHA-256 (32 hex) de um texto canonico. */
-        fun hash(texto: String): String =
-            MessageDigest.getInstance("SHA-256").digest(texto.toByteArray()).joinToString("") { "%02x".format(it) }.take(32)
+        fun hash(texto: String): String = sha256Hex(texto).take(32)
     }
 }

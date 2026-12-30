@@ -18,7 +18,7 @@ import java.nio.file.Path
 /**
  * Com spring.security.disable=true nao existe login: o JwtAuthenticationFilter injeta um usuario
  * falso de SlpCode -1. Esse SlpCode nao existe em OSLP nem em @LIBERAPARA, entao sem o vinculo de
- * vendedor_admin a busca de produtos (order/produto-tabela-v2.sql) volta vazia e nao da para vender.
+ * vendedor_admin a busca de produtos (order/produto-tabela-v3.sql) volta vazia e nao da para vender.
  */
 class BypassVendedorAdminTest {
 
@@ -26,9 +26,10 @@ class BypassVendedorAdminTest {
 
     private val filtro = JwtAuthenticationFilter(jwtHandler, true)
 
-    //v1 = a consulta congelada que a API antiga ainda chama; v2 = a que esta API usa
+    //v1 e v2 = consultas congeladas que APIs anteriores ainda chamam; v3 = a que esta API usa
     private val produtoTabelaV1 = Files.readString(Path.of("src/main/resources/views/order/produto-tabela.sql"))
     private val produtoTabelaV2 = Files.readString(Path.of("src/main/resources/views/order/produto-tabela-v2.sql"))
+    private val produtoTabelaV3 = Files.readString(Path.of("src/main/resources/views/order/produto-tabela-v3.sql"))
 
     private fun parametros(sql : String) = ":(\\w+)".toRegex().findAll(sql).map { it.groupValues[1] }.toSortedSet()
 
@@ -59,7 +60,7 @@ class BypassVendedorAdminTest {
         Assertions.assertEquals(Int.MAX_VALUE, user.superVendedor())
     }
 
-    /** superVendedor e o interruptor que libera todas as tabelas de preco no produto-tabela-v2.sql. */
+    /** superVendedor e o interruptor que libera todas as tabelas de preco no produto-tabela-v3.sql. */
     @Test
     fun `vendedor comum continua limitado ao seu LIBERAPARA`() {
         val vendedor = User("42", "vendedor", br.andrew.sap.model.authentication.UserOriginEnum.SalePerson,
@@ -124,9 +125,15 @@ class BypassVendedorAdminTest {
         )
     }
 
+    /** Item e tabela de preco identificam a linha dentro da filial: com menos que isso a ordem empata e a pagina volta a variar. */
+    @Test
+    fun `produto-tabela v3 e a v2 com ordem unica`() {
+        Assertions.assertEquals(produtoTabelaV2.trim() + "\nORDER BY \"OITM\".\"ItemCode\", \"ITM1\".\"PriceList\"", produtoTabelaV3.trim())
+    }
+
     @Test
     fun `produto-tabela sem comentario SQL`() {
-        listOf("v1" to produtoTabelaV1, "v2" to produtoTabelaV2).forEach { (versao, sql) ->
+        listOf("v1" to produtoTabelaV1, "v2" to produtoTabelaV2, "v3" to produtoTabelaV3).forEach { (versao, sql) ->
             Assertions.assertFalse(sql.contains("--"),
                 "comentario quebra a view $versao depois do achatamento em uma linha")
             Assertions.assertFalse(sql.contains("/*"), "comentario de bloco tambem nao e aceito na $versao")

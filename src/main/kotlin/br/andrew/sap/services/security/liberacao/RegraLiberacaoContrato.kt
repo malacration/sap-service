@@ -13,7 +13,7 @@ package br.andrew.sap.services.security.liberacao
 enum class RegraLiberacaoContrato(val papelPadrao: String, val descricao: String) {
     FRETE_TROCA("otp_frete_digitacao", "Frete digitado na troca de venda futura"),
     INADIMPLENCIA_CONTRATO("libera_inadimplencia_contrato", "Troca em contrato com adiantamento vencido"),
-    DESCONTO_CONTRATO("libera_desconto_contrato", "Desconto acima do limite da comissao na troca");
+    DESCONTO_CONTRATO("libera_desconto_contrato", "Desconto acima do limite da comissão na troca");
 
     companion object {
         fun from(codigo: String?): RegraLiberacaoContrato? {
@@ -23,7 +23,7 @@ enum class RegraLiberacaoContrato(val papelPadrao: String, val descricao: String
 
         fun exigir(codigo: String?): RegraLiberacaoContrato =
             from(codigo) ?: throw IllegalArgumentException(
-                "Regra de liberacao '${codigo ?: ""}' nao existe. Use: ${entries.joinToString { it.name }}")
+                "Regra de liberação '${codigo ?: ""}' não existe. Use: ${entries.joinToString { it.name }}")
 
         val papeis: Set<String> get() = entries.map { it.papelPadrao }.toSet()
     }

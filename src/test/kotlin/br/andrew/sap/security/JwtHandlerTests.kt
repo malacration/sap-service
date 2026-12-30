@@ -10,7 +10,7 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority
 
 class JwtHandlerTests {
 
-    val service = JwtHandler(JwtSecretBean("windson-jose-pedro-gabriel-gadelha"))
+    val service = JwtHandler(JwtSecretBean("segredo-ficticio-usado-somente-nos-testes"))
 
     @Test
     fun testaTokenInicial(){

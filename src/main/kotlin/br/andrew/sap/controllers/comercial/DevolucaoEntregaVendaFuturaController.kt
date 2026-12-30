@@ -1,5 +1,7 @@
 package br.andrew.sap.controllers.comercial
 
+import br.andrew.sap.services.comercial.LeiturasContratoNoPrazo
+import br.andrew.sap.services.comercial.correcao.ConsultaEmAndamentoException
 import br.andrew.sap.model.authentication.User
 import br.andrew.sap.services.comercial.devolucao.DevolucaoEntregaVendaFuturaService
 import br.andrew.sap.services.comercial.devolucao.PreviaDivergenteException
@@ -9,7 +11,6 @@ import br.andrew.sap.services.comercial.operacao.ErroComCodigo
 import br.andrew.sap.services.comercial.operacao.ExecutorOperacoesVendaFutura
 import br.andrew.sap.services.comercial.operacao.OperacaoStore
 import br.andrew.sap.services.comercial.operacao.OperacaoVendaFutura
-import br.andrew.sap.services.comercial.operacao.SituacaoOperacao
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.security.core.Authentication
@@ -25,9 +26,10 @@ import org.springframework.web.server.ResponseStatusException
 /**
  * Devolucao de nota de entrega de venda futura pelo portal (papel vf_devolucao_entrega ou admin, e
  * filial da nota):
- *  - GET  {contrato}/entregas/{nota}/devolucao/previa   cabecalho, linhas, apropriacao e bloqueios gerais;
- *  - POST {contrato}/entregas/{nota}/devolucao/previa   a mesma previa com a selecao (valor estimado e assinatura);
+ *  - POST {contrato}/entregas/{nota}/devolucao/previa   previa da selecao (valor estimado, bloqueios e assinatura);
  *  - POST {contrato}/entregas/{nota}/devolucoes          enfileira (202 + operacao; 200 se ja concluida);
+ *  - GET  {contrato}/entregas/{nota}/devolucao/pendente  a que o portal gravou e nao terminou (204 = nenhuma);
+ *  - POST {contrato}/entregas/{nota}/devolucao/concluir  termina a pendente, de qualquer usuario ou navegador (202 + operacao);
  *  - GET  {contrato}/entregas/operacoes/{operacao}       estado da operacao (avisos; codigo PREVIA_DIVERGENTE).
  *
  * Idempotencia: a operacao e "devolucao-entrega:{nota}:{chave}". A mesma chave com outro conteudo e
@@ -40,49 +42,53 @@ class DevolucaoEntregaVendaFuturaController(
     private val service: DevolucaoEntregaVendaFuturaService,
     private val operacoes: ExecutorOperacoesVendaFutura,
     private val store: OperacaoStore,
+    private val leituras: LeiturasContratoNoPrazo,
 ) {
-
-    @GetMapping("/{contrato}/entregas/{nota}/devolucao/previa")
-    fun previa(@PathVariable contrato: Int, @PathVariable nota: Int, auth: Authentication): PreviaDevolucaoEntrega =
-        service.previa(contrato, nota, exigirPapel(auth))
 
     @PostMapping("/{contrato}/entregas/{nota}/devolucao/previa")
     fun previaSelecao(@PathVariable contrato: Int, @PathVariable nota: Int, @RequestBody pedido: PedidoDevolucaoEntrega,
-                      auth: Authentication): PreviaDevolucaoEntrega =
-        service.previa(contrato, nota, exigirPapel(auth), pedido)
+                      auth: Authentication): PreviaDevolucaoEntrega {
+        val usuario = exigirPapel(auth)
+        return leituras.contrato("previa-devolucao", contrato, listOf(nota, LeiturasContratoNoPrazo.recorte(usuario), pedido)) {
+            service.previa(contrato, nota, usuario, pedido)
+        }
+    }
 
     @PostMapping("/{contrato}/entregas/{nota}/devolucoes")
     fun devolver(@PathVariable contrato: Int, @PathVariable nota: Int, @RequestBody pedido: PedidoDevolucaoEntrega,
                  auth: Authentication): ResponseEntity<OperacaoVendaFutura> {
         val usuario = exigirPapel(auth)
-        require(pedido.chave.matches(Regex("[A-Za-z0-9-]{8,64}"))) { "Chave da operacao invalida" }
+        exigirChave(pedido.chave)
         require(pedido.linhas.isNotEmpty()) { "Informe a quantidade a devolver em pelo menos uma linha" }
         if (pedido.previaEsperada == null)
             throw PreviaDivergenteException("A confirmação veio sem a prévia; abra a devolução de novo.")
         val id = "devolucao-entrega:$nota:${pedido.chave}"
-        reservarChave(id, contrato, pedido, usuario)
+        store.reservarChave(id, contrato, assinatura(pedido), usuario,
+            "Esta confirmação já foi usada com outras quantidades; abra a devolução de novo")
         return VinculoAdiantamentoController.resposta(operacoes.iniciarComResultado(id, TIPO, contrato, usuario.name ?: usuario.userName) {
             service.executar(contrato, nota, pedido, id, usuario)
+        })
+    }
+
+    @GetMapping("/{contrato}/entregas/{nota}/devolucao/pendente")
+    fun pendente(@PathVariable contrato: Int, @PathVariable nota: Int, auth: Authentication): ResponseEntity<DevolucaoAConcluir> =
+        service.pendente(contrato, nota, exigirPapel(auth))?.let { ResponseEntity.ok(DevolucaoAConcluir(it.docEntry, it.docNum)) }
+            ?: ResponseEntity.noContent().build()
+
+    @PostMapping("/{contrato}/entregas/{nota}/devolucao/concluir")
+    fun concluir(@PathVariable contrato: Int, @PathVariable nota: Int, auth: Authentication): ResponseEntity<OperacaoVendaFutura> {
+        val usuario = exigirPapel(auth)
+        val operacao = checkNotNull(service.pendente(contrato, nota, usuario)?.operacao) { "Esta nota não tem devolução do portal pendente; atualize a tela." }
+        // o SAP diz que falta um passo: um registro CONCLUIDO nao vale
+        return VinculoAdiantamentoController.resposta(operacoes.iniciarComResultado(operacao, TIPO, contrato, usuario.name ?: usuario.userName, { false }) {
+            service.concluir(contrato, nota, operacao, usuario)
         })
     }
 
     @GetMapping("/{contrato}/entregas/operacoes/{operacao}")
     fun operacao(@PathVariable contrato: Int, @PathVariable operacao: String, auth: Authentication): OperacaoVendaFutura {
         exigirPapel(auth)
-        val estado = operacoes.consultar(operacao)
-        if (estado == null || estado.contrato != contrato || estado.tipo != TIPO)
-            throw ResponseStatusException(HttpStatus.NOT_FOUND, "Operacao nao encontrada")
-        return estado
-    }
-
-    /** Guarda a assinatura do corpo junto da chave: mesma chave com corpo diferente nao roda. */
-    private fun reservarChave(id: String, contrato: Int, pedido: PedidoDevolucaoEntrega, usuario: User) {
-        val registro = OperacaoVendaFutura("$id:pedido", assinatura(pedido), contrato, SituacaoOperacao.CONCLUIDO,
-            usuario.name ?: usuario.userName)
-        if (store.criar(registro)) return
-        val anterior = store.buscar(registro.id)
-        if (anterior != null && anterior.tipo != registro.tipo)
-            throw IllegalStateException("Esta confirmacao ja foi usada com outras quantidades; abra a devolucao de novo")
+        return operacoes.doContrato(operacao, contrato, TIPO)
     }
 
     private fun exigirPapel(auth: Authentication): User {
@@ -93,6 +99,9 @@ class DevolucaoEntregaVendaFuturaController(
 
     @ExceptionHandler(IllegalArgumentException::class)
     fun invalido(e: IllegalArgumentException) = ResponseEntity.badRequest().body(mapOf("message" to e.message))
+
+    @ExceptionHandler(ConsultaEmAndamentoException::class)
+    fun emAndamento(e: ConsultaEmAndamentoException) = ConsultaEmAndamentoHandler.resposta(e)
 
     @ExceptionHandler(IllegalStateException::class)
     fun conflito(e: IllegalStateException) = ResponseEntity.status(HttpStatus.CONFLICT)
@@ -112,3 +121,6 @@ class DevolucaoEntregaVendaFuturaController(
         }.let { br.andrew.sap.services.comercial.devolucao.v2.PlanoApropriacao.hash(it) }
     }
 }
+
+/** Devolucao gravada no SAP a espera dos passos finais. */
+class DevolucaoAConcluir(val docEntry: Int, val docNum: String?)

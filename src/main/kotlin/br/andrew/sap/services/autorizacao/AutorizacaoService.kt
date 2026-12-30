@@ -1,5 +1,10 @@
 package br.andrew.sap.services.autorizacao
 
+import br.andrew.sap.services.abstracts.SapIndisponivelException
+import br.andrew.sap.services.abstracts.nadaEnviado
+import br.andrew.sap.infrastructure.odata.Predicate
+import br.andrew.sap.infrastructure.odata.Filter
+import br.andrew.sap.infrastructure.odata.Condicao
 import br.andrew.sap.model.sap.documents.OrderSales
 import br.andrew.sap.model.sap.documents.Quotation
 import br.andrew.sap.model.sap.documents.base.Document
@@ -18,7 +23,21 @@ import br.andrew.sap.services.rastreio.CarimboPortal
 import br.andrew.sap.services.rastreio.IdentidadePortalService
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
+import br.andrew.sap.model.exceptions.CreditException
+import br.andrew.sap.model.exceptions.SapGenericException
+import br.andrew.sap.model.self.vendafutura.Contrato
+import br.andrew.sap.services.comercial.ContratoVendaFuturaService
+import br.andrew.sap.services.comercial.SaldoContratoVendaFuturaService
+import br.andrew.sap.services.comercial.SituacaoRecusadaException
+import br.andrew.sap.services.comercial.correcao.BloqueioDecisaoContrato
+import br.andrew.sap.services.comercial.exigirSemTituloVencido
+import br.andrew.sap.services.odbc.OdbcClient
+import br.andrew.sap.services.odbc.SqlResource
 import org.springframework.http.RequestEntity
+import org.springframework.web.client.HttpClientErrorException
+import java.math.BigDecimal
+import java.time.Duration
+import java.time.OffsetDateTime
 import org.springframework.stereotype.Service
 import org.springframework.web.client.RestTemplate
 
@@ -41,6 +60,19 @@ class AutorizacaoService(
     //essas mesmas classes vindas do SAP - reaproveitado aqui pro round-trip do payload
     private val objectMapper = OData().mapper
     private val logger = org.slf4j.LoggerFactory.getLogger(AutorizacaoService::class.java)
+    @org.springframework.beans.factory.annotation.Autowired
+    lateinit var travaContrato: br.andrew.sap.services.comercial.TravaContratoVendaFutura
+    @org.springframework.beans.factory.annotation.Autowired
+    lateinit var odbc: OdbcClient
+    @org.springframework.beans.factory.annotation.Autowired
+    lateinit var contratos: ContratoVendaFuturaService
+    @org.springframework.beans.factory.annotation.Autowired
+    lateinit var saldoContrato: SaldoContratoVendaFuturaService
+    @org.springframework.beans.factory.annotation.Autowired
+    lateinit var bloqueioDecisao: BloqueioDecisaoContrato
+    @org.springframework.beans.factory.annotation.Autowired
+    lateinit var descontoNoCabecalho: br.andrew.sap.services.documents.DescontoNoCabecalho
+    internal var carencia: Duration = Duration.ofMinutes(2)
 
     /** Venda retida por desconto acima da comissao grava o @LIB_DESCONTO antes do reenvio. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -65,6 +97,9 @@ class AutorizacaoService(
     fun getTodas(): List<Autorizacao> {
         return getAll(Autorizacao::class.java)
     }
+
+    fun getPendentes(): List<Autorizacao> =
+        getAll(Autorizacao::class.java, Filter(Predicate("U_status", StatusAutorizacao.PENDENTE, Condicao.EQUAL)))
 
     fun get(id: Int): Autorizacao {
         return getById(id).tryGetValue()
@@ -131,32 +166,48 @@ class AutorizacaoService(
                 .build()
         }.body ?: OData()
 
-    fun aprovar(id: Int, usuario: String): Autorizacao {
-        val autorizacao = get(id)
-        if (autorizacao.U_status != StatusAutorizacao.PENDENTE)
-            throw Exception("Essa autorizacao ja foi decidida (status atual: ${autorizacao.U_status})")
+    /**
+     * Repetir a aprovacao nao cria outro documento. Antes de gravar, a autorizacao guarda no SAP o ultimo documento que existia
+     * ([Autorizacao.U_tentativa]); se o resultado se perder, a repeticao procura o documento entre os criados depois dele. So quando
+     * nao aparece, passada a [carencia] (o SAP ainda pode estar gravando), a venda e enviada de novo.
+     */
+    fun aprovar(id: Int, usuario: String): Autorizacao = travaContrato.executarAutorizacao(id) { verificar ->
+        val contrato = contratoDoPayload(get(id).U_payload)
+        if (contrato == null) aprovarSobTrava(id, usuario, null, verificar)
+        else travaContrato.executar(contrato) { verificarContrato ->
+            aprovarSobTrava(id, usuario, contrato) { verificar(); verificarContrato() }
+        }
+    }
 
-        var liberacaoDesconto: Pair<String, String>? = null
-        // criador = quem pediu; o aprovador (usuario logado) fica como ultimo a alterar
-        val documentoCriado = CarimboPortal.comCriador(criadorDoPayload(autorizacao.U_payload)) { when (autorizacao.U_tipoDocumento) {
-            TipoDocumentoAutorizacao.COTACAO -> {
-                val documento = preparar(autorizacao, objectMapper.readValue(autorizacao.U_payload, Quotation::class.java), "COTACAO", usuario)
-                liberacaoDesconto = documento.U_lib_desconto?.let { it to "COTACAO" }
-                quotationsService.save(documento).tryGetValue<Document>()
+    private fun contratoDoPayload(payload: String): Int? {
+        val objeto = objectMapper.readTree(payload) ?: throw IllegalStateException("Autorizacao sem payload valido")
+        check(objeto.isObject) { "Autorizacao com payload invalido" }
+        val valor = objeto.get("U_venda_futura") ?: return null
+        if (valor.isNull) return null
+        return (valor.asText().toIntOrNull() ?: throw IllegalStateException("Contrato invalido na autorizacao"))
+            .takeIf { it > 0 }
+    }
+
+    private fun aprovarSobTrava(id: Int, usuario: String, contrato: Int?, verificar: () -> Unit): Autorizacao {
+        val autorizacao = get(id)
+        check(contratoDoPayload(autorizacao.U_payload) == contrato) { "O contrato da autorizacao mudou; atualize antes de aprovar" }
+        // o segundo clique de quem aprovou recebe a aprovacao que ja foi feita
+        if (autorizacao.U_status == StatusAutorizacao.APROVADO && autorizacao.U_autorizador == usuario) return autorizacao
+        exigirPendente(autorizacao)
+
+        val documentoCriado = documentoDaTentativa(autorizacao, contrato) ?: run {
+            if (contrato != null) {
+                val linhas = objectMapper.readTree(autorizacao.U_payload).get("DocumentLines")?.toList().orEmpty()
+                exigirVendaPermitida(contrato, linhas.map { it.get("ItemCode")?.asText() to it.get("Quantity")?.asText() }, verificar, aprovando = true)
             }
-            TipoDocumentoAutorizacao.PEDIDO_VENDA -> {
-                val documento = preparar(autorizacao, objectMapper.readValue(autorizacao.U_payload, OrderSales::class.java), "PEDIDO", usuario)
-                liberacaoDesconto = documento.U_lib_desconto?.let { it to "PEDIDO" }
-                ordersService.save(documento).tryGetValue<Document>()
-            }
-            else -> throw Exception("Tipo de documento desconhecido: ${autorizacao.U_tipoDocumento}")
-        } }
-        // o documento ja existe: a autorizacao sai de PENDENTE antes de qualquer passo que possa falhar,
-        // senao uma nova aprovacao criaria um segundo pedido
+            criarDocumento(autorizacao, usuario, verificar)
+        }
+        // o documento ja existe: a autorizacao sai de PENDENTE antes de qualquer passo que possa falhar
         autorizacao.U_status = StatusAutorizacao.APROVADO
         autorizacao.U_autorizador = usuario
         autorizacao.U_docEntryCriado = documentoCriado.docEntry
         update(autorizacao, "'$id'")
+        val liberacaoDesconto = documentoCriado.U_lib_desconto?.let { it to tipoDesconto(autorizacao) }
 
         // liga o @LIB_DESCONTO ao documento criado (uso unico, conferido pela TN da venda). Falha aqui nao
         // desfaz nada: a liberacao fica ATIVA e sem documento, e a TN aceita so um documento nessa janela.
@@ -169,18 +220,140 @@ class AutorizacaoService(
         return get(id)
     }
 
-    fun rejeitar(id: Int, usuario: String, observacao: String?): Autorizacao {
-        val autorizacao = get(id)
+    /**
+     * As conferencias da retirada: decisao pendente, contrato ativo, titulo vencido e saldo de cada item ([linhas]: produto e
+     * quantidade). Valem na aprovacao, porque o contrato pode ter mudado desde o pedido, e nas rotas gerais de cotacao, pedido e envio
+     * offline com U_venda_futura, que nao precisam vir da tela Retirar (decisao do usuario de 2026-12-28). Sob a trava do contrato.
+     */
+    fun exigirVendaPermitida(id: Int, linhas: List<Pair<String?, String?>>, verificar: () -> Unit, aprovando: Boolean = false) {
+        val vendido = linhas.filter { !it.first.isNullOrBlank() }.groupBy({ it.first!! }) { (item, quantidade) ->
+            quantidade?.toBigDecimalOrNull()?.takeIf { it.signum() > 0 }
+                ?: throw SituacaoRecusadaException("A quantidade de $item precisa ser maior que zero.")
+        }.mapValues { (_, q) -> q.reduce { a, b -> a + b } }
+        val contrato = contratos.getById(id).tryGetValue<Contrato>()
+        bloqueioDecisao.exigirLiberado(id)
+        saldoContrato.exigirAtivo(contrato, verificar)
+        contratos.exigirSemTituloVencido(contrato)
+        saldoContrato.exigirSaldo(id, vendido, aprovando)
+    }
+
+    private fun criarDocumento(autorizacao: Autorizacao, usuario: String, verificar: () -> Unit): Document {
+        val cotacao = autorizacao.U_tipoDocumento == TipoDocumentoAutorizacao.COTACAO
+        val payload = objectMapper.readValue(autorizacao.U_payload, if (cotacao) Quotation::class.java else OrderSales::class.java)
+        descontoNoCabecalho.recusarNaAprovacao(payload)
+        val documento = preparar(autorizacao, payload, tipoDesconto(autorizacao), usuario)
+        val base = ultimoDocumento(cotacao)
+        val liberacao = documento.U_lib_desconto.orEmpty()
+        verificar()
+        anotarTentativa(autorizacao, "$base|${OffsetDateTime.now()}|$liberacao")
+        // criador = quem pediu; o aprovador (usuario logado) fica como ultimo a alterar
+        val criado = try {
+            CarimboPortal.comCriador(criadorDoPayload(autorizacao.U_payload)) {
+                (if (documento is Quotation) quotationsService.save(documento) else ordersService.save(documento as OrderSales))
+                    .tryGetValue<Document>()
+            }
+        } catch (e: Exception) {
+            if (e is CreditException || e is SapGenericException || e is HttpClientErrorException) {
+                // recusado: nada foi gravado, a proxima aprovacao comeca do zero. Rascunho: a repeticao criaria outro
+                runCatching { anotarTentativa(autorizacao, if (e is CreditException) "$base|$RASCUNHO|$liberacao" else SEM_TENTATIVA) }
+                    .onFailure { logger.error("Autorizacao {}: recusa do SAP nao anotada", autorizacao.Code, it) }
+                throw e
+            }
+            if (nadaEnviado(e)) {
+                runCatching { anotarTentativa(autorizacao, SEM_TENTATIVA) }
+                    .onFailure { logger.error("Autorizacao {}: falta de conexao com o SAP nao anotada", autorizacao.Code, it) }
+                throw SapIndisponivelException(e)
+            }
+            logger.error("Autorizacao {}: nao se sabe se o documento foi criado", autorizacao.Code, e)
+            throw AprovacaoIncertaException(e)
+        }
+        // o campo nao e lido da resposta do SAP (Document.U_lib_desconto)
+        return criado.also { it.U_lib_desconto = documento.U_lib_desconto }
+    }
+
+    private fun anotarTentativa(autorizacao: Autorizacao, valor: String) {
+        autorizacao.U_tentativa = valor
+        update(autorizacao, "'${autorizacao.Code}'")
+    }
+
+    /** O documento que uma aprovacao anterior criou sem que a resposta chegasse; nulo = nao houve ou nao criou. */
+    private fun documentoDaTentativa(autorizacao: Autorizacao, contrato: Int?): Document? {
+        val (base, quando, liberacao) = autorizacao.U_tentativa?.split('|')?.takeIf { it.size == 3 } ?: return null
+        val cotacao = autorizacao.U_tipoDocumento == TipoDocumentoAutorizacao.COTACAO
+        val pedidas = quantidades(objectMapper.readValue(autorizacao.U_payload, Document::class.java).DocumentLines
+            .map { it.ItemCode.toString() to it.Quantity.toBigDecimal() })
+        val criado = odbc.consultar(SqlResource.carregar(if (cotacao) "odbc/autorizacao-cotacoes-depois.sql" else "odbc/autorizacao-pedidos-depois.sql"),
+            mapOf("cliente" to autorizacao.U_cardCode, "contrato" to (contrato ?: 0), "antes" to base.toInt()), 5000).rows
+            .groupBy { it["DocEntry"].toString().toBigDecimal().intValueExact() }.entries
+            .firstOrNull { (_, linhas) -> mesmas(quantidades(linhas.map { it["Item"].toString() to it["Quantidade"].toString().toBigDecimal() }), pedidas) }
+        if (criado != null)
+            return (if (cotacao) quotationsService.getById(criado.key) else ordersService.getById(criado.key)).tryGetValue<Document>()
+                .also { it.U_lib_desconto = liberacao.ifEmpty { null } }
+        if (quando == RASCUNHO) throw AprovacaoNoRascunhoException()
+        if (OffsetDateTime.parse(quando).plus(carencia).isAfter(OffsetDateTime.now())) throw AprovacaoIncertaException()
+        return null
+    }
+
+    private fun quantidades(itens: List<Pair<String, BigDecimal>>): Map<String, BigDecimal> = itens.groupBy({ it.first }, { it.second })
+        .mapValues { (_, q) -> q.fold(BigDecimal.ZERO, BigDecimal::add) }
+
+    /** O SAP arredonda as casas da quantidade. */
+    private fun mesmas(a: Map<String, BigDecimal>, b: Map<String, BigDecimal>) =
+        a.keys == b.keys && a.all { (item, q) -> (q - b.getValue(item)).abs() < FOLGA }
+
+    private fun ultimoDocumento(cotacao: Boolean): Int =
+        odbc.consultar(SqlResource.carregar("odbc/autorizacao-base.sql"), emptyMap(), 1).rows.single()[if (cotacao) "Cotacao" else "Pedido"]
+            .toString().toBigDecimal().intValueExact()
+
+    private fun tipoDesconto(autorizacao: Autorizacao): String = when (autorizacao.U_tipoDocumento) {
+        TipoDocumentoAutorizacao.COTACAO -> "COTACAO"
+        TipoDocumentoAutorizacao.PEDIDO_VENDA -> "PEDIDO"
+        else -> throw Exception("Tipo de documento desconhecido: ${autorizacao.U_tipoDocumento}")
+    }
+
+    private fun exigirPendente(autorizacao: Autorizacao) {
         if (autorizacao.U_status != StatusAutorizacao.PENDENTE)
-            throw Exception("Essa autorizacao ja foi decidida (status atual: ${autorizacao.U_status})")
+            throw SituacaoRecusadaException("Esta autorização já foi decidida (situação atual: ${autorizacao.U_status}).")
+    }
+
+    fun rejeitar(id: Int, usuario: String, observacao: String?): Autorizacao = travaContrato.executarAutorizacao(id) { verificar ->
+        val autorizacao = get(id)
+        exigirPendente(autorizacao)
+        // com o rascunho guardado no SAP quem decide e uma pessoa; sem ele, rejeitar deixaria valendo um documento ja criado
+        val contrato = contratoDoPayload(autorizacao.U_payload)
+        val criado = try { documentoDaTentativa(autorizacao, contrato) } catch (e: AprovacaoNoRascunhoException) { null }
+        if (criado != null) throw SituacaoRecusadaException("Uma aprovação anterior já criou o documento ${criado.docNum}. " +
+            "Aprove novamente para concluir ou cancele o documento no SAP antes de rejeitar.")
+        verificar()
 
         autorizacao.U_status = StatusAutorizacao.REJEITADO
         autorizacao.U_autorizador = usuario
         autorizacao.U_observacao = observacao
-        update(autorizacao, "'$id'")
-        return get(id)
+        try {
+            update(autorizacao, "'$id'")
+        } finally {
+            // o saldo do contrato mostra o que aguarda autorizacao; a aprovacao ja anota ao soltar a trava do contrato
+            contrato?.let(travaContrato::marcarAlterado)
+        }
+        get(id)
+    }
+
+    companion object {
+        /** Marca da tentativa: o documento ficou como rascunho no SAP, a espera de aprovacao de credito. */
+        private const val RASCUNHO = "RASCUNHO"
+        // texto vazio nao iria no PATCH e o valor antigo ficaria
+        private const val SEM_TENTATIVA = "-"
+        private val FOLGA = BigDecimal("0.01")
     }
 }
+
+/** Nao se sabe se o documento da autorizacao foi criado. */
+class AprovacaoIncertaException(cause: Throwable? = null) : RuntimeException("Não foi possível confirmar se o documento foi criado no SAP. " +
+    "Tente novamente em alguns minutos: se ele já existir, será aproveitado.", cause)
+
+/** O SAP guardou o documento como rascunho para a aprovacao de credito: repetir nao adianta, alguem precisa decidir o rascunho. */
+class AprovacaoNoRascunhoException : RuntimeException("O documento desta autorização está como rascunho no SAP, aguardando a aprovação de crédito. " +
+    "Decida o rascunho no SAP: se ele for aprovado, aprove esta autorização de novo para concluir; se for recusado, rejeite esta autorização.")
 
 @JsonIgnoreProperties(ignoreUnknown = true)
 class CodigoAutorizacao(@JsonProperty("Code") val Code: String? = null)

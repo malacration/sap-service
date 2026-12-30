@@ -1,5 +1,6 @@
 package br.andrew.sap.offline
 
+import br.andrew.sap.controllers.handler.ErroDto
 import br.andrew.sap.model.authentication.User
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.http.CacheControl
@@ -8,6 +9,7 @@ import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.security.core.Authentication
+import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
@@ -26,10 +28,19 @@ class OfflineCatalogController(private val store: OfflineCatalogStore) {
         @RequestParam(defaultValue = "false") force: Boolean
     ): ResponseEntity<OfflineCatalogJob> {
         val user = authentication as? User ?: return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build()
+        if (user.vinculoVendedorFalhou) throw VendedorNaoConsultadoException()
         val job = store.request(user, force)
         val status = if (job.state == OfflineCatalogJobState.READY) HttpStatus.OK else HttpStatus.ACCEPTED
         return ResponseEntity.status(status).body(job)
     }
+
+    /** Sem saber o vendedor o catalogo sairia sem clientes, e valeria por dias. */
+    class VendedorNaoConsultadoException :
+        RuntimeException("Não foi possível conferir o seu vendedor no SAP. O catálogo offline não foi gerado; tente novamente em instantes.")
+
+    @ExceptionHandler(VendedorNaoConsultadoException::class)
+    fun onVendedorNaoConsultado(e: VendedorNaoConsultadoException): ResponseEntity<ErroDto> =
+        ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(ErroDto(e.message!!, ""))
 
     @GetMapping("jobs/{jobId}")
     fun job(@PathVariable jobId: String, authentication: Authentication): ResponseEntity<OfflineCatalogJob> {

@@ -20,11 +20,23 @@ class BoletoNaoVerificadoException(message: String, cause: Throwable? = null) : 
  */
 @Service
 class StatusBoletoAdiantamentoService(private val odbc: OdbcClient, private val bankplus: BankPlusService) {
-    fun consultar(docEntry: Int, filial: Int): List<StatusBoletoAdiantamento> {
-        val linhas = odbc.consultar(SqlResource.carregar("odbc/adiantamento-bankplus-status.sql"), mapOf("docEntry" to docEntry), 1000)
-            .rows.map { StatusBoletoAdiantamento(it["NossoNumero"]?.toString(), it["Status"]?.toString()) }
-        if (linhas.isNotEmpty()) return linhas
-        return try {
+    fun consultar(docEntry: Int, filial: Int): List<StatusBoletoAdiantamento> =
+        consultarVarios(listOf(docEntry), filial).getValue(docEntry).getOrThrow()
+
+    /** One SQL read for all of them. A BankPlus REST failure is the result of its own advance; an SQL failure throws. */
+    fun consultarVarios(docEntries: List<Int>, filial: Int): Map<Int, Result<List<StatusBoletoAdiantamento>>> {
+        if (docEntries.isEmpty()) return emptyMap()
+        val linhas = odbc.consultar(SqlResource.carregar("odbc/adiantamento-bankplus-status.sql"), mapOf("docEntries" to docEntries), 1000)
+            .rows.groupBy({ it["DocEntry"].toString().toBigDecimal().intValueExact() },
+                { StatusBoletoAdiantamento(it["NossoNumero"]?.toString(), it["Status"]?.toString()) })
+        return docEntries.associateWith { docEntry ->
+            linhas[docEntry]?.let { Result.success(it) }
+                ?: try { Result.success(pelaRest(docEntry, filial)) } catch (e: BoletoNaoVerificadoException) { Result.failure(e) }
+        }
+    }
+
+    private fun pelaRest(docEntry: Int, filial: Int): List<StatusBoletoAdiantamento> =
+        try {
             if (bankplus.getEmpresas(comPrazo = true).none { it.codigoDaFilial == filial.toString() })
                 throw BoletoNaoVerificadoException("BankPlus sem empresa para a filial $filial")
             bankplus.getBoletosBy(filial.toString(), docEntry.toString(), OrigemBoletoEnum.adiantamento, comPrazo = true)
@@ -32,7 +44,6 @@ class StatusBoletoAdiantamentoService(private val odbc: OdbcClient, private val 
         } catch (e: BoletoNaoVerificadoException) {
             throw e
         } catch (e: Exception) {
-            throw BoletoNaoVerificadoException("Nao foi possivel consultar o boleto do adiantamento $docEntry no BankPlus", e)
+            throw BoletoNaoVerificadoException("Não foi possível consultar o boleto do adiantamento $docEntry no BankPlus", e)
         }
-    }
 }

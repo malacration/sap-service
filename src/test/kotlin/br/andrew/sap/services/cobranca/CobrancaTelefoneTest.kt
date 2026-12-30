@@ -13,7 +13,7 @@ class CobrancaTelefoneTest {
 
     @Test
     fun `usa o telefone fixo quando o parceiro tem os dois preenchidos`() {
-        assertEquals("6634211234", CobrancaTitulo.telefoneDeCobranca("6634211234", "66999998888"))
+        assertEquals("6630001234", CobrancaTitulo.telefoneDeCobranca("6630001234", "66999998888"))
     }
 
     @Test

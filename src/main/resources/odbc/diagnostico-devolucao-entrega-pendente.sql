@@ -25,7 +25,8 @@ WITH entregas AS (
     SELECT e."DocEntry", lanc."TransId"
     FROM entregas e
     INNER JOIN OJDT lanc ON lanc."Ref1" = TO_NVARCHAR(e."DocNum")
-        AND lanc."TransCode" = 'VFET'
+        AND lanc."TransCode" IN ('VFET', 'VFEC')
+        AND {{codigo-reclassificacao:lanc}} = 'VFET'
         AND lanc."Memo" LIKE 'Reclassifica% entrega. Mercadoria venda futura [' || TO_NVARCHAR(e."Contrato") || ']. NF Num ' || TO_NVARCHAR(e."DocNum")
         AND lanc."StornoToTr" IS NULL
         AND NOT EXISTS (SELECT 1 FROM OJDT rev WHERE rev."StornoToTr" = lanc."TransId")

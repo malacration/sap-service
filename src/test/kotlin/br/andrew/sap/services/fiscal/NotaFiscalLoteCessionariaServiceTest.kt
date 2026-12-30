@@ -162,12 +162,12 @@ class NotaFiscalLoteCessionariaServiceTest {
         val env = br.andrew.sap.model.sistema.SapEnvrioment("http://host-falso", "u", "p", "db")
         val servico = object : NotaFiscalLoteCessionariaService(env, rest, br.andrew.sap.mock.Mocks.getAuthService()) {
             override fun get(filter: Filter, order: OrderBy, page: Pageable) = OData().also {
-                it["value"] = listOf(CessionariaUdo("00000000000191", "Antigo", "00.000.000/0001-91", null, null, "Y"))
+                it["value"] = listOf(CessionariaUdo("00000123000122", "Antigo", "00.000.123/0001-22", null, null, "Y"))
             }
         }
-        servico.editar("00000000000191", CessionariaEditRequest("Novo", "Novo Ltda"))
+        servico.editar("00000123000122", CessionariaEditRequest("Novo", "Novo Ltda"))
         val patch = enviados.single { it.method == org.springframework.http.HttpMethod.PATCH }
-        assertEquals("http://host-falso" + servico.path() + "('00000000000191')", patch.url.toString())
+        assertEquals("http://host-falso" + servico.path() + "('00000123000122')", patch.url.toString())
         assertEquals(mapOf("Name" to "Novo", "U_NomePdf" to "Novo Ltda"), patch.body)
     }
 

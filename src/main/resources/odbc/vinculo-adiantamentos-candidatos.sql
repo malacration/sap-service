@@ -1,15 +1,16 @@
 WITH "Candidatos" AS (
-    SELECT D.*, C."U_orderDocEntry" AS "PedidoContrato"
+    SELECT D.*, C."U_orderDocEntry" AS "PedidoContrato", BP."DebPayAcct" AS "ContaCliente"
     FROM "@AR_CONTRATO_FUTURO" C
     INNER JOIN "ODPI" D ON D."CardCode" = C."U_cardCode" AND D."BPLId" = C."U_filial"
+    LEFT JOIN "OCRD" BP ON BP."CardCode" = C."U_cardCode"
     WHERE C."DocEntry" = :contrato
 )
 SELECT D."DocEntry", D."DocNum", D."DocDate", D."CardCode", D."BPLId", D."DocTotal",
-       D."PaidToDate", D."CANCELED", D."DocStatus", D."CtlAccount", D."U_venda_futura", D."TransId",
+       D."PaidToDate", D."CANCELED", D."DocStatus", D."CtlAccount", D."ContaCliente", D."U_venda_futura", D."TransId",
        CASE WHEN J."TransId" IS NULL THEN 0 ELSE 1 END AS "LancamentoExiste",
        D."U_TX_DocTypeRef", D."U_TX_DocEntryRef", P."DocStatus" AS "PedidoStatus",
        P."CANCELED" AS "PedidoCancelado", D."PedidoContrato",
-       COALESCE(PG."Pago", 0) AS "Pago", COALESCE(PG."PagamentosInvalidos", 0) AS "PagamentosInvalidos", COALESCE(A."Apropriado", 0) AS "Apropriado", COALESCE(A."ApropriacoesInvalidas", 0) AS "ApropriacoesInvalidas",
+       COALESCE(PG."Pago", 0) AS "Pago", COALESCE(PG."PagamentosInvalidos", 0) AS "PagamentosInvalidos", COALESCE(D."DpmAppl", 0) AS "Apropriado", CASE WHEN D."DpmAppl" IS NULL THEN 1 ELSE 0 END AS "ApropriacoesInvalidas",
        COALESCE(I."Parcelas", 0) AS "Parcelas", COALESCE(I."NaoQuitadas", 0) AS "NaoQuitadas",
        COALESCE(I."PagoParcelas", 0) AS "PagoParcelas", COALESCE(I."ParcelasInvalidas", 0) AS "ParcelasInvalidas",
        COALESCE(RC."Conciliacoes", 0) AS "Conciliacoes", COALESCE(RC."OutrasConciliacoes", 0) AS "OutrasConciliacoes",
@@ -24,13 +25,6 @@ LEFT JOIN (
     INNER JOIN "ORCT" R ON R."DocEntry" = L."DocNum" AND R."Canceled" = 'N'
     WHERE L."InvType" = '203' GROUP BY L."DocEntry"
 ) PG ON PG."DocEntry" = D."DocEntry"
-LEFT JOIN (
-    SELECT L."BaseAbs", SUM(L."DrawnSum") AS "Apropriado",
-           SUM(CASE WHEN L."DrawnSum" IS NULL THEN 1 ELSE 0 END) AS "ApropriacoesInvalidas"
-    FROM "INV9" L INNER JOIN "Candidatos" D0 ON D0."DocEntry" = L."BaseAbs"
-    INNER JOIN "OINV" N ON N."DocEntry" = L."DocEntry" AND N."CANCELED" = 'N'
-    GROUP BY L."BaseAbs"
-) A ON A."BaseAbs" = D."DocEntry"
 LEFT JOIN (
     SELECT I0."DocEntry", COUNT(*) AS "Parcelas",
            SUM(CASE WHEN COALESCE(I0."InsTotal", 0) - COALESCE(I0."PaidToDate", 0) > 0.01 THEN 1 ELSE 0 END) AS "NaoQuitadas",

@@ -143,7 +143,7 @@ class PainelCarregamentoPedidosOdbcTest {
     @Test
     fun `linha do odbc vira PainelIntegradoVendas`() {
         val row = linkedMapOf<String, Any?>(
-            "DocEntry" to 144095, "DocDate" to "20260929", "CardCode" to "CLI0002688", "CardName" to "PABLO",
+            "DocEntry" to 144095, "DocDate" to "20260929", "CardCode" to "CLI9000006", "CardName" to "CLIENTE",
             "SlpCode" to 12, "SlpName" to "Lucas", "ItemCode" to "PAC0000074", "Description" to "OX SUSTEN",
             "Usage" to 9, "DistribSum" to "234.5", "Quantity" to "30", "OnHand" to "95.5", "Incoterms" to "0",
             "Name" to null, "EmOrdemDeCarregamento" to null,

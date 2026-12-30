@@ -1,5 +1,7 @@
 package br.andrew.sap.controllers.documents
 
+import br.andrew.sap.services.security.acesso.AcessoLeituraDocumentoVenda
+import br.andrew.sap.controllers.comercial.AcessoContratoNegadoException
 import br.andrew.sap.infrastructure.BoletoIdsConfig
 import br.andrew.sap.infrastructure.odata.*
 import br.andrew.sap.model.authentication.User
@@ -20,6 +22,7 @@ import br.andrew.sap.services.documents.DocumentForAngular
 import br.andrew.sap.services.documents.InvoiceService
 import br.andrew.sap.services.documents.OrdersService
 import br.andrew.sap.services.fiscal.BankPlusService
+import br.andrew.sap.services.fiscal.lendoBoletoNoBanco
 import br.andrew.sap.services.cadastro.SalesPersonsService
 import org.slf4j.LoggerFactory
 import org.springframework.data.domain.Page
@@ -114,18 +117,32 @@ class InvoicesController(
     }
 
     @GetMapping("{id}/boletos")
-    fun getBoleto(@PathVariable id : String) : List<Boleto>{
+    fun getBoleto(@PathVariable id : String, auth: Authentication) : List<Boleto>{
         val invoice = invoice.getById("$id").tryGetValue<Invoice>()
-        return bankPlusService.getBoletosBy(
+        exigirLeitura(invoice, auth)
+        return lendoBoletoNoBanco { bankPlusService.getBoletosBy(
             invoice.getBPL_IDAssignedToInvoice(),
-            invoice.docEntry.toString())
+            invoice.docEntry.toString()) }
     }
 
     @GetMapping("/{id}/parcela/{idParcela}", produces = ["application/pdf"])
-    fun getPdf(@PathVariable id : String, @PathVariable idParcela : String) : ByteArray? {
-        val boletos = getBoleto(id)
+    fun getPdf(@PathVariable id : String, @PathVariable idParcela : String, auth: Authentication) : ByteArray? {
+        val boletos = getBoleto(id, auth)
         val boleto = boletos.firstOrNull{ it.numeroDaParcela.toString() == idParcela } ?: throw Exception("Boleto nao encontrado")
-        return bankPlusService.getPdf(boleto.id.toString())
+        return lendoBoletoNoBanco { bankPlusService.getPdf(boleto.id.toString()) }
+    }
+
+    /** O vendedor_viewer e os papeis da venda futura so imprimem o que veem. Os outros papeis destas rotas seguem como estavam. */
+    private fun exigirLeitura(nota: Invoice, auth: Authentication) {
+        val usuario = auth as? User ?: return
+        if (usuario.roles.none { it in IMPRIMEM_O_QUE_VEEM } || usuario.roles.any { it in IMPRIMEM_QUALQUER_NOTA }) return
+        if (!AcessoLeituraDocumentoVenda.pode(usuario, nota.salesPersonCode, nota.getBPL_IDAssignedToInvoice().toIntOrNull()))
+            throw AcessoContratoNegadoException("Você não tem permissão para ver este documento.")
+    }
+
+    private companion object {
+        val IMPRIMEM_O_QUE_VEEM = setOf(User.VIEWER, "vf_adiantamento", "vf_devolucao_entrega")
+        val IMPRIMEM_QUALQUER_NOTA = setOf("vendedor", "vendedor_admin", "cobranca", "business_partner", "controladoria")
     }
 
     @GetMapping("pix")

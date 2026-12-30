@@ -20,6 +20,8 @@ data class DocumentoGerado(val tipo: String, val docEntry: Int, val docNum: Int?
 /** Erro de operacao com codigo estavel para a tela (ex.: PREVIA_DIVERGENTE). */
 interface ErroComCodigo {
     val codigo: String
+    /** O que ja foi gravado antes da falha, para a tela listar. */
+    val documentos: List<DocumentoGerado> get() = emptyList()
 }
 
 /** O que uma operacao gravou e o que o usuario precisa saber dela (ex.: saldo que ficou para baixa manual). */
@@ -54,7 +56,7 @@ data class OperacaoVendaFutura(
 
 @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
 class OperacaoIndisponivelException(cause: Throwable) :
-    RuntimeException("Nao foi possivel registrar a operacao do contrato; tente novamente", cause)
+    RuntimeException("Não foi possível registrar a operação do contrato; tente novamente", cause)
 
 interface OperacaoStore {
     fun buscar(id: String): OperacaoVendaFutura?
@@ -100,7 +102,7 @@ class RedisOperacaoStore(private val redis: ObjectProvider<StringRedisTemplate>)
     }
 
     override fun substituir(esperada: OperacaoVendaFutura, nova: OperacaoVendaFutura): Boolean {
-        require(esperada.id == nova.id) { "Operacoes diferentes" }
+        require(esperada.id == nova.id) { "Operações diferentes" }
         return comRedis({
             var trocou = false
             locais.computeIfPresent(esperada.id) { _, atual ->

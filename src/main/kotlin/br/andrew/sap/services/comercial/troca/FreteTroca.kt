@@ -1,5 +1,6 @@
 package br.andrew.sap.services.comercial.troca
 
+import br.andrew.sap.services.comercial.emReais
 import br.andrew.sap.model.self.vendafutura.TipoFrete
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -99,14 +100,14 @@ object FreteTroca {
         val manual = e.freteManualPorUnidade
 
         when (e.tipo) {
-            TipoFrete.INDEFINIDO -> erros += "Nao foi possivel identificar se o contrato e de entrega ou retirada " +
-                "(o pedido de origem esta sem Incoterms). Classifique o contrato antes da troca."
+            TipoFrete.INDEFINIDO -> erros += "Não foi possível identificar se o contrato é de entrega ou retirada " +
+                "(o pedido de origem está sem Incoterms). Classifique o contrato antes da troca."
             TipoFrete.RETIRADA -> {
                 if (e.freteAtual.signum() != 0)
-                    erros += "Contrato de retirada com valor de frete (R$ ${e.freteAtual.setScale(2, RoundingMode.HALF_UP)}). " +
+                    erros += "Contrato de retirada com valor de frete (${e.freteAtual.emReais()}). " +
                         "Corrija o frete do contrato antes da troca."
                 if (manual != null)
-                    erros += "Contrato de retirada nao tem frete: nao informe frete na troca."
+                    erros += "Contrato de retirada não tem frete: não informe frete na troca."
             }
             TipoFrete.ENTREGA -> {
                 if (e.freteAtual.signum() <= 0)
@@ -114,9 +115,9 @@ object FreteTroca {
             }
         }
         if (manual != null && manual.signum() < 0)
-            erros += "O frete digitado nao pode ser negativo."
+            erros += "O frete digitado não pode ser negativo."
         if (manual != null && liquida.signum() <= 0 && e.tipo == TipoFrete.ENTREGA)
-            erros += "Frete digitado so vale quando a troca adiciona quantidade ao contrato."
+            erros += "Frete digitado só vale quando a troca adiciona quantidade ao contrato."
 
         if (erros.isNotEmpty() || e.tipo != TipoFrete.ENTREGA)
             return ResultadoFreteTroca(e.freteAtual, erros = erros, avisos = avisos)
@@ -131,7 +132,7 @@ object FreteTroca {
     private fun remover(e: EntradaFreteTroca, quantidade: BigDecimal, avisos: MutableList<String>): ResultadoFreteTroca {
         val abatido = e.saldo.freteDe(quantidade)
         if (abatido == null) {
-            avisos += "O contrato nao tem saldo de frete a abater; o frete fica como esta."
+            avisos += "O contrato não tem saldo de frete a abater; o frete fica como está."
             return ResultadoFreteTroca(e.freteAtual, ParteFrete(quantidade, BigDecimal.ZERO.setScale(4), BigDecimal.ZERO.setScale(2), BaseFrete.RESIDUAL), avisos = avisos)
         }
         // nunca abaixo de zero nem acima do frete atual
@@ -153,13 +154,13 @@ object FreteTroca {
             e.tabela(referencia.toDouble())
         } catch (ex: Exception) {
             return ResultadoFreteTroca(e.freteAtual, erros = listOf(
-                "Nao foi possivel calcular o frete da quantidade adicionada: ${ex.message}. " +
-                    "Corrija o cadastro de frete ou informe o frete com codigo de liberacao."), avisos = avisos)
+                "Não foi possível calcular o frete da quantidade adicionada: ${ex.message}. " +
+                    "Corrija o cadastro de frete ou informe o frete com código de liberação."), avisos = avisos)
         }
         val (porUnidade, base) = if (tabela.porUnidade != null) {
             tabela.porUnidade to BaseFrete.TABELA
         } else {
-            avisos += "Depois da troca o contrato fica abaixo do minimo de entrega da regiao " +
+            avisos += "Depois da troca o contrato fica abaixo do mínimo de entrega da região " +
                 "(${tabela.minimoEntrega} unidades). Mantido o frete por unidade do contrato."
             val contrato = e.saldo.porUnidade()
                 ?: if (e.quantidadeAtual.signum() > 0) e.freteAtual.divide(e.quantidadeAtual, 4, RoundingMode.HALF_UP) else BigDecimal.ZERO

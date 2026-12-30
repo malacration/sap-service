@@ -13,18 +13,18 @@ class AddressJson {
     val json ="{\n" +
             "\t\"telefone\": \"\",\n" +
             "\t\"idCliente\": 1,\n" +
-            "\t\"nome\": \"SOVIS SERVICOS EM TECNOLOGIA DA INFORMACAO LTDA\",\n" +
-            "\t\"cpfCnpj\": \"09177771000123\",\n" +
-            "\t\"email\": \"atendimentosuporte@sovis.com.br\",\n" +
+            "\t\"nome\": \"EMPRESA EXEMPLO LTDA\",\n" +
+            "\t\"cpfCnpj\": \"11222333000181\",\n" +
+            "\t\"email\": \"contato@example.com\",\n" +
             "\t\"endereco\": {\n" +
             "\t\t\"tipoEndereco\": \"RUA\",\n" +
-            "\t\t\"cidade\": \"CASCAVEL\",\n" +
+            "\t\t\"cidade\": \"CIDADE EXEMPLO\",\n" +
             "\t\t\"estado\": \"PR\",\n" +
-            "\t\t\"numero\": 3161,\n" +
+            "\t\t\"numero\": 100,\n" +
             "\t\t\"bairro\": \"CENTRO\",\n" +
             "\t\t\"pais\": \"BR\",\n" +
-            "\t\t\"rua\": \"R CARLOS GOMES\",\n" +
-            "\t\t\"cep\": 85803000\n" +
+            "\t\t\"rua\": \"RUA EXEMPLO\",\n" +
+            "\t\t\"cep\": 76900000\n" +
             "\t}\n" +
             "}"
 

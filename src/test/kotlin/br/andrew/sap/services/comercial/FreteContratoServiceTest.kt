@@ -97,7 +97,7 @@ class FreteContratoServiceTest {
 
         val erro = assertThrows<Exception> { service.calcula(2, 99, 5.0) }
 
-        assertTrue(erro.message!!.contains("nao esta vinculada a regiao de frete VIGENTE"), erro.message)
+        assertTrue(erro.message!!.contains("não está vinculada à região de frete VIGENTE"), erro.message)
     }
 
     /** Regiao cobre a localidade mas sem distancia cadastrada: calcularFrete devolve null. */
@@ -110,7 +110,7 @@ class FreteContratoServiceTest {
 
         val erro = assertThrows<Exception> { service.calcula(2, 20, 5.0) }
 
-        assertTrue(erro.message!!.contains("falta a distancia"), erro.message)
+        assertTrue(erro.message!!.contains("falta a distância"), erro.message)
     }
 
     @Test
@@ -169,6 +169,17 @@ class FreteContratoServiceTest {
     }
 
     @Test
+    fun `sem shipToCode usa o endereco da localidade preferida, senao o primeiro`() {
+        cliente(endereco("ENTREGA", 20), endereco("COBRANCA", 30, AddresType.bo_BillTo), endereco("FAZENDA", 30))
+        fun nome(shipTo: String?, localidade: Int?) = service.enderecoEntrega("C0001", shipTo, AddresType.bo_ShipTo, localidade).addressName
+
+        assertEquals("FAZENDA", nome(null, 30))
+        assertEquals("FAZENDA", nome(" ", 30))
+        assertEquals("ENTREGA", nome(null, 99))
+        assertEquals("ENTREGA", nome("ENTREGA", 30), "o escolhido na tela vale mais que a localidade")
+    }
+
+    @Test
     fun `devolve o nome do endereco escolhido explicitamente`() {
         cliente(endereco("ENTREGA", 20), endereco("FAZENDA", 30))
 
@@ -186,7 +197,7 @@ class FreteContratoServiceTest {
             service.localidadeDoEndereco("C0001", "ENTREGA", AddresType.bo_ShipTo)
         }
 
-        assertTrue(erro.message!!.contains("nao possui localidade"), erro.message)
+        assertTrue(erro.message!!.contains("não possui localidade"), erro.message)
     }
 
     @Test
@@ -240,16 +251,16 @@ class FreteContratoServiceTest {
         whenever(localidadeService.getById(any<String>())).doThrow(RuntimeException("sem nome"))
 
         comRegioes(regiaoTroca())
-        assertTrue(assertThrows<Exception> { service.freteUnitario(2, 99, 416.0) }.message!!.contains("nao esta vinculada"))
+        assertTrue(assertThrows<Exception> { service.freteUnitario(2, 99, 416.0) }.message!!.contains("não está vinculada"))
 
         comRegioes(regiaoTroca().also { it.linhas.first().U_Distancia = null })
-        assertTrue(assertThrows<Exception> { service.freteUnitario(2, 36, 416.0) }.message!!.contains("Falta a distancia"))
+        assertTrue(assertThrows<Exception> { service.freteUnitario(2, 36, 416.0) }.message!!.contains("Falta a distância"))
 
         comRegioes(regiaoTroca().also { r -> r.faixas.first { it.U_QtdeAte == 200 }.U_ValorKm = null })
         assertTrue(assertThrows<Exception> { service.freteUnitario(2, 36, 416.0) }.message!!.contains("sem valor por km"))
 
         comRegioes(regiaoTroca().also { it.faixas.clear() })
-        assertTrue(assertThrows<Exception> { service.freteUnitario(2, 36, 416.0) }.message!!.contains("nao tem faixa"))
+        assertTrue(assertThrows<Exception> { service.freteUnitario(2, 36, 416.0) }.message!!.contains("não tem faixa"))
 
         comRegioes()
         assertTrue(assertThrows<Exception> { service.freteUnitario(2, 36, 416.0) }.message!!.contains("filial 2"))

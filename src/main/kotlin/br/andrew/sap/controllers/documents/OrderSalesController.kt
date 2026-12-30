@@ -1,6 +1,8 @@
 package br.andrew.sap.controllers.documents
 
+import br.andrew.sap.services.comercial.SituacaoRecusadaException
 import br.andrew.sap.events.OrderSalesSaveEvent
+import br.andrew.sap.controllers.comercial.AcessoContratoVendaFutura
 import br.andrew.sap.infrastructure.WarehouseDefaultConfig
 import br.andrew.sap.infrastructure.configurations.DistribuicaoCustoByBranchConfig
 import br.andrew.sap.infrastructure.odata.*
@@ -63,6 +65,8 @@ class OrderSalesController(val ordersService: OrdersService,
 ) {
 
     val logger = LoggerFactory.getLogger(OrderSalesController::class.java)
+    @org.springframework.beans.factory.annotation.Autowired
+    lateinit var descontoNoCabecalho: br.andrew.sap.services.documents.DescontoNoCabecalho
 
     @PostMapping("")
     fun saveForSovis(@RequestBody pedido : PedidoVenda): Any {
@@ -70,6 +74,7 @@ class OrderSalesController(val ordersService: OrdersService,
             it.usaBrenchDefaultWarehouse(WarehouseDefaultConfig.warehouses)
             it.setDistribuicaoCusto(DistribuicaoCustoByBranchConfig.distibucoesCustos)
         }
+        descontoNoCabecalho.recusar(order)
         try {
             val retorno = ordersService.save(order).tryGetValue<OrderSales>()
             applicationEventPublisher.publishEvent(OrderSalesSaveEvent(retorno))
@@ -115,8 +120,10 @@ class OrderSalesController(val ordersService: OrdersService,
     }
 
     @PostMapping("listar/nextlink")
-    fun listarNextLink(@RequestBody nextLink: String): NextLink<OrderSalesListItem> {
-        return ordersService.listarNextLink(nextLink)
+    fun listarNextLink(@RequestBody nextLink: String, auth: Authentication): ResponseEntity<NextLink<OrderSalesListItem>> {
+        if (auth !is User)
+            return ResponseEntity.noContent().build()
+        return ResponseEntity.ok(ordersService.proximaPaginaDaLista(auth, nextLink))
     }
 
     @GetMapping("pix/{docEntry}")
@@ -141,16 +148,34 @@ class OrderSalesController(val ordersService: OrdersService,
         )
     }
 
+    @org.springframework.beans.factory.annotation.Autowired
+    lateinit var travaContrato: br.andrew.sap.services.comercial.TravaContratoVendaFutura
+    @org.springframework.beans.factory.annotation.Autowired
+    lateinit var contratosVendaFutura: br.andrew.sap.services.comercial.ContratoVendaFuturaService
+
     @PostMapping("angular")
     fun saveForAngular(@RequestBody pedido : OrderSales, auth : Authentication): ResponseEntity<Any> {
+        val contrato = pedido.U_venda_futura?.takeIf { it > 0 }
+        if (contrato != null) AcessoContratoVendaFutura.exigirMovimentacao(contratosVendaFutura, contrato, auth)
+        return if (contrato == null) salvarAngular(pedido, auth) { }
+        else travaContrato.executar(contrato) { verificar ->
+            autorizacaoService.exigirVendaPermitida(contrato, pedido.DocumentLines.map { it.ItemCode to it.Quantity }, verificar)
+            salvarAngular(pedido, auth, verificar)
+        }
+    }
+
+    private fun salvarAngular(pedido: OrderSales, auth: Authentication, verificar: () -> Unit): ResponseEntity<Any> {
+        descontoNoCabecalho.recusar(pedido)
         val document = DocumentForAngular(freteManual).prepareToSave(pedido,itemService,businessPartnersService,regiaoService,localidadeService,auth)
         val motivo = regraAutorizacaoService.avaliar(document)
         if(motivo != null){
+            verificar()
             val autorizacao = autorizacaoService.criar(
                 TipoDocumentoAutorizacao.PEDIDO_VENDA, motivo, document, (auth as User).userName)
             return ResponseEntity.accepted().body(AutorizacaoPendenteDto(autorizacao.Code, motivo))
         }
         telegramService.send("Criando pedido pelo portal cliente")
+        verificar()
         return ResponseEntity.ok(ordersService.save(document).tryGetValue<Document>().also {
             try{
                 applicationEventPublisher.publishEvent(it)
@@ -190,8 +215,7 @@ class OrderSalesController(val ordersService: OrdersService,
 
     @PostMapping("/searchAll")
     fun search(@RequestBody nextLink : String): NextLink<OrderSales> {
-        val result = ordersService.fullSearchTextFallBack2(nextLink)
-        return result ?: NextLink(emptyList(), "")
+        return ordersService.proximaPaginaDaOrdem(nextLink)
     }
 
     @GetMapping("/pedido/all/{docEntry}/{order2}/order-id")
@@ -199,7 +223,14 @@ class OrderSalesController(val ordersService: OrdersService,
         val order = ordersService.getById(docEntry).tryGetValue<OrderSales>()
 
         //Mesma guarda do carregamento: pedido cancelado/fechado ou sem linha aberta nao leva PATCH.
-        CarregamentoService.vinculoDoPedido(order, order2.toString(), carregamentoService.linhasComDestino(listOf(docEntry)))?.let { ordersService.update(it, docEntry.toString()) }
+        val comDestino = carregamentoService.linhasComDestino(listOf(docEntry))
+        carregamentoService.emOutraOrdemAtiva(listOf(order), order2, comDestino).takeIf { it.isNotEmpty() }
+            ?.let { throw SituacaoRecusadaException(CarregamentoService.avisoEmOutraOrdem(it)) }
+        carregamentoService.faturadosEmParte(listOf(order), comDestino).takeIf { it.isNotEmpty() }
+            ?.let { throw SituacaoRecusadaException(CarregamentoService.avisoVincularFaturado(it)) }
+        CarregamentoService.comDescontoEFrete(listOf(order), comDestino).takeIf { it.isNotEmpty() }
+            ?.let { throw SituacaoRecusadaException(CarregamentoService.avisoDescontoEFrete(it)) }
+        CarregamentoService.vinculoDoPedido(order, order2.toString(), comDestino)?.let { ordersService.update(it, docEntry.toString()) }
     }
 
 
@@ -212,7 +243,7 @@ class OrderSalesController(val ordersService: OrdersService,
 
     @PostMapping("/findAllLoadOrders")
     fun findAllLoadOrders(@RequestBody nextLink: String): NextLink<OrderSales> {
-        val result = sqlQueriesService.nextLink(nextLink)!!.tryGetNextValues<OrderSales>()
+        val result = ordersService.proximaPaginaDaOrdem(nextLink)
         return NextLink(CarregamentoService.padronizarDocDate(carregamentoService.preencherUsageName(result.content)), result.nextLink)
     }
 

@@ -43,4 +43,18 @@ class ReclassificacaoLegadoTest {
         sap(listOf(), listOf())
         assertThrows<IllegalStateException> { service.reclassificacaoComLegado(nota) }
     }
+
+    @Test fun `memo antigo exige uma linha do cliente da nota`() {
+        var cliente: Any? = null
+        whenever(odbc.consultar(any(), any(), any())).thenAnswer {
+            val params = it.getArgument<Map<String, Any?>>(1)
+            if (params["memo"] == MEMO_RECLASSIFICACAO_LEGADO) cliente = params["cliente"]
+            QueryResponse(rows = if (params["memo"] == MEMO_RECLASSIFICACAO_LEGADO) listOf(linha(2)) else listOf())
+        }
+        assertEquals(2, service.reclassificacaoComLegado(nota).transId)
+        assertEquals("C1", cliente)
+        val sql = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/resources/odbc/reclassificacao-entrega-legado-ativa.sql"))
+        assert("\"ShortName\" = :cliente" in sql)
+    }
 }
+

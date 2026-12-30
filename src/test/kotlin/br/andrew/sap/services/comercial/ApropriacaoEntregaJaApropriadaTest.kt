@@ -32,6 +32,10 @@ class ApropriacaoEntregaJaApropriadaTest {
 
     private fun service(apropriacoes: List<Map<String, Any?>>): ApropriacaoVendaFuturaService {
         val odbc = mock<OdbcClient> {
+            // apropriacao ja conciliada: so o VFET a mais continua em aberto na redutora
+            on { consultar(any(), eq(mapOf("nota" to 249752, "vfet" to 1491668, "conta" to "1.1.2.01")), any()) } doReturn QueryResponse(
+                rows = listOf(mapOf("Origem" to "VFET", "TransId" to 1491668, "Linha" to 1, "ShortName" to "CLI9000014",
+                    "Debito" to "19714.37", "Credito" to "0")))
             on { consultar(any(), eq(mapOf("nota" to 249752)), any()) } doReturn QueryResponse(rows = apropriacoes)
         }
         return ApropriacaoVendaFuturaService(
@@ -40,7 +44,7 @@ class ApropriacaoEntregaJaApropriadaTest {
         )
     }
 
-    private val entrega = Invoice("CLI0005057", null, listOf(Product("PAC0000100", "1", "19714.37")), "4").also {
+    private val entrega = Invoice("CLI9000014", null, listOf(Product("PAC0000100", "1", "19714.37")), "4").also {
         it.docEntry = 249752
         it.docNum = "72733"
         it.U_venda_futura = 342

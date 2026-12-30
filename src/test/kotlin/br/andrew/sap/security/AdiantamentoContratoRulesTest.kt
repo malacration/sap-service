@@ -41,4 +41,18 @@ class AdiantamentoContratoRulesTest {
         assertDoesNotThrow { VinculoAdiantamentoController.exigirPapelAdiantamento(usuario("vf_adiantamento")) }
         assertDoesNotThrow { VinculoAdiantamentoController.exigirPapelAdiantamento(usuario("admin")) }
     }
+
+    @Test
+    fun `encerrar e do vendedor e do vendedor_admin, vf_adiantamento so emite`() {
+        listOf("vendedor", "vendedor_admin").forEach { papel ->
+            assertTrue(autorizacao.isAuthorized("/contrato-venda-futura/658/encerrar", "post", usuario(papel)), papel)
+            assertTrue(autorizacao.isAuthorized("/contrato-venda-futura/658/encerramento/previa", "get", usuario(papel)), papel)
+            assertTrue(autorizacao.isAuthorized("/contrato-venda-futura/658/encerramento/operacoes/encerrar-658", "get", usuario(papel)), papel)
+            assertTrue(autorizacao.isAuthorized("/contrato-venda-futura/658/emissao-adiantamentos", "post", usuario(papel)), papel)
+        }
+        listOf("vf_adiantamento", "cobranca").forEach { papel ->
+            assertFalse(autorizacao.isAuthorized("/contrato-venda-futura/658/encerrar", "post", usuario(papel)), papel)
+        }
+        assertTrue(autorizacao.isAuthorized("/contrato-venda-futura/658/emissao-adiantamentos", "post", usuario("vf_adiantamento")))
+    }
 }

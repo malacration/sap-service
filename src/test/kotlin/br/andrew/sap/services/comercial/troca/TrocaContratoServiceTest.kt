@@ -1,5 +1,7 @@
 package br.andrew.sap.services.comercial.troca
 
+import br.andrew.sap.services.batch.respostaMultipartSap
+
 import br.andrew.sap.infrastructure.odata.OData
 import br.andrew.sap.model.sap.documents.DocumentTypes
 import br.andrew.sap.model.sap.documents.OrderSales
@@ -76,16 +78,48 @@ class TrocaContratoServiceTest {
     private val prazos = mock<br.andrew.sap.services.comercial.PrazoPagamentoService>()
     private val originais = mock<VencimentosOriginaisService>()
     private val registroDesconto = mock<br.andrew.sap.services.pricing.LiberacaoDescontoService>()
+    private val reservasRetirada = mock<ReservasRetiradaVendaFutura>()
+    private val saldoContrato = mock<br.andrew.sap.services.comercial.SaldoContratoVendaFuturaService>()
+    /** Entrega liquida que o saldo do contrato informa, por item. */
+    private val entregueNoSaldo = mutableMapOf<String, String>()
+    private val boletosBanco = mock<br.andrew.sap.services.comercial.StatusBoletoAdiantamentoService>()
     private val otp = TravaOtpService("segredo", 120, 6)
     private val store = InMemoryLiberacaoStore()
     private val liberacao = LiberacaoContratoService(store, otp, mock<TelegramRequestService>(), 30, 5, 5, 10, 60)
-    private val trava = TravaContratoVendaFutura(StaticListableBeanFactory().getBeanProvider(StringRedisTemplate::class.java))
+    private val trava = TravaContratoVendaFutura(StaticListableBeanFactory().getBeanProvider(StringRedisTemplate::class.java), true)
     private val service = TrocaContratoService(contratoService, orderService, invoiceService, creditNotesService, itemService,
         comissaoService, freteService, condicao, adiantamentos, classificacao, liberacao, trava, batch,
-        DescontoTrocaService(LimiteDescontoService(comissaoService, prazos)), registroDesconto, originais).also {
+        DescontoTrocaService(LimiteDescontoService(comissaoService, prazos)), registroDesconto, originais, reservasRetirada).also {
         it.clock = Clock.fixed(Instant.parse("2026-12-16T15:00:00Z"), ZoneId.of("America/Porto_Velho"))
+        it.boletosBanco = boletosBanco
+        it.saldoContrato = saldoContrato
     }
     private val vendedor = Solicitante("V1", "Vendedor", login = "login.vendedor")
+
+    @Test fun `contrato a espera de decisao mostra o motivo na previa e recusa a troca sem gravar`() {
+        carrega(contrato(frete = 0.0, tipo = "RETIRADA"))
+        val bloqueio = mock<br.andrew.sap.services.comercial.correcao.BloqueioDecisaoContrato>()
+        val mensagem = br.andrew.sap.services.comercial.correcao.BloqueioDecisaoContrato.MENSAGEM
+        whenever(bloqueio.motivo(658)).thenReturn(mensagem)
+        whenever(bloqueio.exigirLiberado(658)).thenThrow(br.andrew.sap.services.comercial.SituacaoRecusadaException(mensagem))
+        service.bloqueioDecisao = bloqueio
+        val pedido = PedidoTroca("658", listOf(), listOf(produto(10.0)))
+        assertEquals(listOf("$mensagem."), service.previa(pedido, vendedor).erros)
+        assertEquals(mensagem, assertThrows<IllegalStateException> { service.executar(pedido, vendedor) }.message)
+        verify(batch, never()).run(any<BatchList>())
+    }
+
+    @Test fun `troca exige boleto cancelado e falha fechada quando banco indisponivel`() {
+        val selecionado = listOf(BoletoTroca(1, 1, BigDecimal.TEN, null))
+        for (status in listOf("Aberto", "Pago", null)) {
+            whenever(boletosBanco.consultar(1, 2)).thenReturn(listOf(br.andrew.sap.services.comercial.StatusBoletoAdiantamento("123", status)))
+            assertThrows<IllegalStateException> { service.conferirPagamentoNoBanco(contrato(), selecionado) }
+        }
+        whenever(boletosBanco.consultar(1, 2)).thenThrow(IllegalStateException("indisponivel"))
+        assertThrows<IllegalStateException> { service.conferirPagamentoNoBanco(contrato(), selecionado) }
+        org.mockito.kotlin.doReturn(listOf(br.andrew.sap.services.comercial.StatusBoletoAdiantamento("123", " Cancelado "))).whenever(boletosBanco).consultar(1, 2)
+        service.conferirPagamentoNoBanco(contrato(), selecionado)
+    }
 
     init {
         whenever(originais.consultar(any())).thenAnswer { call ->
@@ -122,6 +156,9 @@ class TrocaContratoServiceTest {
 
     private fun carrega(c: Contrato) {
         whenever(contratoService.getById("658")).doReturn(OData(linkedMapOf("value" to OData().mapper.writeValueAsString(c))))
+        val contratado = c.itens.groupBy { it.U_itemCode }.mapValues { (_, l) -> BigDecimal(l.sumOf { it.U_quantity }.toString()) }
+        whenever(saldoContrato.itens(658)).thenAnswer { contratado.map { (item, qtd) ->
+            br.andrew.sap.services.comercial.SaldoItemContrato(item, qtd, BigDecimal(entregueNoSaldo[item] ?: "0"), BigDecimal.ZERO) } }
     }
 
     private fun produto(qtd: Double, desconto: Double = 0.0) = Product("B", qtd.toString(), "53.0", 0).also {
@@ -146,6 +183,34 @@ class TrocaContratoServiceTest {
         val previa = s.previa(p, vendedor)
         return PedidoTroca(p.docEntry, p.itemSaida, p.itemRecebido, p.liberacoes, p.freteManualPorUnidade,
             PreviaEsperada(previa.diferencaTotal, previa.freteNovo, previa.assinatura))
+    }
+
+    @Test
+    fun `cotacao ou autorizacao pendente impede troca`() {
+        carrega(contrato())
+        whenever(reservasRetirada.existem(658)).thenReturn(true)
+        val previa = service.previa(PedidoTroca("658", listOf(ItemTroca("A", 1.0, 52.91))), vendedor)
+        assertFalse(previa.podeConfirmar)
+        assertTrue(previa.erros.any { it.contains("retirada pendente") })
+    }
+
+    @Test
+    fun `remocao da linha escolhida nao transborda para outra linha`() {
+        val c = contrato(qtd = 5.0)
+        c.itens.add(Item("A", "Racao", 80.0, 10.0, 80.0, 0.0, 1.0, "SC").also { it.LineId = 1 })
+        carrega(c)
+        val previa = service.previa(PedidoTroca("658", listOf(ItemTroca("A", 7.0, 52.91, 0))), vendedor)
+        assertFalse(previa.podeConfirmar)
+        assertTrue(previa.erros.any { it.contains("linha 0") }, previa.erros.toString())
+    }
+
+    @Test
+    fun `remocoes de linhas distintas usam suas proprias quantidades`() {
+        val c = contrato(qtd = 5.0)
+        c.itens.add(Item("A", "Racao", 80.0, 10.0, 80.0, 0.0, 1.0, "SC").also { it.LineId = 1 })
+        c.troca(PedidoTroca("658", listOf(ItemTroca("A", 1.0, 52.91, 0), ItemTroca("A", 2.0, 80.0, 1))), itemService, comissaoService)
+        assertEquals(4.0, c.itens.single { it.LineId == 0 }.U_quantity)
+        assertEquals(8.0, c.itens.single { it.LineId == 1 }.U_quantity)
     }
 
     @Test
@@ -218,16 +283,76 @@ class TrocaContratoServiceTest {
     }
 
     @Test
+    fun `aumento com data digitada na liberacao - um adiantamento so nessa data, gravado e com a liberacao consumida`() {
+        val n = nonce(RegraLiberacaoContrato.INADIMPLENCIA_CONTRATO, LocalDate.of(2027, 2, 10))
+        val pedido = PedidoTroca("658", listOf(), listOf(produto(10.0)), liberacoes = listOf(n))
+        // ultimo em aberto vencido (seria a condicao de pagamento) e ultimo em dia (seria a data dele)
+        listOf("20261201", "20270110").forEach { ultimo ->
+            carrega(contrato())
+            whenever(contratoService.temTituloVencidoNoContrato(any(), eq(658))).doReturn(true)
+            whenever(classificacao.classificar(658)).doReturn(listOf(boleto(6900, "500", "20261201"), boleto(6901, "500", ultimo)))
+
+            val previa = service.previa(pedido, vendedor)
+            assertTrue(previa.podeConfirmar, previa.toString())
+            val emitido = previa.boletosEmitir.single()
+            assertEquals(listOf(previa.diferencaTotal, "2027-02-10", null), listOf(emitido.valor, emitido.vencimento, emitido.vencimentoOriginal))
+            assertTrue(previa.avisos.any { "um só adiantamento" in it && "10/02/2027" in it }, previa.avisos.toString())
+            assertTrue(previa.avisos.none { "vence pela condição" in it }, previa.avisos.toString())
+            verify(adiantamentos, never()).vencimentosPelaCondicao(any(), any(), any())
+        }
+
+        service.executar(confirmado(pedido), vendedor)
+        verify(batch).run(any<BatchList>())
+        verify(adiantamentos, never()).adiantamentosVendaFuturaWithoutSave(any(), org.mockito.kotlin.argThat { dueDate != LocalDate.of(2027, 2, 10) }, anyOrNull())
+        assertTrue(liberacao.disponiveis(658, vendedor.chave, listOf(n)).isEmpty(), "a liberacao foi consumida")
+    }
+
+    @Test
+    fun `data digitada consome a liberacao mesmo quando nada mais no contrato esta vencido`() {
+        carrega(contrato())
+        whenever(classificacao.classificar(658)).doReturn(listOf(boleto(6901, "500", "20270110")))
+        val n = nonce(RegraLiberacaoContrato.INADIMPLENCIA_CONTRATO, LocalDate.of(2027, 2, 10))
+        val previa = service.previa(PedidoTroca("658", listOf(), listOf(produto(10.0)), liberacoes = listOf(n)), vendedor)
+        assertEquals(listOf("INADIMPLENCIA_CONTRATO") to "2027-02-10", previa.liberacoesNecessarias to previa.boletosEmitir.single().vencimento)
+    }
+
+    @Test
+    fun `reducao com o adiantamento devolvido em dia tambem usa a data digitada, e a previa mostra as duas datas`() {
+        carrega(contrato(qtd = 30.0, frete = 180.0))
+        whenever(contratoService.temTituloVencidoNoContrato(any(), eq(658))).doReturn(true)
+        whenever(classificacao.classificar(658)).doReturn(listOf(boleto(2, "1767.30", "20270115")))
+        documentosRenegociados(2 to null)
+        val n = nonce(RegraLiberacaoContrato.INADIMPLENCIA_CONTRATO, LocalDate.of(2027, 2, 10))
+        val previa = service.previa(PedidoTroca("658", listOf(ItemTroca("A", 10.0, 52.91)), listOf(), liberacoes = listOf(n)), vendedor)
+
+        assertTrue(previa.podeConfirmar, previa.toString())
+        assertEquals("2027-02-10" to null, previa.boletosEmitir.single().let { it.vencimento to it.vencimentoOriginal })
+        assertTrue(previa.avisos.any { "10/02/2027" in it && "15/01/2027" in it }, previa.avisos.toString())
+    }
+
+    @Test
+    fun `sem adiantamento novo a previa diz que a data digitada nao e usada`() {
+        carrega(contrato())
+        whenever(contratoService.temTituloVencidoNoContrato(any(), eq(658))).doReturn(true)
+        whenever(classificacao.classificar(658)).doReturn(listOf())
+        val n = nonce(RegraLiberacaoContrato.INADIMPLENCIA_CONTRATO, LocalDate.of(2027, 2, 10))
+        fun avisos(liberacoes: List<String>) =
+            service.previa(PedidoTroca("658", listOf(), listOf(produto(10.0)), liberacoes = liberacoes), vendedor).avisos.filter { "não é usado" in it }
+        assertTrue("10/02/2027" in avisos(listOf(n)).single())
+        assertTrue(avisos(listOf()).isEmpty())
+    }
+
+    @Test
     fun `contrato sem condicao de pagamento para o complemento vira erro da previa, nao 500`() {
         carrega(contrato())
         whenever(classificacao.classificar(658)).doReturn(listOf(
             AdiantamentoContrato(6808, 6808, "20260610", BigDecimal("23082.24"), "N", "C", BigDecimal("23082.24"), BigDecimal.ZERO, 0)))
         whenever(adiantamentos.vencimentosPelaCondicao(any(), any(), any()))
-            .thenThrow(IllegalStateException("Contrato sem condicao de pagamento para calcular o vencimento"))
+            .thenThrow(IllegalStateException("Contrato sem condição de pagamento para calcular o vencimento"))
 
         val previa = service.previa(PedidoTroca("658", listOf(), listOf(produto(10.0))), vendedor)
 
-        assertTrue(previa.erros.any { it.contains("condicao de pagamento") }, previa.erros.toString())
+        assertTrue(previa.erros.any { it.contains("condição de pagamento") }, previa.erros.toString())
         assertFalse(previa.podeConfirmar)
         assertTrue(previa.boletosEmitir.isEmpty())
     }
@@ -243,6 +368,69 @@ class TrocaContratoServiceTest {
         assertEquals("2027-01-10", previa.boletosEmitir.single().vencimento)
         assertNull(previa.boletosEmitir.single().vencimentoOriginal)
         verify(adiantamentos, never()).vencimentosPelaCondicao(any(), any(), any())
+    }
+
+    @Test
+    fun `complemento com o ultimo adiantamento em aberto vencendo hoje vence em 5 dias`() {
+        carrega(contrato())
+        whenever(classificacao.classificar(658)).doReturn(listOf(boleto(6901, "500", "20261216")))
+        val previa = service.previa(PedidoTroca("658", listOf(), listOf(produto(10.0))), vendedor)
+        assertEquals("2026-12-21", previa.boletosEmitir.single().vencimento)
+        verify(adiantamentos).adiantamentosVendaFuturaWithoutSave(any(), org.mockito.kotlin.argThat { dueDate == LocalDate.of(2026, 12, 21) }, anyOrNull())
+        verify(adiantamentos, never()).vencimentosPelaCondicao(any(), any(), any())
+    }
+
+    @Test
+    fun `complemento pela condicao a vista tambem tem pelo menos 5 dias, e a parcela longa fica como esta`() {
+        carrega(contrato())
+        whenever(classificacao.classificar(658)).doReturn(listOf(
+            AdiantamentoContrato(6808, 6808, "20260610", BigDecimal("23082.24"), "N", "C", BigDecimal("23082.24"), BigDecimal.ZERO, 0)))
+        whenever(adiantamentos.vencimentosPelaCondicao(any(), any(), any())).thenAnswer {
+            val metade = it.getArgument<BigDecimal>(1).divide(BigDecimal(2), 2, java.math.RoundingMode.DOWN)
+            listOf(br.andrew.sap.model.payment.PaymentDueDates(metade, LocalDate.of(2026, 12, 17)),
+                br.andrew.sap.model.payment.PaymentDueDates(it.getArgument<BigDecimal>(1) - metade, LocalDate.of(2027, 1, 16)))
+        }
+        val previa = service.previa(PedidoTroca("658", listOf(), listOf(produto(10.0))), vendedor)
+        assertEquals(listOf("2026-12-21", "2027-01-16"), previa.boletosEmitir.map { it.vencimento })
+        verify(adiantamentos).adiantamentosVendaFuturaWithoutSave(any(), org.mockito.kotlin.argThat { dueDate == LocalDate.of(2026, 12, 21) }, anyOrNull())
+        verify(adiantamentos).adiantamentosVendaFuturaWithoutSave(any(), org.mockito.kotlin.argThat { dueDate == LocalDate.of(2027, 1, 16) }, anyOrNull())
+    }
+
+    @Test
+    fun `contrato antigo sem condicao usa a do pedido na previa, sem gravar, e grava no PUT da troca`() {
+        carrega(contrato().also { it.U_condicaoPagamento = null })
+        whenever(condicao.condicaoDoPedido(any())).doReturn(15)
+        whenever(batch.run(any<BatchList>())).doReturn(listOf<br.andrew.sap.services.batch.BatchResponse>())
+        val pedido = PedidoTroca("658", listOf(ItemTroca("A", 1.0, 52.91)), listOf(produto(1.0)))
+
+        val previa = service.previa(pedido, vendedor)
+
+        assertEquals(15, previa.condicaoPagamento)
+        assertTrue(previa.podeConfirmar, previa.erros.toString())
+        verify(contratoService, never()).update(any(), any())
+        verify(batch, never()).run(any<BatchList>())
+        verify(condicao).validaPrecosDaTroca(org.mockito.kotlin.argThat { U_condicaoPagamento == 15 }, any())
+
+        service.executar(confirmado(pedido), vendedor)
+
+        val put = gravado().first()
+        assertEquals(BatchMethod.PUT, put.method)
+        assertTrue(OData().mapper.writeValueAsString(put.payload).contains("\"U_condicaoPagamento\":15"))
+        verify(contratoService, never()).update(any(), any())
+    }
+
+    @Test
+    fun `sem condicao no pedido original so a troca com produto novo e recusada`() {
+        carrega(contrato().also { it.U_condicaoPagamento = null })
+        whenever(condicao.condicaoDoPedido(any())).thenThrow(RuntimeException("pedido sem condicao"))
+
+        val comEntrada = service.previa(PedidoTroca("658", listOf(ItemTroca("A", 1.0, 52.91)), listOf(produto(1.0))), vendedor)
+        assertTrue(comEntrada.erros.contains("pedido sem condicao"), comEntrada.erros.toString())
+        verify(condicao, never()).validaPrecosDaTroca(any(), any())
+
+        val soSaida = service.previa(PedidoTroca("658", listOf(ItemTroca("A", 1.0, 52.91))), vendedor)
+        assertTrue(soSaida.podeConfirmar, soSaida.erros.toString())
+        assertNull(soSaida.condicaoPagamento)
     }
 
     @Test
@@ -273,7 +461,7 @@ class TrocaContratoServiceTest {
             .thenThrow(RuntimeException("O endereco de entrega 'FAZENDA' do cliente C0001 nao possui localidade cadastrada"))
 
         val erro = assertThrows<Exception> { service.garanteLocalidade(c) }
-        assertTrue(erro.message!!.contains("nao possui localidade de entrega"), erro.message)
+        assertTrue(erro.message!!.contains("não possui localidade de entrega"), erro.message)
         assertTrue(erro.message!!.contains("'FAZENDA'"), erro.message)
         assertNull(c.U_Localidade)
     }
@@ -284,6 +472,18 @@ class TrocaContratoServiceTest {
         val previa = service.previa(PedidoTroca("658", listOf(), listOf(produto(10.0))), vendedor)
         assertTrue(previa.erros.isEmpty(), previa.erros.toString())
         assertEquals(0, BigDecimal("10").compareTo(previa.quantidadeAdicionada))
+    }
+
+    @Test
+    fun `PIX valido no adiantamento que a troca devolve so avisa na previa`() {
+        carrega(contrato(qtd = 30.0, frete = 180.0))
+        whenever(classificacao.classificar(658)).doReturn(listOf(boleto(2, "300", "20270105"), boleto(3, "400", "20270101")))
+        documentos(2, 3)
+        whenever(classificacao.avisosDoPix(658, listOf(2, 3))).doReturn(listOf("PIX válido até"))
+        val previa = service.previa(PedidoTroca("658", listOf(ItemTroca("A", 10.0, 52.91)), listOf()), vendedor)
+        assertTrue(previa.erros.isEmpty() && "PIX válido até" in previa.avisos, previa.toString())
+        assertEquals(listOf(2, 3), previa.boletosCancelar.map { it.docEntry })
+        assertTrue(previa.podeConfirmar)
     }
 
     @Test
@@ -309,16 +509,40 @@ class TrocaContratoServiceTest {
     @Test
     fun `nao remove quantidade ja entregue`() {
         carrega(contrato(qtd = 30.0, frete = 180.0))
-        val entrega = Document("C0001", null, listOf(Product("A", "25", "1", 0)), "2").also {
-            it.docObjectCode = DocumentTypes.oInvoices; it.U_entrega_vf = 1
-            it.documentAdditionalExpenses = mutableListOf(AdditionalExpenses.frete(150.0))
-        }
-        whenever(invoiceService.getAll(any<Class<Document>>(), any())).doReturn(listOf(entrega))
+        entregue("A", 25.0, 150.0)
 
         val previa = service.previa(PedidoTroca("658", listOf(ItemTroca("A", 10.0, 52.91)), listOf()), vendedor)
 
-        assertTrue(previa.erros.any { it.contains("ja foram entregues 25") }, previa.erros.toString())
+        assertTrue(previa.erros.any { it.contains("já foram entregues 25") }, previa.erros.toString())
         assertFalse(previa.podeConfirmar)
+    }
+
+    /** Como o contrato 159: 622 em notas, 622 em devolucoes, mas so 311 voltaram. Notas menos devolucoes dava zero entregue. */
+    @Test
+    fun `devolucao lancada em dobro nao libera a remocao do que ja foi entregue`() {
+        carrega(contrato(qtd = 311.0, frete = 0.0, tipo = "RETIRADA"))
+        fun documentos(tipo: DocumentTypes) = List(2) { Document("C0001", null, listOf(Product("A", "311", "1", 0)), "2").also {
+            it.docObjectCode = tipo; it.U_entrega_vf = 1 } }
+        whenever(invoiceService.getAll(any<Class<Document>>(), any())).doReturn(documentos(DocumentTypes.oInvoices))
+        whenever(creditNotesService.getAll(any<Class<Document>>(), any())).doReturn(documentos(DocumentTypes.oCreditNotes))
+        entregueNoSaldo["A"] = "311"
+        val pedido = PedidoTroca("658", listOf(ItemTroca("A", 10.0, 52.91)), listOf(produto(10.0)))
+
+        val previa = service.previa(pedido, vendedor)
+        assertTrue(previa.erros.any { "já foram entregues 311 de 311 contratados (saldo 0)" in it }, previa.erros.toString())
+        assertThrows<IllegalStateException> { service.executar(pedido, vendedor) }
+        verify(batch, never()).run(any<BatchList>())
+    }
+
+    @Test
+    fun `sem conseguir ler o saldo a remocao falha, e a troca so com entrada nao depende dele`() {
+        carrega(contrato(frete = 0.0, tipo = "RETIRADA"))
+        val remocao = PedidoTroca("658", listOf(ItemTroca("A", 10.0, 52.91)), listOf(produto(10.0)))
+        whenever(saldoContrato.itens(658)).thenReturn(listOf())
+        assertTrue("conferir o saldo de A" in assertThrows<IllegalStateException> { service.previa(remocao, vendedor) }.message!!)
+        org.mockito.kotlin.doThrow(IllegalStateException("odbc fora")).whenever(saldoContrato).itens(658)
+        assertEquals("odbc fora", assertThrows<IllegalStateException> { service.previa(remocao, vendedor) }.message)
+        assertTrue(service.previa(PedidoTroca("658", listOf(), listOf(produto(10.0))), vendedor).erros.isEmpty())
     }
 
     @Test
@@ -380,7 +604,7 @@ class TrocaContratoServiceTest {
 
         val previa = service.previa(PedidoTroca("658", listOf(), listOf(produto(10.0)), liberacoes = listOf(n), freteManualPorUnidade = 0.01), vendedor)
         assertFalse(previa.podeConfirmar)
-        assertTrue(previa.erros.any { it.contains("difere do aprovado") && it.contains("30/un") }, previa.erros.toString())
+        assertTrue(previa.erros.any { it.contains("difere do aprovado") && it.contains("R$ 30,00/un") }, previa.erros.toString())
 
         val pedido = PedidoTroca("658", listOf(), listOf(produto(10.0)), liberacoes = listOf(n), freteManualPorUnidade = 0.01)
         assertThrows<Exception> { service.executar(pedido, vendedor) }
@@ -476,6 +700,42 @@ class TrocaContratoServiceTest {
         assertTrue(ordem.lastIndexOf("ler") < ordem.indexOf("reservar"), ordem.toString())
     }
 
+    @Test
+    fun `falha apos batch confirmado tem resultado incerto`() {
+        val ordem = mutableListOf<String>()
+        val servico = servicoComOrdem(ordem, liberacao)
+        val historico = mock<br.andrew.sap.services.rastreio.HistoricoContratoService>()
+        servico.historico = historico
+        org.mockito.kotlin.doThrow(IllegalStateException("audit"))
+            .whenever(historico).registrarTroca(any(), any(), any(), any())
+        val pedido = confirmado(PedidoTroca("658", listOf(), listOf(produto(10.0))), servico)
+        assertThrows<ResultadoTrocaIncertoException> { servico.executar(pedido, vendedor) }
+        verify(batch).run(any<BatchList>())
+    }
+
+    @Test
+    fun `leitura que esgota o tempo antes do envio e nada gravado, nao resultado incerto`() {
+        val servico = servicoComOrdem(mutableListOf(), liberacao)
+        whenever(contratoService.getById("658")).thenThrow(org.springframework.web.client.ResourceAccessException("I/O error", java.net.SocketTimeoutException("Read timed out")))
+        val erro = assertThrows<br.andrew.sap.services.abstracts.SapIndisponivelException> { servico.executar(PedidoTroca("658", listOf(), listOf(produto(10.0))), vendedor) }
+        assertEquals("NADA_GRAVADO", erro.codigo)
+        assertTrue(!LiberacaoContratoService.resultadoIncerto(erro))
+        verify(batch, org.mockito.kotlin.never()).run(any<BatchList>())
+    }
+
+    @Test
+    fun `troca que nem saiu nao e incerta e devolve a liberacao`() {
+        val ordem = mutableListOf<String>()
+        val servico = servicoComOrdem(ordem, liberacao)
+        org.mockito.kotlin.doThrow(org.springframework.web.client.ResourceAccessException("I/O error", java.net.ConnectException("Connection refused"))).whenever(batch).run(any<BatchList>())
+        val janela = otp.janelaAtual()
+        liberacao.registrarEmissao(RegraLiberacaoContrato.FRETE_TROCA, 658, janela, Solicitante("L", "Liberador"), frete = BigDecimal("1.00"))
+        val n = liberacao.trocarCodigo(658, "FRETE_TROCA", otp.gerar("FRETE_TROCA", janela, "658"), vendedor).nonce
+        val pedido = confirmado(PedidoTroca("658", listOf(), listOf(produto(10.0)), liberacoes = listOf(n), freteManualPorUnidade = 1.0), servico)
+        repeat(2) { assertEquals("NADA_GRAVADO", assertThrows<br.andrew.sap.services.abstracts.SapIndisponivelException> { servico.executar(pedido, vendedor) }.codigo) }
+        verify(batch, org.mockito.kotlin.times(2)).run(any<BatchList>())
+    }
+
     private fun servicoComOrdem(ordem: MutableList<String>, liberacaoService: LiberacaoContratoService): TrocaContratoService {
         carrega(contrato())
         val contratoLido = contratoService.getById("658")
@@ -491,7 +751,8 @@ class TrocaContratoServiceTest {
         whenever(batch.run(any<BatchList>())).thenAnswer { ordem += "sap"; listOf<br.andrew.sap.services.batch.BatchResponse>() }
         return TrocaContratoService(contratoService, orderService, invoiceService, creditNotesService, itemService,
             comissaoService, freteService, condicao, adiantamentos, classificacao, liberacaoService, trava, batch,
-            DescontoTrocaService(LimiteDescontoService(comissaoService, prazos)), registroDesconto, originais)
+            DescontoTrocaService(LimiteDescontoService(comissaoService, prazos)), registroDesconto, originais, reservasRetirada)
+            .also { it.saldoContrato = saldoContrato }
     }
 
     @Test
@@ -554,6 +815,7 @@ class TrocaContratoServiceTest {
     }
 
     private fun entregue(item: String, quantidade: Double, frete: Double) {
+        entregueNoSaldo[item] = quantidade.toString()
         whenever(invoiceService.getAll(any<Class<Document>>(), any())).doReturn(listOf(
             Document("C0001", null, listOf(Product(item, quantidade.toString(), "1", 0)), "2").also {
                 it.docObjectCode = DocumentTypes.oInvoices; it.U_entrega_vf = 1
@@ -635,6 +897,126 @@ class TrocaContratoServiceTest {
     }
 
     @Test
+    fun `complemento de ate dez centavos e absorvido, sem adiantamento`() {
+        carrega(contrato(frete = 0.0, tipo = "RETIRADA"))
+        whenever(classificacao.classificar(658)).doReturn(listOf(boleto(6808, "21164.00", "20270126")))
+        fun previa(qtd: Double) = service.previa(PedidoTroca("658", listOf(ItemTroca("A", qtd, 52.91)), listOf(produto(qtd))), vendedor)
+
+        val absorvida = previa(1.0)
+        assertTrue(absorvida.podeConfirmar, absorvida.erros.toString())
+        assertEquals(BigDecimal("0.09"), absorvida.diferencaTotal, "a diferenca continua visivel")
+        assertTrue(absorvida.boletosEmitir.isEmpty())
+        assertTrue(absorvida.avisos.any { "R$ 0,09 é absorvido (até R$ 0,10)" in it }, absorvida.avisos.toString())
+
+        assertEquals(BigDecimal("0.18"), previa(2.0).boletosEmitir.single().valor)
+    }
+
+    @Test
+    fun `parcelas da condicao de ate dez centavos sao juntadas sem mudar o total`() {
+        carrega(contrato(frete = 0.0, tipo = "RETIRADA"))
+        whenever(classificacao.classificar(658)).doReturn(listOf(pago(6808, "21164.00")))
+        fun emitir(vararg valores: String): List<Pair<String, String?>> {
+            org.mockito.kotlin.doReturn(valores.mapIndexed { i, v ->
+                br.andrew.sap.model.payment.PaymentDueDates(BigDecimal(v), LocalDate.of(2027, 1 + i, 15)) })
+                .whenever(adiantamentos).vencimentosPelaCondicao(any(), any(), any())
+            return service.previa(PedidoTroca("658", listOf(ItemTroca("A", 2.0, 52.91)), listOf(produto(2.0))), vendedor)
+                .boletosEmitir.map { it.valor.toPlainString() to it.vencimento }
+        }
+
+        assertEquals(listOf("0.18" to "2027-02-15"), emitir("0.06", "0.06", "0.06"))
+        assertEquals(listOf("0.12" to "2027-01-15", "0.11" to "2027-03-15"), emitir("0.12", "0.05", "0.06"))
+        assertEquals(listOf("0.11" to "2027-01-15", "0.12" to "2027-02-15"), emitir("0.11", "0.12"))
+    }
+
+    @Test
+    fun `contrato ate dez centavos menor - credito fica no adiantamento, pago ou em aberto, sem devolver nem reemitir`() {
+        // sai 1 A de 52,91 e entra B a 53,00: 0,997 = 52,84 (0,07 a menos) e 0,996 = 52,79 (0,12 a menos)
+        fun pedido(b: Double) = PedidoTroca("658", listOf(ItemTroca("A", 1.0, 52.91)), listOf(produto(b)))
+        listOf(pago(1, "21164.00") to "crédito do cliente", boleto(1, "21164.00", "20270126") to "ainda está sendo cobrado").forEach { (adiantamento, destino) ->
+            carrega(contrato(frete = 0.0, tipo = "RETIRADA"))
+            whenever(classificacao.classificar(658)).doReturn(listOf(adiantamento))
+            documentos(1)
+            val previa = service.previa(pedido(0.997), vendedor)
+            assertTrue(previa.podeConfirmar, previa.erros.toString())
+            assertEquals(BigDecimal("-0.07"), previa.diferencaTotal)
+            assertTrue(previa.boletosCancelar.isEmpty() && previa.boletosEmitir.isEmpty())
+            assertTrue(previa.avisos.any { "R$ 0,07 menor" in it && destino in it }, previa.avisos.toString())
+        }
+        assertEquals(listOf(1), service.previa(pedido(0.996), vendedor).boletosCancelar.map { it.docEntry }, "acima do limite segue a regra normal")
+
+        service.executar(confirmado(pedido(0.997)), vendedor)
+        assertEquals(listOf(BatchMethod.PUT), gravado().map { it.method }, "so o contrato")
+    }
+
+    @Test
+    fun `centavos acumulados de varias trocas aparecem na previa quando passam de dez, sem devolver nem recusar`() {
+        // contrato de 21.164,00; a troca muda -0,07 (B 0,997) ou +0,09 (B 1,0)
+        fun previa(adiantado: String, b: Double, vararg outros: AdiantamentoContrato): PreviaTroca {
+            carrega(contrato(frete = 0.0, tipo = "RETIRADA"))
+            whenever(classificacao.classificar(658)).doReturn(listOf(pago(1, adiantado)) + outros)
+            return service.previa(PedidoTroca("658", listOf(ItemTroca("A", 1.0, 52.91)), listOf(produto(b))), vendedor).also {
+                assertTrue(it.podeConfirmar, it.erros.toString())
+                assertTrue(it.boletosCancelar.isEmpty() && it.boletosEmitir.isEmpty())
+            }
+        }
+        fun acumulado(p: PreviaTroca) = p.avisos.filter { "Depois da troca" in it }
+
+        assertTrue(acumulado(previa("21164.03", 0.997)).isEmpty(), "0,10 no total ainda nao passa")
+        acumulado(previa("21164.04", 0.997)).single().let { assertTrue("R$ 0,11 a mais" in it && "crédito do cliente" in it && "cobrado" !in it, it) }
+        // em aberto o cliente ainda nao pagou a sobra: nao e credito
+        acumulado(previa("21064.04", 0.997, boleto(2, "100.00", "20270126"))).single()
+            .let { assertTrue("R$ 0,11 a mais" in it && "ainda está sendo cobrado" in it && "crédito" !in it, it) }
+        acumulado(previa("21163.99", 0.997, boleto(2, "100.05", "20270126", pago = "100.00"))).single()
+            .let { assertTrue("R$ 100,11 a mais" in it && "R$ 0,05 ainda estão sendo cobrados" in it && "restante é crédito" in it, it) }
+        assertTrue(acumulado(previa("21163.99", 1.0)).isEmpty(), "0,10 no total ainda nao passa")
+        acumulado(previa("21163.98", 1.0)).single().let { assertTrue("R$ 0,11 a menos" in it && "Gerar adiantamentos" in it, it) }
+        assertTrue(acumulado(previa("21164.50", 1.0)).single().contains("R$ 0,41 a mais"), "sentidos opostos se compensam")
+    }
+
+    @Test
+    fun `acumulado conta o que a propria troca devolve e emite`() {
+        carrega(contrato(qtd = 30.0, frete = 180.0))
+        documentos(1, 2)
+        // reduz 10 A: devolve o 2 e reemite o residual; o que sobra e so a diferenca que ja existia (0,30)
+        fun avisos(pagoAntes: String): List<String> {
+            whenever(classificacao.classificar(658)).doReturn(listOf(pago(1, pagoAntes), boleto(2, "689.10", "20270105")))
+            val previa = service.previa(PedidoTroca("658", listOf(ItemTroca("A", 10.0, 52.91)), listOf()), vendedor)
+            assertEquals(listOf(2), previa.boletosCancelar.map { it.docEntry }); assertEquals(1, previa.boletosEmitir.size)
+            return previa.avisos.filter { "Depois da troca" in it }
+        }
+        val total = contrato(qtd = 30.0, frete = 180.0).total().setScale(2, java.math.RoundingMode.HALF_UP)
+        val exato = total - BigDecimal("689.10")
+        assertTrue(avisos(exato.toPlainString()).isEmpty())
+        // o residual reemitido esta em aberto
+        avisos((exato + BigDecimal("0.30")).toPlainString()).single().let { assertTrue("R$ 0,30 a mais" in it && "ainda está sendo cobrado" in it, it) }
+    }
+
+    @Test
+    fun `residual de ate dez centavos e absorvido - devolve o adiantamento e nao emite outro`() {
+        fun pedido() = PedidoTroca("658", listOf(ItemTroca("A", 10.0, 52.91)), listOf())
+        fun prepara(total: String) {
+            carrega(contrato(qtd = 30.0, frete = 180.0))
+            whenever(classificacao.classificar(658)).doReturn(listOf(pago(1, "1178.10"), boleto(2, total, "20270105")))
+            documentos(1, 2)
+        }
+
+        prepara("589.21")
+        assertEquals(BigDecimal("0.11"), service.previa(pedido(), vendedor).boletosEmitir.single().valor)
+
+        prepara("589.20")
+        org.mockito.kotlin.clearInvocations(originais)
+        val previa = service.previa(pedido(), vendedor)
+        assertTrue(previa.podeConfirmar, previa.erros.toString())
+        assertEquals(listOf(2), previa.boletosCancelar.map { it.docEntry })
+        assertTrue(previa.boletosEmitir.isEmpty())
+        assertTrue(previa.avisos.any { "R$ 0,10 é absorvido" in it }, previa.avisos.toString())
+        verify(originais, never()).consultar(any())
+
+        service.executar(confirmado(pedido()), vendedor)
+        assertEquals(listOf(BatchMethod.PUT, BatchMethod.PATCH, BatchMethod.POST), gravado().map { it.method }, "contrato e devolucao, sem adiantamento novo")
+    }
+
+    @Test
     fun `so remover com o contrato todo pago e recusado - a troca nunca devolve adiantamento pago`() {
         carrega(contrato(qtd = 30.0, frete = 180.0))
         whenever(classificacao.classificar(658)).doReturn(listOf(pago(1, "1767.30")))
@@ -644,7 +1026,7 @@ class TrocaContratoServiceTest {
         val previa = service.previa(pedido, vendedor)
 
         assertFalse(previa.podeConfirmar)
-        assertTrue(previa.erros.any { it.contains("589.10") && it.contains("trate o credito com o financeiro") }, previa.erros.toString())
+        assertTrue(previa.erros.any { it.contains("R$ 589,10") && it.contains("trate o crédito com o financeiro") }, previa.erros.toString())
         assertEquals(BigDecimal("-589.10"), previa.diferencaTotal, "a tela mostra o credito mesmo bloqueado")
         assertTrue(previa.boletosCancelar.isEmpty())
         assertThrows<IllegalStateException> { service.executar(pedido, vendedor) }
@@ -701,7 +1083,8 @@ class TrocaContratoServiceTest {
         val previa = service.previa(pedido, vendedor)
 
         assertFalse(previa.podeConfirmar)
-        assertTrue(previa.erros.any { it.contains("Cancelar Contrato") }, previa.erros.toString())
+        assertTrue("Não é possível remover todos os produtos do contrato pela troca. Para desistir do contrato inteiro, " +
+            "use \"Cancelar Contrato\"." in previa.erros, previa.erros.toString())
         assertThrows<IllegalStateException> { service.executar(pedido, vendedor) }
         verify(batch, never()).run(any<BatchList>())
     }
@@ -800,12 +1183,11 @@ class TrocaContratoServiceTest {
         carrega(contrato(qtd = 30.0, frete = 180.0))
         whenever(classificacao.classificar(658)).doReturn(listOf(boleto(2, "1767.30", "20270105")))
         documentos(2)
-        whenever(batch.run(any<BatchList>())).doReturn(listOf(
-            br.andrew.sap.services.batch.BatchResponse(204, null, true),
-            br.andrew.sap.services.batch.BatchResponse(204, null, true),
-            br.andrew.sap.services.batch.BatchResponse(201, """{"DocObjectCode":"oCreditNotes","DocEntry":40,"DocNum":4}""", true),
-            br.andrew.sap.services.batch.BatchResponse(201,
-                """{"DocObjectCode":"oDownPayments","DocEntry":900,"DocNum":77,"DocTotal":1178.20}""", true)))
+        whenever(batch.run(any<BatchList>())).doReturn(respostaMultipartSap(
+            204 to null,
+            204 to null,
+            201 to """{"DocObjectCode":"oCreditNotes","DocEntry":40,"DocNum":4}""",
+            201 to """{"DocObjectCode":"oDownPayments","DocEntry":900,"DocNum":77,"DocTotal":1178.20}"""))
 
         service.executar(confirmado(PedidoTroca("658", listOf(ItemTroca("A", 10.0, 52.91)), listOf())), vendedor)
 
@@ -827,10 +1209,28 @@ class TrocaContratoServiceTest {
         service.executar(confirmado(PedidoTroca("658", listOf(ItemTroca("A", 10.0, 52.91)), listOf())), vendedor)
         assertEquals(troca.Code, historico.linhas().filter { it.U_Tipo == "TROCA" }.map { it.Code }.distinct().single())
         // outra troca, com outro adiantamento criado pelo SAP, e outra linha
-        whenever(batch.run(any<BatchList>())).doReturn(listOf(br.andrew.sap.services.batch.BatchResponse(201,
-            """{"DocObjectCode":"oDownPayments","DocEntry":901,"DocNum":78,"DocTotal":1178.20}""", true)))
+        whenever(batch.run(any<BatchList>())).doReturn(respostaMultipartSap(
+            201 to """{"DocObjectCode":"oDownPayments","DocEntry":901,"DocNum":78,"DocTotal":1178.20}"""))
         service.executar(confirmado(PedidoTroca("658", listOf(ItemTroca("A", 10.0, 52.91)), listOf())), vendedor)
         assertEquals(2, historico.linhas().filter { it.U_Tipo == "TROCA" }.map { it.Code }.distinct().size)
+    }
+
+    /** O mesmo item em duas linhas: a posicao e a do LineId, nao a da lista, e a linha removida inteira tambem tem a dela. */
+    @Test
+    fun `historico da troca diz de qual linha saiu o item repetido`() {
+        val historico = br.andrew.sap.services.rastreio.HistoricoDeTeste()
+        service.historico = historico.service
+        val c = contrato(qtd = 5.0, frete = 0.0, tipo = "RETIRADA")
+        c.itens.add(0, Item("A", "Racao", 80.0, 10.0, 80.0, 0.0, 1.0, "SC").also { it.LineId = 3 })
+        c.itens.add(Item("C", "Milho", 10.0, 10.0, 10.0, 0.0, 1.0, "SC").also { it.LineId = 1 })
+        carrega(c)
+        whenever(batch.run(any<BatchList>())).thenReturn(listOf())
+        whenever(adiantamentos.vencimentosPelaCondicao(any(), any(), any())).thenAnswer {
+            listOf(br.andrew.sap.model.payment.PaymentDueDates(it.getArgument<BigDecimal>(1), LocalDate.of(2027, 1, 15)))
+        }
+        service.executar(confirmado(PedidoTroca("658", listOf(ItemTroca("A", 2.0, 80.0, 3), ItemTroca("A", 5.0, 52.91, 0),
+            ItemTroca("C", 1.0, 10.0, 1)), listOf(produto(20.0)))), vendedor)
+        assertEquals("Sai: A 2 (linha 2), A 5 (linha 1), C 1; entra: B 20", historico.linhas().single { it.U_Tipo == "TROCA" }.U_Detalhe)
     }
 
     @Test
@@ -856,8 +1256,8 @@ class TrocaContratoServiceTest {
 
         val erro = assertThrows<PreviaDivergenteException> { service.executar(pedido, vendedor) }
 
-        assertTrue(erro.message!!.contains("Revise a previa"), erro.message)
-        assertTrue(erro.motivo.startsWith("diferenca de R$"), erro.motivo)
+        assertTrue(erro.message!!.contains("Revise a prévia"), erro.message)
+        assertTrue(erro.motivo.startsWith("antes R$ "), erro.motivo)
         assertEquals(BigDecimal("3130.00"), erro.previa.freteNovo, "a resposta leva a previa recalculada")
         verify(batch, never()).run(any<BatchList>())
         assertEquals(1, store.nonces.size, "liberacao nao reservada nem consumida")
@@ -877,7 +1277,7 @@ class TrocaContratoServiceTest {
 
         val erro = assertThrows<PreviaDivergenteException> { service.executar(pedido, vendedor) }
 
-        assertEquals("itens, adiantamentos, vencimentos ou liberacoes da troca", erro.motivo)
+        assertEquals("itens, adiantamentos, vencimentos ou liberações da troca", erro.motivo)
         verify(batch, never()).run(any<BatchList>())
     }
 
@@ -885,7 +1285,7 @@ class TrocaContratoServiceTest {
     fun `confirmacao sem previa e recusada`() {
         carrega(contrato())
         val erro = assertThrows<PreviaDivergenteException> { service.executar(PedidoTroca("658", listOf(), listOf(produto(10.0))), vendedor) }
-        assertEquals("a confirmacao veio sem a previa", erro.motivo)
+        assertEquals("a confirmação veio sem a prévia", erro.motivo)
         verify(batch, never()).run(any<BatchList>())
     }
 
@@ -895,7 +1295,7 @@ class TrocaContratoServiceTest {
         val previa = service.previa(PedidoTroca("658", listOf(), listOf(produto(10.0))), vendedor)
         val um = BigDecimal("0.01")
         assertNull(service.divergencia(previa, PreviaEsperada(previa.diferencaTotal.add(um), previa.freteNovo.subtract(um), previa.assinatura)))
-        assertTrue(service.divergencia(previa, PreviaEsperada(previa.diferencaTotal.add(BigDecimal("0.02")), previa.freteNovo, previa.assinatura))!!.startsWith("diferenca"))
+        assertTrue(service.divergencia(previa, PreviaEsperada(previa.diferencaTotal.add(BigDecimal("0.02")), previa.freteNovo, previa.assinatura))!!.startsWith("antes "))
         assertTrue(service.divergencia(previa, PreviaEsperada(previa.diferencaTotal, previa.freteNovo.add(BigDecimal("0.02")), previa.assinatura))!!.startsWith("frete"))
         assertTrue(service.divergencia(previa, PreviaEsperada(previa.diferencaTotal, previa.freteNovo, "outra")) != null)
     }
@@ -928,7 +1328,7 @@ class TrocaContratoServiceTest {
         assertEquals(pedido.previaEsperada!!.diferencaTotal, erro.previa.diferencaTotal, "o total nao mudou")
         assertEquals(pedido.previaEsperada!!.freteNovo, erro.previa.freteNovo)
         assertEquals(BigDecimal("91.09"), erro.previa.boletosEmitir.single().valor)
-        assertEquals("itens, adiantamentos, vencimentos ou liberacoes da troca", erro.motivo)
+        assertEquals("itens, adiantamentos, vencimentos ou liberações da troca", erro.motivo)
         verify(batch, never()).run(any<BatchList>())
     }
 
@@ -967,7 +1367,7 @@ class TrocaContratoServiceTest {
         pedidos.forEach { pedido ->
             val previa = service.previa(pedido, vendedor)
             assertFalse(previa.podeConfirmar)
-            assertTrue(previa.erros.any { it.contains("e invalida") && it.contains("maior que zero") }, previa.erros.toString())
+            assertTrue(previa.erros.any { it.contains("é inválida") && it.contains("maior que zero") }, previa.erros.toString())
             assertThrows<IllegalStateException> { service.executar(pedido, vendedor) }
         }
         verify(batch, never()).run(any<BatchList>())
@@ -988,7 +1388,7 @@ class TrocaContratoServiceTest {
         listOf(Double.NaN, Double.POSITIVE_INFINITY, 2e6).forEach { f ->
             val previa = service.previa(PedidoTroca("658", listOf(), listOf(produto(10.0)), freteManualPorUnidade = f), vendedor)
             assertFalse(previa.podeConfirmar)
-            assertTrue(previa.erros.any { it.contains("frete digitado") && it.contains("invalido") }, previa.erros.toString())
+            assertTrue(previa.erros.any { it.contains("frete digitado") && it.contains("inválido") }, previa.erros.toString())
         }
     }
 
@@ -996,7 +1396,7 @@ class TrocaContratoServiceTest {
     fun `quantidade com virgula e notacao cientifica valida continuam aceitas`() {
         carrega(contrato())
         val previa = service.previa(PedidoTroca("658", listOf(), listOf(produto(1.0).also { it.Quantity = "1e1" })), vendedor)
-        assertTrue(previa.erros.none { it.contains("invalida") }, previa.erros.toString())
+        assertTrue(previa.erros.none { it.contains("inválida") }, previa.erros.toString())
         assertEquals(0, BigDecimal("10").compareTo(previa.quantidadeAdicionada))
     }
 
@@ -1011,7 +1411,7 @@ class TrocaContratoServiceTest {
 
         val erro = assertThrows<PreviaDivergenteException> { service.executar(pedido, vendedor) }
 
-        assertEquals("itens, adiantamentos, vencimentos ou liberacoes da troca", erro.motivo)
+        assertEquals("itens, adiantamentos, vencimentos ou liberações da troca", erro.motivo)
         assertTrue(erro.previa.boletosEmitir.isEmpty())
         assertEquals("2027-01-20", erro.previa.boletosCancelar.single().vencimento)
         verify(batch, never()).run(any<BatchList>())

@@ -4,6 +4,7 @@ import br.andrew.sap.infrastructure.security.RoleBasedAuthorizationFilter
 import br.andrew.sap.model.authentication.User
 import br.andrew.sap.model.authentication.UserOriginEnum
 import br.andrew.sap.services.security.RegrasArquivoService
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -20,7 +21,8 @@ import java.lang.reflect.Method
 
 /**
  * O /contrato-venda-futura/devolver/{nota} antigo ("Cancelar Conciliacao": cancelava a conciliacao nota x
- * VFET e deixava a devolucao para o SAP) foi removido (decisao 2026-12-18). So fica o "Emitir devolucao"
+ * VFET e deixava a devolucao para o SAP) sai na proxima versao: o GET fica so enquanto o front de producao o usa, e
+ * quem decide o acesso e o controller (AcessoContratoVendaFuturaTest). O fluxo novo e o "Emitir devolucao"
  * (POST .../{contrato}/entregas/{nota}/devolucoes) para vf_devolucao_entrega.
  *
  * O curinga do admin em rules.yml (todas as URLs) continua autorizando qualquer URL (de proposito, sem regra de
@@ -54,13 +56,22 @@ class DevolverEntregaRulesTest {
     }
 
     @Test
-    fun `fluxo antigo negado pelas regras para papeis comuns e sem handler para o admin`() {
+    fun `POST do fluxo antigo negado pelas regras para papeis comuns e sem handler para o admin`() {
         listOf("vf_devolucao_entrega", "vendedor", "vendedor_admin", "cobranca").forEach {
             assertFalse(autorizacao.isAuthorized(urlAntiga, "post", usuario(it)), it)
         }
         // o admin passa pelas regras (curinga), mas o POST nao chega a nenhum controller (404)
         val handlers = handlersPara("POST", urlAntiga)
         assertTrue(handlers.isEmpty(), "POST $urlAntiga ainda e atendido por $handlers")
+    }
+
+    /** O GET amplo do rules.yml deixa todos estes papeis chegarem na rota: sem a checagem do controller, todos gravariam. */
+    @Test
+    fun `GET do fluxo antigo passa pelas regras e so o ContratoVendaFuturaController atende`() {
+        listOf("vendedor", "vendedor_admin", "vf_adiantamento", "vf_devolucao_entrega", "admin").forEach {
+            assertTrue(autorizacao.isAuthorized(urlAntiga, "get", usuario(it)), it)
+        }
+        assertEquals(listOf("ContratoVendaFuturaController.devolver"), handlersPara("GET", urlAntiga))
     }
 
     @Test
@@ -82,6 +93,6 @@ class DevolverEntregaRulesTest {
         assertFalse(autorizacao.isAuthorized("/contrato-venda-futura/658/entregas/270040/devolucao/itens", "post",
             usuario("vf_devolucao_entrega")))
         assertTrue(handlersPara("POST", url).isNotEmpty())
-        assertTrue(handlersPara("GET", url).isNotEmpty())
+        assertTrue(handlersPara("GET", url).isEmpty())
     }
 }

@@ -37,7 +37,7 @@ class EstoqueController(
                     ?.filter { it.WarehouseCode.toCharArray()[0] != '5' }
                     ?.parallelStream()?.forEach { stockTakingService.delete(item.itemCode,it.WarehouseCode) }
             }catch (e : Exception){
-                e.printStackTrace()
+                logger.error("Falha ao excluir a contagem de estoque de um item", e)
             }
         }
         return "item"

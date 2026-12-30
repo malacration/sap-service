@@ -17,7 +17,11 @@ import org.mockito.Mockito.`when`
 class DownPaymentControllerTest {
 
     private val service = mock(DownPaymentService::class.java)
-    private val controller = DownPaymentController(service, TAXA)
+    private val controller = DownPaymentController(service, TAXA).also {
+        it.leitura = mock(br.andrew.sap.controllers.comercial.LeituraContratoVendaFutura::class.java)
+        it.leituras = br.andrew.sap.services.comercial.leiturasDeTeste()
+        it.travaContrato = br.andrew.sap.services.comercial.travaLocal()
+    }
 
     @Test
     fun `role pix gera com juros aplicando a taxa configurada`() {
@@ -26,6 +30,14 @@ class DownPaymentControllerTest {
         controller.gerarPixByContrato(10, true, user("pix"))
 
         verify(service).createPixByContratoVendaFutura(10, TAXA)
+    }
+
+    @Test
+    fun `contrato ocupado nao gera pix de um adiantamento que pode estar sendo devolvido`() {
+        controller.travaContrato.executar(10) {
+            assertThrows(br.andrew.sap.services.comercial.ContratoOcupadoException::class.java) { controller.gerarPixByContrato(10, true, user("pix")) }
+        }
+        org.mockito.Mockito.verifyNoInteractions(service)
     }
 
     @Test
@@ -62,6 +74,21 @@ class DownPaymentControllerTest {
         }
 
         assertEquals("Não é permitido criar pix!", erro.message)
+    }
+
+    @Test
+    fun `aba de adiantamentos le so o gateway, e o Service Layer se ele falhar`() {
+        val linhas = listOf(br.andrew.sap.model.self.vendafutura.BoletoVf().also { it.DocEntry = 1 })
+        controller.leituras = br.andrew.sap.services.comercial.LeiturasContratoNoPrazo(mock(br.andrew.sap.services.comercial.TravaContratoVendaFutura::class.java))
+        controller.classificacao = mock(br.andrew.sap.services.comercial.AdiantamentoContratoService::class.java)
+        `when`(controller.classificacao.boletos(10)).thenReturn(linhas).thenThrow(IllegalStateException("gateway fora"))
+
+        assertEquals(linhas, controller.getByContrato(10, user("vendedor")))
+        org.mockito.Mockito.verifyNoInteractions(service)
+
+        `when`(service.getByContratoVendaFuturaStatus(10, 0.0)).thenReturn(linhas)
+        assertEquals(linhas, controller.getByContrato(10, user("vendedor")))
+        verify(service).getByContratoVendaFuturaStatus(10, 0.0)
     }
 
     private fun user(vararg roles: String): User {

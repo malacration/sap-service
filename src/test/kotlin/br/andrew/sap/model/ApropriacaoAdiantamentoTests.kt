@@ -143,56 +143,32 @@ class ApropriacaoAdiantamentoTests {
     private fun nota(total: String) = Invoice("", "", listOf(), "").also { it.DocTotal = total }
 
     @Test
-    fun `sem tolerancia saca so o total da nota e deixa a sobra`() {
+    fun `sobra de centavos fica no adiantamento`() {
         val r = ApropriacaoAdiantamento(nota("100.00"), listOf(adt(1, "100.07"))).calcular()
         Assertions.assertEquals(0, BigDecimal("100.00").compareTo(r.downPayments.single().grossAmountToDraw))
-        Assertions.assertEquals(0, BigDecimal.ZERO.compareTo(r.sobra))
-    }
-
-    @Test
-    fun `sobra dentro da tolerancia saca o adiantamento inteiro`() {
-        val r = ApropriacaoAdiantamento(nota("100.00"), listOf(adt(1, "100.07")), BigDecimal("0.10")).calcular()
-        Assertions.assertEquals(0, BigDecimal("100.07").compareTo(r.downPayments.single().grossAmountToDraw))
-        Assertions.assertEquals(0, BigDecimal("0.07").compareTo(r.sobra))
         Assertions.assertEquals(0, BigDecimal.ZERO.compareTo(r.diferenca))
     }
 
     @Test
-    fun `sobra no limite da tolerancia tambem e absorvida`() {
-        val r = ApropriacaoAdiantamento(nota("100.00"), listOf(adt(1, "100.10")), BigDecimal("0.10")).calcular()
-        Assertions.assertEquals(0, BigDecimal("0.10").compareTo(r.sobra))
-    }
-
-    @Test
-    fun `sobra acima da tolerancia fica como antes`() {
-        val r = ApropriacaoAdiantamento(nota("100.00"), listOf(adt(1, "100.11")), BigDecimal("0.10")).calcular()
-        Assertions.assertEquals(0, BigDecimal("100.00").compareTo(r.downPayments.single().grossAmountToDraw))
-        Assertions.assertEquals(0, BigDecimal.ZERO.compareTo(r.sobra))
-    }
-
-    @Test
-    fun `sobra espalhada em dois adiantamentos inclui o que nao foi usado`() {
+    fun `sobra espalhada permanece nos adiantamentos`() {
         // nota 150: usa 100 do primeiro e 50 do segundo; sobram 0,03 no segundo e 0,02 num terceiro
         val r = ApropriacaoAdiantamento(nota("150.00"),
-            listOf(adt(1, "100.00"), adt(2, "50.03"), adt(3, "10.00", "9.98")), BigDecimal("0.10")).calcular()
+            listOf(adt(1, "100.00"), adt(2, "50.03"), adt(3, "10.00", "9.98"))).calcular()
         val porDoc = r.downPayments.associate { it.docEntry to it.grossAmountToDraw }
         Assertions.assertEquals(0, BigDecimal("100.00").compareTo(porDoc[1]))
-        Assertions.assertEquals(0, BigDecimal("50.03").compareTo(porDoc[2]))
-        Assertions.assertEquals(0, BigDecimal("0.02").compareTo(porDoc[3]))
-        Assertions.assertEquals(0, BigDecimal("0.05").compareTo(r.sobra))
+        Assertions.assertEquals(0, BigDecimal("50.00").compareTo(porDoc[2]))
+        Assertions.assertNull(porDoc[3])
     }
 
     @Test
-    fun `nota nao coberta nao absorve nada`() {
-        val r = ApropriacaoAdiantamento(nota("100.00"), listOf(adt(1, "99.95")), BigDecimal("0.10")).calcular()
+    fun `nota nao coberta informa a diferenca`() {
+        val r = ApropriacaoAdiantamento(nota("100.00"), listOf(adt(1, "99.95"))).calcular()
         Assertions.assertEquals(0, BigDecimal("0.05").compareTo(r.diferenca))
-        Assertions.assertEquals(0, BigDecimal.ZERO.compareTo(r.sobra))
     }
 
     @Test
-    fun `fracao abaixo do centavo nao vira sobra`() {
-        val r = ApropriacaoAdiantamento(nota("100.00"), listOf(adt(1, "100.005")), BigDecimal("0.10")).calcular()
+    fun `fracao abaixo do centavo tambem fica no adiantamento`() {
+        val r = ApropriacaoAdiantamento(nota("100.00"), listOf(adt(1, "100.005"))).calcular()
         Assertions.assertEquals(0, BigDecimal("100.00").compareTo(r.downPayments.single().grossAmountToDraw))
-        Assertions.assertEquals(0, BigDecimal.ZERO.compareTo(r.sobra))
     }
 }

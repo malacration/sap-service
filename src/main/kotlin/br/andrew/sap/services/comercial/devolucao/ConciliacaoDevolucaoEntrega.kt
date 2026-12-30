@@ -1,10 +1,12 @@
 package br.andrew.sap.services.comercial.devolucao
 
+import br.andrew.sap.services.comercial.emReais
 import br.andrew.sap.model.sap.comercial.InternalReconciliations
 import br.andrew.sap.model.sap.comercial.InternalReconciliationsBuilder
 import br.andrew.sap.model.sap.comercial.ReconciliationRow
 import br.andrew.sap.model.sap.documents.Invoice
 import br.andrew.sap.schedules.futura.memoReclassificacaoEntrega
+import br.andrew.sap.services.comercial.devolucao.v2.CentavosDevolucao
 import br.andrew.sap.services.financeiro.InternalReconciliationsService
 import br.andrew.sap.services.odbc.OdbcClient
 import br.andrew.sap.services.odbc.SqlResource
@@ -21,6 +23,7 @@ data class PartidaAberta(
     val shortName: String?,
     val debito: BigDecimal,
     val credito: BigDecimal,
+    val conta: String? = null,
 ) {
     fun valor(debitoOuCredito: Boolean): ReconciliationRow = valor(if (debitoOuCredito) debito else credito)
 
@@ -32,16 +35,13 @@ data class PartidaAberta(
     }
 }
 
-/** Reclassificacao ativa da entrega: TransId e TransCode (VFET, ou VFEC quando apropriada). */
+/** Reclassificacao ativa da entrega: TransId e o codigo que vale (VFET, ou VFEC quando apropriada), nao o rotulo do SAP. */
 data class Reclassificacao(val transId: Int, val codigo: String) {
     val apropriada get() = codigo == "VFEC"
 }
 
 /** Devolucao do portal gravada sem o VFDV: a operacao parou no meio. */
-data class DevolucaoPendente(val docEntry: Int, val docNum: String?, val operacao: String?)
-
-/** A entrega ja teve o adiantamento apropriado (VFEC): fora do fluxo do portal, acerto manual. */
-class EntregaApropriadaException(mensagem: String) : IllegalStateException(mensagem)
+data class DevolucaoPendente(val docEntry: Int, val docNum: String?, val operacao: String?, val filial: Int? = null)
 
 /**
  * Conciliacao da devolucao de uma entrega de venda futura NAO apropriada: debitos em aberto da nota
@@ -73,8 +73,8 @@ object ConciliacaoDevolucaoEntrega {
         val totalDebito = debitos.fold(BigDecimal.ZERO) { acc, it -> acc + it.debito }.setScale(2, RoundingMode.HALF_UP)
         val totalCredito = creditos.fold(BigDecimal.ZERO) { acc, it -> acc + it.credito }.setScale(2, RoundingMode.HALF_UP)
         if (totalDebito.compareTo(totalCredito) != 0)
-            throw IllegalStateException("Nota + estornos em aberto somam R$ $totalDebito e a reclassificacao (VFET) R$ $totalCredito; " +
-                "a conciliacao precisa de analise manual")
+            throw IllegalStateException("Nota + estornos em aberto somam ${totalDebito.emReais()} e a reclassificação (VFET) ${totalCredito.emReais()}; " +
+                "a conciliação precisa de análise manual")
         return InternalReconciliationsBuilder(debitos.map { it.valor(true) }, creditos.map { it.valor(false) }).build()
     }
 }
@@ -83,10 +83,11 @@ object ConciliacaoDevolucaoEntrega {
  * Nota x devolucao (ORIN) quando o SAP nao conciliou a devolucao copiada sozinho: o credito em aberto
  * da devolucao contra o debito em aberto da nota, pelos saldos atuais. Na devolucao parcial e na
  * segunda devolucao o total da nota (ou da parcela) e maior que o saldo, e conciliar pelo total era
- * recusado pelo SAP.
+ * recusado pelo SAP. Centavos de arredondamento devolvidos a mais ficam em aberto na devolucao, a favor do cliente
+ * (CentavosDevolucao).
  */
 object ConciliacaoNotaDevolucao {
-    /** null = a devolucao nao tem credito em aberto (ja conciliada). Debito menor que o credito para. */
+    /** null = nada a conciliar (ja conciliada). Debito menor que o credito por mais que centavos para. */
     fun montar(partidas: List<PartidaAberta>): InternalReconciliations? {
         val inesperadas = partidas.filter {
             (it.origem == "NF" && it.credito.signum() != 0) || (it.origem == "ORIN" && it.debito.signum() != 0)
@@ -98,16 +99,41 @@ object ConciliacaoNotaDevolucao {
         if (totalCredito.signum() == 0) return null
         val debitos = partidas.filter { it.origem == "NF" && it.debito.signum() > 0 }.sortedBy { it.linha }
         val totalDebito = debitos.fold(BigDecimal.ZERO) { acc, it -> acc + it.debito }.setScale(2, RoundingMode.HALF_UP)
-        if (totalDebito < totalCredito)
-            throw IllegalStateException("A nota tem R$ $totalDebito em aberto e a devolucao R$ $totalCredito; " +
-                "a conciliacao nota x devolucao precisa de analise manual")
-        var restante = totalCredito
-        val linhasDebito = debitos.mapNotNull { d ->
-            if (restante.signum() == 0) null
-            else d.debito.min(restante).also { restante -= it }.let { d.valor(it) }
+        val alvo = totalDebito.min(totalCredito)
+        if (alvo < totalCredito && !CentavosDevolucao.residuo(totalCredito - totalDebito))
+            throw IllegalStateException("A nota tem ${totalDebito.emReais()} em aberto e a devolução ${totalCredito.emReais()}; " +
+                "a conciliação nota x devolução precisa de análise manual")
+        if (alvo.signum() == 0) return null
+        fun repartir(linhas: List<PartidaAberta>, aberto: (PartidaAberta) -> BigDecimal): List<ReconciliationRow> {
+            var restante = alvo
+            return linhas.mapNotNull { l ->
+                if (restante.signum() == 0) null
+                else aberto(l).min(restante).also { restante -= it }.let { l.valor(it) }
+            }
         }
-        return InternalReconciliationsBuilder(linhasDebito, creditos.map { it.valor(false) }).build()
+        return InternalReconciliationsBuilder(repartir(debitos) { it.debito }, repartir(creditos) { it.credito }).build()
     }
+}
+
+/**
+ * Reclassificacao (VFET) x estorno dela (VFDV), uma conciliacao por conta do cliente: o debito do VFDV contra o credito
+ * do VFET na conta controle e o contrario na redutora. Conciliar so a redutora deixava as duas pontas da conta controle
+ * em aberto no cliente (contrato 414, NF 68403).
+ */
+object ConciliacaoEstornoReclassificacao {
+    /** Vazia = as duas contas ja estao fechadas. Conta que nao fecha para antes de montar qualquer uma. */
+    fun montar(partidas: List<PartidaAberta>): List<InternalReconciliations> =
+        partidas.groupBy { it.conta }.toSortedMap(compareBy { it.orEmpty() }).map { (conta, linhas) ->
+            val debitos = linhas.filter { it.debito.signum() > 0 }
+            val creditos = linhas.filter { it.credito.signum() > 0 }
+            val totalDebito = debitos.fold(BigDecimal.ZERO) { acc, it -> acc + it.debito }.setScale(2, RoundingMode.HALF_UP)
+            val totalCredito = creditos.fold(BigDecimal.ZERO) { acc, it -> acc + it.credito }.setScale(2, RoundingMode.HALF_UP)
+            check(totalDebito.signum() > 0 && totalDebito.compareTo(totalCredito) == 0) {
+                "Na conta $conta a reclassificação e o estorno têm ${totalDebito.emReais()} a débito e ${totalCredito.emReais()} a crédito em aberto; " +
+                    "a conciliação precisa de análise manual"
+            }
+            InternalReconciliationsBuilder(debitos.map { it.valor(true) }, creditos.map { it.valor(false) }).build()
+        }
 }
 
 /**
@@ -133,6 +159,7 @@ class ConciliacaoDevolucaoEntregaService(
         it["ShortName"]?.toString(),
         it["Debito"]?.toString()?.toBigDecimal() ?: BigDecimal.ZERO,
         it["Credito"]?.toString()?.toBigDecimal() ?: BigDecimal.ZERO,
+        it["Conta"]?.toString(),
     )
 
     fun partidasNotaDevolucao(nota: Int, devolucao: Int): List<PartidaAberta> =
@@ -146,10 +173,38 @@ class ConciliacaoDevolucaoEntregaService(
         return conciliacao
     }
 
+    /** Fecha a reclassificacao com o estorno nas duas contas do cliente. Repetir so concilia o que ainda estiver em aberto. */
+    fun conciliarEstorno(nota: Int, vfet: Int, vfdv: Int) {
+        fun abertas() = odbc.consultar(SqlResource.carregar("odbc/devolucao-vinculada-partidas-estorno.sql"),
+            mapOf("nota" to nota, "vfet" to vfet, "vfdv" to vfdv), 200).rows
+            .map { partida(it + mapOf("Origem" to if (it["TransId"].toString().toBigDecimal().intValueExact() == vfet) "VFET" else "VFDV", "Documento" to nota)) }
+        val conciliacoes = ConciliacaoEstornoReclassificacao.montar(abertas())
+        if (conciliacoes.isEmpty()) return
+        conciliacoes.forEach { reconciliacoes.save(it) }
+        val restante = abertas()
+        check(restante.isEmpty()) {
+            "A conciliação do estorno foi gravada, mas ainda há partidas em aberto (${restante.joinToString { "${it.origem} ${it.transId}/${it.linha}" }}); confira no SAP"
+        }
+    }
+
+    /** Ha ORIN nao cancelada copiada da nota? */
+    fun temDevolucaoAtiva(nota: Int): Boolean =
+        odbc.consultar(SqlResource.carregar("odbc/devolucao-v2-fiscal-devolvido.sql"), mapOf("nota" to nota), 1000).rows.isNotEmpty()
+
+    /** Ha ORIN nao cancelada do contrato sem documento base? Pode ser a de qualquer nota dele. */
+    fun temDevolucaoSemBase(contrato: Int): Boolean =
+        odbc.consultar(SqlResource.carregar("odbc/devolucoes-sem-base-contrato.sql"), mapOf("contrato" to contrato), 1000).rows.isNotEmpty()
+
     fun devolucoesSemEstorno(nota: Int): List<DevolucaoPendente> =
         odbc.consultar(SqlResource.carregar("odbc/devolucao-entrega-portal-sem-estorno.sql"), mapOf("nota" to nota), 50)
             .rows.map { DevolucaoPendente(it["DocEntry"].toString().toBigDecimal().intValueExact(), it["DocNum"]?.toString(),
                 it["Operacao"]?.toString()) }
+
+    /** Emitidas pelo portal e paradas no meio, seja qual for o passo que falhou. */
+    fun devolucoesDoPortalPendentes(contrato: Int, nota: Int): List<DevolucaoPendente> =
+        odbc.consultar(SqlResource.carregar("odbc/devolucao-entrega-portal-pendente.sql"), mapOf("contrato" to contrato, "nota" to nota), 50)
+            .rows.map { DevolucaoPendente(it["DocEntry"].toString().toBigDecimal().intValueExact(), it["DocNum"]?.toString(),
+                it["Operacao"]?.toString(), it["Filial"]?.toString()?.toBigDecimal()?.intValueExact()) }
 
     /** Concilia o que estiver em aberto; null quando nao havia nada. */
     fun conciliar(nota: Int, vfet: Int): InternalReconciliations? {
@@ -157,7 +212,7 @@ class ConciliacaoDevolucaoEntregaService(
         reconciliacoes.save(conciliacao)
         val restante = partidas(nota, vfet)
         if (restante.isNotEmpty())
-            throw IllegalStateException("A conciliacao da devolucao foi gravada mas ainda ha partidas em aberto " +
+            throw IllegalStateException("A conciliação da devolução foi gravada, mas ainda há partidas em aberto " +
                 "(${restante.joinToString { "${it.origem} ${it.transId}" }}); confira no SAP")
         return conciliacao
     }
@@ -166,50 +221,33 @@ class ConciliacaoDevolucaoEntregaService(
      * Reclassificacao ativa da entrega (VFET, ou VFEC quando apropriada), pela mesma chave do schedule.
      * Nenhuma ou mais de uma = para.
      */
-    fun reclassificacao(nota: Invoice): Reclassificacao {
-        val ativas = odbc.consultar(SqlResource.carregar("odbc/reclassificacao-entrega-ativa.sql"), mapOf(
-            "referencia" to (nota.docNum ?: throw IllegalStateException("Nota sem DocNum")),
-            "memo" to memoReclassificacaoEntrega(nota),
-        ), 10).rows
-        if (ativas.isEmpty())
-            throw IllegalStateException("A entrega NF ${nota.docNum} nao tem reclassificacao (VFET) ativa")
-        if (ativas.size > 1)
-            throw IllegalStateException("A entrega NF ${nota.docNum} tem mais de uma reclassificacao (VFET) ativa; resolva no SAP")
-        val ativa = ativas.single()
-        return Reclassificacao(ativa["TransId"].toString().toBigDecimal().intValueExact(), ativa["TransCode"].toString())
-    }
+    fun reclassificacao(nota: Invoice): Reclassificacao = unica(nota, ativas(nota))
 
     /**
      * Como [reclassificacao], mas aceita o VFET lancado antes de 2025-03-24, cujo Memo era o texto fixo
      * [MEMO_RECLASSIFICACAO_LEGADO] (sem contrato nem NF). So e consultado quando a chave atual nao acha
      * nada, e continua exigindo exatamente um: DocNum repetido entre series vira "mais de um" e para.
+     * Exige tambem uma linha do cliente da nota no lancamento, para nao aceitar o VFET legado de outra
+     * serie/filial com o mesmo DocNum.
      */
-    fun reclassificacaoComLegado(nota: Invoice): Reclassificacao {
-        val referencia = nota.docNum ?: throw IllegalStateException("Nota sem DocNum")
-        fun ativas(memo: String) = odbc.consultar(SqlResource.carregar("odbc/reclassificacao-entrega-ativa.sql"),
-            mapOf("referencia" to referencia, "memo" to memo), 10).rows
-        val ativas = ativas(memoReclassificacaoEntrega(nota)).ifEmpty { ativas(MEMO_RECLASSIFICACAO_LEGADO) }
-        if (ativas.isEmpty())
-            throw IllegalStateException("A entrega NF ${nota.docNum} nao tem reclassificacao (VFET) ativa")
-        if (ativas.size > 1)
-            throw IllegalStateException("A entrega NF ${nota.docNum} tem mais de uma reclassificacao (VFET) ativa; resolva no SAP")
-        val ativa = ativas.single()
-        return Reclassificacao(ativa["TransId"].toString().toBigDecimal().intValueExact(), ativa["TransCode"].toString())
-    }
+    fun reclassificacaoComLegado(nota: Invoice): Reclassificacao = unica(nota, ativas(nota).ifEmpty {
+        odbc.consultar(SqlResource.carregar("odbc/reclassificacao-entrega-legado-ativa.sql"),
+            mapOf("referencia" to nota.docNum, "memo" to MEMO_RECLASSIFICACAO_LEGADO, "cliente" to nota.CardCode), 10).rows
+    })
 
-    /** TransId do VFET ativo da entrega. VFEC = apropriada; nenhum ou mais de um = para. */
-    fun vfetAtivo(nota: Invoice): Int {
-        val ativas = odbc.consultar(SqlResource.carregar("odbc/reclassificacao-entrega-ativa.sql"), mapOf(
+    private fun ativas(nota: Invoice): List<Map<String, Any?>> =
+        odbc.consultar(SqlResource.carregar("odbc/reclassificacao-entrega-ativa.sql"), mapOf(
             "referencia" to (nota.docNum ?: throw IllegalStateException("Nota sem DocNum")),
             "memo" to memoReclassificacaoEntrega(nota),
         ), 10).rows
-        if (ativas.any { it["TransCode"].toString() == "VFEC" })
-            throw EntregaApropriadaException("A entrega NF ${nota.docNum} ja teve o adiantamento apropriado; a devolucao e feita manualmente no SAP")
+
+    private fun unica(nota: Invoice, ativas: List<Map<String, Any?>>): Reclassificacao {
         if (ativas.isEmpty())
-            throw IllegalStateException("A entrega NF ${nota.docNum} nao tem reclassificacao (VFET) ativa")
+            throw IllegalStateException("A entrega NF ${nota.docNum} não tem reclassificação (VFET) ativa")
         if (ativas.size > 1)
-            throw IllegalStateException("A entrega NF ${nota.docNum} tem mais de uma reclassificacao (VFET) ativa; resolva no SAP")
-        return ativas.single()["TransId"].toString().toBigDecimal().intValueExact()
+            throw IllegalStateException("A entrega NF ${nota.docNum} tem mais de uma reclassificação (VFET) ativa; resolva no SAP")
+        val ativa = ativas.single()
+        return Reclassificacao(ativa["TransId"].toString().toBigDecimal().intValueExact(), ativa["TransCode"].toString())
     }
 }
 

@@ -5,10 +5,10 @@ import br.andrew.sap.infrastructure.odata.Filter
 import br.andrew.sap.infrastructure.odata.Predicate
 import br.andrew.sap.model.sap.sistema.SapUser
 import br.andrew.sap.model.impostos.ImpostosDesonerados
-import br.andrew.sap.model.sap.documents.base.Document
-import br.andrew.sap.schedules.desonerado.FalhaAoCalcularDesonerado
+import br.andrew.sap.schedules.desonerado.LoteDesonerado
 import br.andrew.sap.services.financeiro.DraftsService
-import br.andrew.sap.services.documents.DesoneradoService
+import br.andrew.sap.services.documents.CalculoDesoneradoPedido
+import br.andrew.sap.services.documents.OrigemDesonerado
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
@@ -22,12 +22,13 @@ import java.time.LocalDate
 @ConditionalOnProperty(value = ["jobs.draft"], havingValue = "true", matchIfMissing = false)
 class DraftCalculaDesoneradoSchedule(
     @Value("\${draft.dias:10}") val dias : Long,
-    val desoneradoService: DesoneradoService,
+    val calculo: CalculoDesoneradoPedido,
     val draftService : DraftsService,val currentSapUser : SapUser,
     val impostos: ImpostosDesonerados
 ) {
 
     val logger: Logger = LoggerFactory.getLogger(DraftCalculaDesoneradoSchedule::class.java)
+    internal val lote = LoteDesonerado(logger)
 
     @Scheduled(fixedDelay = 15000)
     fun execute() {
@@ -41,13 +42,6 @@ class DraftCalculaDesoneradoSchedule(
         )
         //so as filiais que calculam desonerado - as demais nem sao trazidas do SAP
         predicados.add(impostos.filtroFiliais())
-        val resultado = draftService.get(Filter(predicados)).tryGetValues<Document>()
-        resultado.forEach {
-            val update = if(it.discountPercent == null || it.discountPercent!! == 0.0)
-                desoneradoService.aplicaDesonerado(it, rascunho = true)
-            else
-                FalhaAoCalcularDesonerado()
-            draftService.update(update,it.docEntry.toString())
-        }
+        lote.rodar(draftService, Filter(predicados)) { calculo.calcular(it, OrigemDesonerado.RASCUNHO, draftService) }
     }
 }

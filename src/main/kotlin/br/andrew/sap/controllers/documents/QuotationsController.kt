@@ -1,5 +1,6 @@
 package br.andrew.sap.controllers.documents
 
+import br.andrew.sap.controllers.comercial.AcessoContratoVendaFutura
 import br.andrew.sap.infrastructure.WarehouseDefaultConfig
 import br.andrew.sap.infrastructure.configurations.DistribuicaoCustoByBranchConfig
 import br.andrew.sap.infrastructure.odata.*
@@ -45,6 +46,12 @@ class QuotationsController(val quotationsService: QuotationsService,
                            @Value("\${frete.manual:false}") private val freteManual: Boolean) {
 
     val logger = LoggerFactory.getLogger(QuotationsController::class.java)
+    @org.springframework.beans.factory.annotation.Autowired
+    lateinit var descontoNoCabecalho: br.andrew.sap.services.documents.DescontoNoCabecalho
+    @org.springframework.beans.factory.annotation.Autowired
+    lateinit var travaContrato: br.andrew.sap.services.comercial.TravaContratoVendaFutura
+    @org.springframework.beans.factory.annotation.Autowired
+    lateinit var contratosVendaFutura: br.andrew.sap.services.comercial.ContratoVendaFuturaService
 
     @PostMapping("")
     fun save(@RequestBody cotacao : PedidoVenda): Any {
@@ -52,6 +59,7 @@ class QuotationsController(val quotationsService: QuotationsService,
             it.usaBrenchDefaultWarehouse(WarehouseDefaultConfig.warehouses)
             it.setDistribuicaoCusto(DistribuicaoCustoByBranchConfig.distibucoesCustos)
         }
+        descontoNoCabecalho.recusar(quotation)
         return quotationsService.save(quotation).tryGetValue<Document>().also {
             try{
                 applicationEventPublisher.publishEvent(it)
@@ -63,14 +71,27 @@ class QuotationsController(val quotationsService: QuotationsService,
 
     @PostMapping("angular")
     fun saveForAngular(@RequestBody pedido : Quotation, auth : Authentication): ResponseEntity<Any> {
+        val contrato = pedido.U_venda_futura?.takeIf { it > 0 }
+        if (contrato != null) AcessoContratoVendaFutura.exigirMovimentacao(contratosVendaFutura, contrato, auth)
+        return if (contrato == null) saveForAngularSobTrava(pedido, auth) { }
+        else travaContrato.executar(contrato) { verificar ->
+            autorizacaoService.exigirVendaPermitida(contrato, pedido.DocumentLines.map { it.ItemCode to it.Quantity }, verificar)
+            saveForAngularSobTrava(pedido, auth, verificar)
+        }
+    }
+
+    internal fun saveForAngularSobTrava(pedido: Quotation, auth: Authentication, verificar: () -> Unit): ResponseEntity<Any> {
+        descontoNoCabecalho.recusar(pedido)
         val document = DocumentForAngular(freteManual).prepareToSave(pedido,itemService,businessPartnersService,regiaoService,localidadeService,auth)
         val motivo = regraAutorizacaoService.avaliar(document)
         if(motivo != null){
+            verificar()
             val autorizacao = autorizacaoService.criar(
                 TipoDocumentoAutorizacao.COTACAO, motivo, document, (auth as User).userName)
             return ResponseEntity.accepted().body(AutorizacaoPendenteDto(autorizacao.Code, motivo))
         }
         telegramService.send("Criando pedido pelo portal cliente")
+        verificar()
         return ResponseEntity.ok(quotationsService.save(document).tryGetValue<Document>().also {
             try{
                 applicationEventPublisher.publishEvent(it)
@@ -86,7 +107,7 @@ class QuotationsController(val quotationsService: QuotationsService,
             return ResponseEntity.noContent().build()
         val predicados = mutableListOf<Predicate>(
             Predicate("SalesPersonCode",
-                auth.getIdInt(),
+                auth.codigoDoRecorte(),
                 Condicao.EQUAL)
         )
         return ResponseEntity.ok(quotationsService

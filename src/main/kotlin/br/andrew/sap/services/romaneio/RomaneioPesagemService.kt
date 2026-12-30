@@ -23,19 +23,6 @@ class RomaneioPesagemService(restTemplate: RestTemplate,
     }
 
 
-    fun getNotUseInEntrada(pns: List<String?>,page : Pageable = Pageable.ofSize(20)): Page<Any> {
-        val crosJoin = "/b1s/v1/\$crossjoin(AMFS_UDO_RETR,PECU_UDO_REGR)"
-        val expand = "?\$expand=AMFS_UDO_RETR(\$select=DocNum),PECU_UDO_REGR(\$select=U_NumeroTicket)"
-        val filter = "&\$filter=AMFS_UDO_RETR/DocNum nin BusinessPartners/BPFiscalTaxIDCollection/BPCode"
-
-        val skip = (page.pageNumber*page.pageSize).toString()+"&\$inlinecount=allpages"
-        val request = RequestEntity
-                .get(env.host+crosJoin+expand+filter)
-                .header("cookie", session().cookieHeader())
-                .build()
-        return restT.exchange(request, OData::class.java).body?.tryGetPageValues(page) ?: OData().tryGetPageValues(page)
-    }
-
     fun romaneisoSemEntrada(page: Pageable = Pageable.ofSize(20), parametros: Filter): Page<RomaneioPesagem> {
         val url = env.host+"/b1s/v1/SQLQueries"
         val skip = (page.pageNumber*page.pageSize).toString()
@@ -45,5 +32,4 @@ class RomaneioPesagemService(restTemplate: RestTemplate,
                 .header("cookie", session().cookieHeader())
                 .build(), OData::class.java).body!!.tryGetPageValues(page)
     }
-
 }

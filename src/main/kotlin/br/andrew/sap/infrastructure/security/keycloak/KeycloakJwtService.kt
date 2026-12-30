@@ -3,6 +3,7 @@ package br.andrew.sap.infrastructure.security.keycloak
 import br.andrew.sap.infrastructure.json.asTextJackson2
 import br.andrew.sap.infrastructure.json.JacksonMappers
 import io.jsonwebtoken.Claims
+import io.jsonwebtoken.ExpiredJwtException
 import io.jsonwebtoken.JwsHeader
 import io.jsonwebtoken.Jwts
 import io.jsonwebtoken.Locator
@@ -13,6 +14,9 @@ import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.security.Key
 import java.util.Base64
+
+/** O Keycloak nao entregou as chaves publicas: nao da para dizer se o token vale, e entrar de novo nao resolve. */
+class ChavesSsoIndisponiveisException(causa: Exception) : RuntimeException("Chaves publicas do Keycloak indisponiveis", causa)
 
 /**
  * Valida access tokens emitidos pelo Keycloak.
@@ -54,6 +58,10 @@ class KeycloakJwtService(private val properties: KeycloakProperties) {
     fun validate(token: String): Claims {
         return try {
             parse(token)
+        } catch (e: ExpiredJwtException) {
+            throw e // a assinatura ja foi conferida: chave nova nao muda nada
+        } catch (e: ChavesSsoIndisponiveisException) {
+            throw e
         } catch (e: Exception) {
             // pode ser rotacao de chave: recarrega o JWKS e tenta uma vez mais
             log.warn("Falha ao validar token Keycloak, recarregando JWKS", e)
@@ -83,7 +91,13 @@ class KeycloakJwtService(private val properties: KeycloakProperties) {
     }
 
     @Synchronized
-    private fun refreshKeys() {
+    private fun refreshKeys() = try {
+        carregarChaves()
+    } catch (e: Exception) {
+        throw ChavesSsoIndisponiveisException(e)
+    }
+
+    private fun carregarChaves() {
         val request = Request.Builder().url(properties.jwksUri()).get().build()
         httpClient.newCall(request).execute().use { response ->
             val body = response.body?.string()

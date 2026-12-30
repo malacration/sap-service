@@ -34,5 +34,8 @@ class PreviaEsperada(
 class ItemTroca(
     val itemCode : String,
     val quantidade : Double,
-    val precoNegociado : Double
+    val precoNegociado : Double,
+    /** Linha do contrato que o vendedor escolheu (o mesmo item pode estar em linhas de precos diferentes). */
+    @com.fasterxml.jackson.annotation.JsonProperty("LineId")
+    val LineId : Int? = null,
 )

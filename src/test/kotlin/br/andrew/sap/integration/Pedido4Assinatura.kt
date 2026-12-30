@@ -25,7 +25,7 @@ class Pedido4Assinatura {
             it.Description = "PAGAMENTO BOLETOSB.BRASIL CC 1199"
         }
         val businessPartner = BusinessPartner().also {
-            it.cardName = "Windson Filipe Garça"
+            it.cardName = "Cliente Exemplo"
             it.emailAddress = "email@mail.com"
             it.setBPFiscalTaxIDCollection(listOf(BPFiscalTaxID(CpfCnpj("12345678901"),"")))
         }
@@ -41,8 +41,8 @@ class Pedido4Assinatura {
         val document = Document("1","", itens,"").also {
             it.docNum = "1"
             it.DocTotal = "51.00"
-            it.Address = "LINHA 27RIO DAS GARÇAS,LOTE 113 A 116\n" +
-                    "CHACARA BOA ESPERANÇA\n" +
+            it.Address = "RUA EXEMPLO,100\n" +
+                    "BAIRRO EXEMPLO\n" +
                     "76800000--RO\n" +
                     "BRASIL"
         }

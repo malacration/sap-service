@@ -4,8 +4,10 @@ import java.util.Random
 import java.util.function.Supplier
 
 class OneTimePasswordHelpService {
+    companion object {
+        const val LENGTH = 6
+    }
 
-    private val LENGTH = 6
 
     fun createRandomOneTimePassword(): Supplier<Int> {
         return Supplier<Int> {

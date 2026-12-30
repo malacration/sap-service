@@ -1,9 +1,9 @@
 package br.andrew.sap.services.comercial
+import br.andrew.sap.services.rastreio.CarimboPortal
 import br.andrew.sap.infrastructure.odata.Condicao
 import br.andrew.sap.infrastructure.odata.Filter
 import br.andrew.sap.infrastructure.odata.OData
 import br.andrew.sap.infrastructure.odata.Parameter
-import br.andrew.sap.model.authentication.User
 import br.andrew.sap.model.sistema.SapEnvrioment
 import br.andrew.sap.model.self.vendafutura.Contrato
 import br.andrew.sap.model.self.vendafutura.Status
@@ -15,7 +15,6 @@ import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Service
 import org.springframework.web.client.RestTemplate
-import java.time.LocalDate
 import br.andrew.sap.services.rastreio.TipoCarimbo
 import br.andrew.sap.services.security.AuthService
 import br.andrew.sap.model.dto.TituloVencidoDto
@@ -43,52 +42,10 @@ class ContratoVendaFuturaService(restTemplate: RestTemplate,
         return "/b1s/v1/AR_CONTRATO_FUTURO"
     }
 
-    fun getContratos(auth: User,
-                     status : Status,
-                     idContrato : Int = -1,
-                     filial : Int = -1,
-                     cliente : String = "-1"): OData? {
-
-        val idContratoIsFilter = if(idContrato == -1)
-            Int.MAX_VALUE
-        else
-            -1
-
-        val filialIsFilter = if(filial == -1)
-            Int.MAX_VALUE
-        else
-            -1
-
-        val clienteIsFilter = if(cliente == "-1") "~" else ""
-
-        // Busca por ID ignora o status: quem digita o numero do contrato nao sabe (nem deveria
-        // precisar saber) em que situacao ele esta. "~" e maior que qualquer status minusculo,
-        // entao U_status < '~' libera todos; "" nao libera nenhum e vale so o U_status = :status.
-        val statusIsFilter = if(idContrato == -1) "" else "~"
-
-        val parameters = listOf(
-            Parameter("superVendedor",auth.superVendedor()),
-            Parameter("vendedor",auth.id),
-            Parameter("status",status.toString()),
-            Parameter("statusIsFilter",statusIsFilter),
-
-            Parameter("idContrato",idContrato),
-            Parameter("idContratoIsFilter",idContratoIsFilter),
-
-            Parameter("filial",filial),
-            Parameter("filialIsFilter",filialIsFilter),
-
-            Parameter("cliente",cliente),
-            Parameter("clienteIsFilter",clienteIsFilter),
-
-        )
-        return sqlQueriesService.execute("contratos-vendafutura.sql", parameters)
-    }
-
     /**
      * Contrato do UDO acrescido dos tres campos de exibicao que o UDO nao guarda: nome da
      * filial, nome do vendedor e DocNum do pedido de origem. Na listagem eles vem dos joins
-     * da contratos-vendafutura.sql; sem repetir esses joins aqui, o detalhe aberto por link
+     * da odbc/contratos-lista.sql; sem repetir esses joins aqui, o detalhe aberto por link
      * direto (ou de contrato cujo status nao e o filtrado na lista, que por isso nunca esta
      * em memoria) mostrava Filial, Vendedor e Numero do Pedido em branco.
      *
@@ -129,11 +86,17 @@ class ContratoVendaFuturaService(restTemplate: RestTemplate,
         val parametros = listOf(
             Parameter("cardCode", "'$cardCode'"),
             Parameter("idContrato", idContrato),
-            Parameter("dataLimite", "'${LocalDate.now().minusDays(3)}'")
+            Parameter("dataLimite", "'${CarimboPortal.hoje().minusDays(3)}'")
         )
-        val resultado = sqlQueriesService
-            .execute(VIEW_TITULO_VENCIDO_CONTRATO, parametros)
-            ?.tryGetValues<TituloVencidoDto>()
+        // 404 = a consulta nao foi publicada nesta empresa do SAP (aplicacao com sql=false): sem isto a tela mostrava
+        // "No matching records found (ODBC -2028)" na troca e na retirada.
+        val resposta = try {
+            sqlQueriesService.execute(VIEW_TITULO_VENCIDO_CONTRATO, parametros)
+        } catch (e: org.springframework.web.client.HttpClientErrorException.NotFound) {
+            throw IllegalStateException("A consulta de inadimplência ($VIEW_TITULO_VENCIDO_CONTRATO) não está publicada " +
+                "no SAP; avise a Tecnologia.", e)
+        }
+        val resultado = resposta?.tryGetValues<TituloVencidoDto>()
             ?: throw Exception("Não foi possível validar a inadimplência do contrato $idContrato.")
         return resultado.isNotEmpty()
     }
@@ -144,13 +107,12 @@ class ContratoVendaFuturaService(restTemplate: RestTemplate,
             contrato.U_orderDocEntry,Condicao.EQUAL)
         ).tryGetValues<Contrato>()
         return if(resultado.size > 1)
-            throw Exception("Nao e possivel criar contrado de vende de pedido que ja tem contrato. Pedido entry [${contrato.U_orderDocEntry}]")
+            throw Exception("Não é possível criar o contrato: o pedido (DocEntry ${contrato.U_orderDocEntry}) já tem contrato.")
         else if(resultado.size == 1)
             resultado.first()
         else
             save(contrato).tryGetValue<Contrato>()
     }
-
 }
 
 /**
@@ -168,3 +130,9 @@ class ContratoCabecalho(
 
 /** v2: mesmos parametros da v1, mas considera o vencimento original do boleto reemitido pela troca. */
 const val VIEW_TITULO_VENCIDO_CONTRATO = "cliente-em-atraso-venda-futura-v2.sql"
+
+/** A mesma recusa no pedido da retirada e na aprovacao de uma retirada retida. */
+fun ContratoVendaFuturaService.exigirSemTituloVencido(contrato: Contrato) {
+    if (temTituloVencidoNoContrato(contrato.U_cardCode, contrato.DocEntry!!))
+        throw SituacaoRecusadaException("Retirada não permitida: o cliente possui título deste contrato vencido há mais de 3 dias.")
+}

@@ -1,5 +1,7 @@
 package br.andrew.sap.services.comercial.devolucao.v2
 
+import br.andrew.sap.services.comercial.emReaisComNatureza
+import br.andrew.sap.services.comercial.emReais
 import br.andrew.sap.model.sap.comercial.ReconciliationRow
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -49,6 +51,9 @@ sealed interface AcaoRedutora {
 
     /** Sobra exatamente o saldo da nota (total - devolucoes) no debito do VFET: reapropriar esse valor. */
     data class Reapropriar(val valor: BigDecimal, val debitos: List<PartidaRedutora>, val creditos: List<PartidaRedutora>) : AcaoRedutora
+
+    /** O saldo da nota e so centavos de arredondamento das devolucoes: vai para a conta de perda, nao para o adiantamento. */
+    data class Absorver(val valor: BigDecimal) : AcaoRedutora
 }
 
 /**
@@ -77,9 +82,9 @@ object ConciliacaoRedutoraDevolucao {
                 "(${inesperadas.joinToString { "${it.origem} ${it.transId}/${it.linha}" }}); confira no SAP")
         if (partidas.isEmpty()) return AcaoRedutora.Nada
         if (partidas.count { it.origem == "VFET" } > 1)
-            throw IllegalStateException("Mais de uma linha da reclassificacao em aberto na conta redutora; confira no SAP")
+            throw IllegalStateException("Mais de uma linha da reclassificação em aberto na conta redutora; confira no SAP")
         if (partidas.count { it.origem == "APROPRIACAO" } > 1)
-            throw IllegalStateException("Mais de uma apropriacao da nota com saldo em aberto; confira no SAP")
+            throw IllegalStateException("Mais de uma apropriação da nota com saldo em aberto; confira no SAP")
 
         val debitos = partidas.filter { it.debito.signum() > 0 }
         val creditos = partidas.filter { it.credito.signum() > 0 }
@@ -92,8 +97,8 @@ object ConciliacaoRedutoraDevolucao {
         if (liquido.signum() == 0)
             return AcaoRedutora.Fechar(debitos, creditos, comApropriacao)
         if (!comApropriacao && saldo.signum() > 0 && liquido.compareTo(saldo) == 0 && debitos.any { it.origem == "VFET" })
-            return AcaoRedutora.Reapropriar(saldo, debitos, creditos)
-        throw IllegalStateException("A conta redutora da nota tem R$ $liquido em aberto e o saldo da nota e R$ $saldo; " +
-            "a conciliacao precisa de analise manual")
+            return if (CentavosDevolucao.residuo(saldo)) AcaoRedutora.Absorver(saldo) else AcaoRedutora.Reapropriar(saldo, debitos, creditos)
+        throw IllegalStateException("A conta redutora da nota tem ${liquido.emReaisComNatureza()} em aberto e o saldo da nota é ${saldo.emReais()}; " +
+            "a conciliação precisa de análise manual")
     }
 }

@@ -30,10 +30,13 @@ import br.andrew.sap.model.logistica.RetiradaFatura
 import br.andrew.sap.model.producao.BatchStock
 import br.andrew.sap.model.sap.BatchesGroupByItemCode
 import br.andrew.sap.model.sap.documents.Delivery
+import br.andrew.sap.model.sap.documents.base.Document
+import br.andrew.sap.model.sap.documents.base.DocumentLines
 import br.andrew.sap.model.sap.documents.base.Product
 import br.andrew.sap.services.odbc.OdbcClient
 import br.andrew.sap.services.odbc.SqlResource
 import br.andrew.sap.model.sap.documents.DocumentTypes
+import br.andrew.sap.model.sap.documents.base.AdditionalExpenses
 import br.andrew.sap.services.fiscal.TaxNfeService
 import org.slf4j.LoggerFactory
 import java.io.ByteArrayOutputStream
@@ -74,6 +77,29 @@ class CarregamentoService(val batchService: BatchService, val pedidoVendaService
         return linhas.map { it["DocEntry"].toString().toDouble().toInt() to it["LineNum"].toString().toDouble().toInt() }.toSet()
     }
 
+    /** Filiais que calculam o ICMS desonerado. Opcional so para os testes que montam o service na mao (ai vale qualquer filial). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    var impostos: br.andrew.sap.model.impostos.ImpostosDesonerados? = null
+
+    /** Pedidos que o SAP nao deixa mais alterar (ver [faturadoEmParteComDesonerado]), nas filiais que calculam o desonerado. */
+    fun faturadosEmParte(pedidos: List<OrderSales>, comDestino: Set<Pair<Int, Int>>): List<OrderSales> = pedidos.filter { p ->
+        faturadoEmParteComDesonerado(p, comDestino) && impostos?.let { p.getBPL_IDAssignedToInvoice().toIntOrNull() in it.filiais } != false
+    }
+
+    /**
+     * Pedidos que sairiam de outra ordem ainda ativa, com o numero dela. Contam so as linhas que o vinculo mudaria: a ja faturada pela outra
+     * ordem fica nela, entao o resto do pedido pode ir em uma ordem nova. Ordem Fechada, Cancelada, que Falhou ou que nao existe nao segura.
+     */
+    fun emOutraOrdemAtiva(pedidos: List<OrderSales>, ordem: Int?, comDestino: Set<Pair<Int, Int>>): List<Pair<OrderSales, Int>> {
+        val vinculos = pedidos.flatMap { p ->
+            linhasAlteraveis(p, comDestino).mapNotNull { it.U_ORD_CARREGAMENTO }.filter { it > 0 && it != ordem }.distinct().map { p to it }
+        }
+        if (vinculos.isEmpty()) return emptyList()
+        val ativas = odbc.consultar(SqlResource.carregar("odbc/ordens-carregamento-ativas.sql"),
+            mapOf("ordens" to vinculos.map { it.second }.distinct()), 10000).rows.map { inteiro(it["DocEntry"]) }.toSet()
+        return vinculos.filter { it.second in ativas }
+    }
+
     /** Quantidade em ordens Abertas de todos os itens, numa consulta (odbc/estoque-em-carregamento.sql). */
     fun estoqueEmCarregamentoPorItem(): Map<String, Double> =
         odbc.consultar(SqlResource.carregar("odbc/estoque-em-carregamento.sql"), emptyMap(), 10000).rows
@@ -92,19 +118,32 @@ class CarregamentoService(val batchService: BatchService, val pedidoVendaService
             }
     }
 
+    /** Frete ja cobrado por pedido (odbc/frete-cobrado-pedidos.sql). Pedido que o SAP nao devolveu fica fora do mapa: quem usa nao pode supor zero. */
+    fun fretesCobrados(pedidos: List<Int>): Map<Int, FreteCobrado> {
+        if (pedidos.isEmpty()) return emptyMap()
+        val resposta = odbc.consultar(SqlResource.carregar("odbc/frete-cobrado-pedidos.sql"), mapOf("pedidos" to pedidos), 10000)
+        check(!resposta.truncated) { "resultado acima do limite de 10000 linhas" }
+        return resposta.rows.associate {
+            it["Pedido"].toString().toDouble().toInt() to FreteCobrado(BigDecimal(it["Cobrado"].toString()),
+                BigDecimal(it["Misturados"].toString()).signum() > 0)
+        }
+    }
+
+    /** ICMS desonerado do frete sem valor negociado, por pedido e linha de produto (odbc/frete-desonerado-pedidos.sql). Sem desonerado, fora do mapa. */
+    fun fretesDesonerados(pedidos: List<Int>): Map<Int, Map<Int, BigDecimal>> {
+        if (pedidos.isEmpty()) return emptyMap()
+        val resposta = odbc.consultar(SqlResource.carregar("odbc/frete-desonerado-pedidos.sql"), mapOf("pedidos" to pedidos), 10000)
+        check(!resposta.truncated) { "resultado acima do limite de 10000 linhas" }
+        return resposta.rows.groupBy { inteiro(it["Pedido"]) }
+            .mapValues { (_, linhas) -> linhas.associate { inteiro(it["Linha"]) to BigDecimal(it["Desonerado"].toString()) } }
+    }
+
     fun docEntryPedido(idOrdemCarregamento: Int): List<DocEntry> {
         val parameters = listOf(
             Parameter("U_ORD_CARREGAMENTO", idOrdemCarregamento.toString())
         )
         return sqlQueriesService
             .getAll<DocEntry>("docentry-ordem-carregamento.sql", parameters)
-    }
-
-    fun cancelarPedidos(idOrdem: Int, docNums: List<Int>) {
-        docNums.forEach { docNum ->
-            val parameters = listOf(Parameter("DocNum", docNum.toString()))
-            sqlQueriesService.execute("cancelPedido.sql", parameters)
-        }
     }
 
 
@@ -410,20 +449,29 @@ class CarregamentoService(val batchService: BatchService, val pedidoVendaService
             ?: emptyList()
     }
 
-    fun cancelar(id: String, usuario: String): Carregamento {
+    /** [notas] = notas e entregas nao canceladas ligadas a ordem, lidas sob a mesma trava: com alguma, a ordem nao cancela. */
+    fun cancelar(id: String, usuario: String, notas: List<Document>, verificar: () -> Unit = {}): Carregamento {
         val docEntry = id.toInt()
 
-        //shortcut: operacoes concorrentes (outro usuario/instancia gerando notas, fechando ou cancelando a mesma ordem) nao
-        //sao totalmente serializadas, como no original; so o PATCH final do status e condicional ao ETag lido aqui.
+        // O portal mantem a trava da ordem e o PATCH do status continua condicional ao ETag lido aqui.
         val (dados, etag) = getByIdComEtag(docEntry)
         val carregamento = dados.tryGetValue<Carregamento>()
+        if (carregamento.U_Status !in STATUS_CANCELAVEIS)
+            throw CancelamentoRecusadoException("A ordem $id está com o status ${carregamento.U_Status ?: "vazio"} e não pode ser cancelada. Recarregue a página.")
+        if (notas.isNotEmpty())
+            throw CancelamentoRecusadoException("A ordem $id já tem nota ou entrega emitida (${notas.mapNotNull { it.docNum }.distinct().joinToString()}) " +
+                "e não pode ser cancelada. Recarregue a página.")
 
         val pedidosDaOrdem = docEntryPedido(docEntry).map { pedidoVendaService.getById(it.DocEntry.toString()).tryGetValue<OrderSales>() }
         //Linha ja faturada/entregue o SAP nao deixa alterar: cancelar a ordem so pula essas linhas.
         val comDestino = linhasComDestino(pedidosDaOrdem.mapNotNull { it.DocEntry?.toIntOrNull() })
-        val itensRemover = itensDeLiberacao(pedidosDaOrdem, pedidoVendaService, comDestino)
+        //Antes da primeira gravacao, e so os que o cancelamento alteraria: o pedido sem linha a liberar nao impede cancelar.
+        val travados = faturadosEmParte(pedidosDaOrdem.filter { liberacaoDoPedido(it, docEntry, comDestino) != null }, comDestino)
+        if (travados.isNotEmpty()) throw CancelamentoRecusadoException(avisoCancelarFaturado(docEntry, travados))
+        val itensRemover = itensDeLiberacao(pedidosDaOrdem, docEntry, pedidoVendaService, comDestino)
 
         if (itensRemover.isNotEmpty()) {
+            verificar()
             batchService.run(BatchList().also { l -> itensRemover.forEach { l.add(it) } })
         }
 
@@ -431,6 +479,7 @@ class CarregamentoService(val batchService: BatchService, val pedidoVendaService
         //null) e, sem LineId, acrescentaria as linhas de novo. As retiradas ficam como historico: ordem Cancelada
         //nao conta no saldo da fatura. Condicional ao ETag da leitura (sem ETag do SAP grava sem condicao); 412 = a
         //ordem mudou nesse meio tempo, sem desfazer a liberacao dos pedidos.
+        verificar()
         if (!updateIfMatch(camposDoCancelamento(usuario), id, etag)) throw ConflitoDeVersaoException()
         carregamento.U_Status = "Cancelado"
         carregamento.U_usuario = usuario
@@ -535,12 +584,132 @@ class CarregamentoService(val batchService: BatchService, val pedidoVendaService
         //Fechado continua contando no faturamento (as views nao o filtram); so deixa de ser alterado.
         //Linha fechada de pedido aberto tambem fica fora do PATCH (mantem o vinculo; as views a filtram).
         internal fun vinculoDoPedido(order: OrderSales, ordem: String?, comDestino: Set<Pair<Int, Int>>): PedidoUpdate? {
-            if (order.Cancelled == Cancelled.tYES || order.DocumentStatus == DocumentStatus.bost_Close) return null
-            //Linha aberta que ja tem documento de destino (ex.: faturada e devolvida em parte) o SAP recusa alterar (-1029):
-            //fica de fora (o Service Layer nao expoe o destino; vem de [linhasComDestino]), as outras vinculam normalmente.
-            val abertas = order.DocumentLines.filter { it.LineStatus != DocumentStatus.bost_Close.typeName && (it.DocEntry!! to it.LineNum!!) !in comDestino }
+            val abertas = linhasAlteraveis(order, comDestino)
             if (abertas.isEmpty()) return null
             return PedidoUpdate(order.DocEntry.toString(), abertas.map { PedidoUpdateLine(it.DocEntry!!, it.LineNum!!, ordem) }, order.docNum)
+        }
+
+        //Linha aberta que ja tem documento de destino (ex.: faturada e devolvida em parte) o SAP recusa alterar (-1029):
+        //fica de fora (o Service Layer nao expoe o destino; vem de [linhasComDestino]), as outras vinculam normalmente.
+        private fun linhasAlteraveis(order: OrderSales, comDestino: Set<Pair<Int, Int>>): List<DocumentLines> =
+            if (order.Cancelled == Cancelled.tYES || order.DocumentStatus == DocumentStatus.bost_Close) emptyList()
+            else order.DocumentLines.filter { it.LineStatus != DocumentStatus.bost_Close.typeName && (it.DocEntry!! to it.LineNum!!) !in comDestino }
+
+        /**
+         * Pedidos que o vinculo alteraria e cujo total mudaria com isso (ver [totalMudaria]). So vale para o pedido que entra: o que ja
+         * esta na ordem pode ficar, sair e ser faturado. Nao depende da utilizacao: `carregamento.utilizacoes` so filtra a busca.
+         */
+        internal fun comDescontoEFrete(pedidos: List<OrderSales>, comDestino: Set<Pair<Int, Int>>): List<OrderSales> =
+            pedidos.filter { linhasAlteraveis(it, comDestino).isNotEmpty() && totalMudaria(it) }
+
+        /**
+         * Com desconto no cabecalho e frete, qualquer alteracao faz o SAP aumentar o desconto: 549,10 -> 533,69 -> 510,77 em HOMOLOG. O
+         * calculo do ICMS desonerado tambem deixa um resto no desconto, que cresce com a quantidade (1,17 em 47.520 unidades): ate a
+         * folga da trava 88 e pedido comum. Desconto que nao da para ler nao conta como zero.
+         */
+        private fun totalMudaria(pedido: OrderSales): Boolean {
+            if (pedido.documentAdditionalExpenses.none { it.LineTotal != 0.0 }) return false
+            val desconto = descontoLido(pedido) ?: return true
+            return desconto.abs() > RESIDUO_DO_DESCONTO.max(toleranciaDoTotal(pedido))
+        }
+
+        private fun descontoLido(pedido: OrderSales): BigDecimal? = pedido.totalDiscount?.trim()?.toBigDecimalOrNull()
+
+        internal fun avisoDescontoEFrete(pedidos: List<OrderSales>): String {
+            val comDesconto = pedidos.filter { descontoLido(it) != null }
+            val um = pedidos.size == 1
+            if (comDesconto.isEmpty()) return "Não foi possível conferir no SAP o desconto d${nomes(pedidos)}, e o total ${if (um) "dele" else "deles"} poderia mudar ao " +
+                "entrar na ordem de carregamento. Nada foi gravado. Tente de novo; se continuar, procure a Tecnologia."
+            return "${nomes(comDesconto).replaceFirstChar(Char::uppercase)} " +
+                if (comDesconto.size == 1) "tem desconto no cabeçalho e frete, e o total dele mudaria ao entrar na ordem de carregamento. Nada foi gravado. " +
+                    "Retire este pedido da ordem e fature-o diretamente no SAP, conferindo o total."
+                else "têm desconto no cabeçalho e frete, e o total deles mudaria ao entrar na ordem de carregamento. Nada foi gravado. " +
+                    "Retire estes pedidos da ordem e fature-os diretamente no SAP, conferindo o total."
+        }
+
+        internal fun avisoEmOutraOrdem(pedidos: List<Pair<OrderSales, Int>>): String =
+            pedidos.joinToString(" ") { (p, ordem) -> "O Pedido ${p.docNum ?: p.DocEntry} já está na ordem de carregamento $ordem." } +
+                " Nada foi gravado. Atualize a busca de pedidos ou retire o pedido da outra ordem antes de incluir nesta."
+
+        /**
+         * Percentual de desconto de cabecalho da nota, sempre enviado: sem ele o SAP herda o do pedido, e com adiantamento na nota
+         * ainda o recalcula conforme o valor usado. O do pedido pode nao ser o verdadeiro: ao vincular a segunda ordem de
+         * carregamento o SAP troca o ICMS desonerado da linha ja faturada por desconto do pedido.
+         *
+         * Nas filiais que calculam desonerado, o desconto da linha com preco negociado e o que falta para ela chegar no negociado:
+         * LineTotal - desonerado - negociado. Da zero no pedido comum, mas nao e zero fixo: quando o codigo de imposto nao abate o
+         * desonerado, aplicaDescontoDesonerado poe o valor inteiro no desconto (uns 18%).
+         * Nas outras filiais nada e trocado e vale o desconto do pedido. Vale tambem, com o sinal e os centavos dele, na nota que leva o
+         * pedido inteiro sem nada trocado (o PIX foi pago pelo DocTotal) e no pedido cujo desconto nao e o que falta para o negociado.
+         *
+         * null = nao da para saber o desconto certo (linha sem preco negociado, em pedido com o desconto trocado).
+         */
+        internal fun descontoDaNota(pedido: OrderSales, nota: Document, calculaDesonerado: Boolean): BigDecimal? {
+            val doPedido = descontoDoPedido(pedido)
+            if (doPedido.signum() == 0) return BigDecimal.ZERO
+            if (!calculaDesonerado) return doPedido
+            val trocado = pedido.DocumentLines.any(::descontoTrocado)
+            if (!trocado && levaTudo(pedido, nota)) return doPedido
+            val (negociadas, outras) = nota.DocumentLines.partition { it.temPrecoNegociado() }
+            if (trocado && outras.isNotEmpty()) return null
+            if (negociadas.isEmpty()) return doPedido
+            if (!trocado && pedido.DocumentLines.all { it.temPrecoNegociado() }) {
+                val valor = doPedido.multiply(totalLinhas(pedido.DocumentLines) + pedido.totalDespesaAdicional()).movePointLeft(2)
+                if ((valor - faltaParaNegociado(pedido.DocumentLines)).abs() > RESIDUO_DO_DESCONTO) return doPedido
+            }
+            val sobra = faltaParaNegociado(negociadas)
+            val base = totalLinhas(nota.DocumentLines) + nota.totalDespesaAdicional()
+            if (base.signum() <= 0) return BigDecimal.ZERO
+            return percentual(sobra + totalLinhas(outras).multiply(doPedido).movePointLeft(2), base)
+        }
+
+        /** Todas as linhas e o frete inteiro: so assim o desconto e o DocTotal do pedido sao os da nota. */
+        private fun levaTudo(pedido: OrderSales, nota: Document) = nota.DocumentLines.size == pedido.DocumentLines.size &&
+            nota.totalDespesaAdicional().compareTo(pedido.totalDespesaAdicional()) == 0
+
+        private fun faltaParaNegociado(linhas: List<DocumentLines>) =
+            (totalLinhas(linhas) - desoneradoDe(linhas) - linhas.sumOf(::negociadoDe)).max(BigDecimal.ZERO)
+
+        /** Linha cujo desonerado o SAP pode ter passado para o desconto do pedido: fechada, ou reaberta com o imposto zerado. */
+        private fun descontoTrocado(linha: DocumentLines): Boolean {
+            val impostos = linha.LineTaxJurisdictions.filter { it.Unencumbered == "tYES" && it.JurisdictionType == ICMS_DESONERADO }
+            return impostos.isNotEmpty() &&
+                (linha.LineStatus == DocumentStatus.bost_Close.typeName || impostos.sumOf { decimal(it.TaxAmount) }.signum() == 0)
+        }
+
+        /** Tipo de imposto que o SAP deduz do total. O 28 tambem vem marcado, sempre zerado: ali o desonerado esta no desconto do pedido. */
+        private const val ICMS_DESONERADO = 25
+
+        /** Diferenca de arredondamento entre o desconto do pedido e o que falta para o negociado (ate 0,09 nos pedidos de 2026). */
+        private val RESIDUO_DO_DESCONTO = BigDecimal("0.10")
+
+        /** O valor gravado da o percentual com 6 casas, que o SAP usa na conta; o DiscountPercent dele volta com 4. */
+        private fun descontoDoPedido(pedido: OrderSales): BigDecimal {
+            val valor = pedido.totalDiscount?.toBigDecimalOrNull()
+            val base = totalLinhas(pedido.DocumentLines) + pedido.totalDespesaAdicional()
+            return if (valor != null && base.signum() > 0) percentual(valor, base) else decimal(pedido.discountPercent)
+        }
+
+        private fun percentual(valor: BigDecimal, base: BigDecimal) = valor.movePointRight(2).divide(base, 6, RoundingMode.HALF_UP)
+
+        private fun totalLinhas(linhas: List<DocumentLines>): BigDecimal =
+            linhas.sumOf { it.LineTotal?.let(BigDecimal::valueOf) ?: it.total() }
+
+        private fun DocumentLines.temPrecoNegociado() = (U_preco_negociado ?: 0.0) > 0.0
+
+        private fun negociadoDe(linha: DocumentLines) = linha.totalNegociado().setScale(2, RoundingMode.HALF_UP)
+
+        /** Imposto marcado Unencumbered: o SAP o deduz do total, alem do desconto de cabecalho. */
+        private fun abateDesonerado(linha: DocumentLines) = linha.LineTaxJurisdictions.any { it.Unencumbered == "tYES" }
+
+        /**
+         * A linha que reabriu porque a nota foi cancelada pode voltar com o imposto marcado e zerado; a nota nova o calcula de novo.
+         * Ali o desonerado e o que falta para o preco negociado.
+         */
+        private fun desoneradoDe(linhas: List<DocumentLines>): BigDecimal = linhas.filter(::abateDesonerado).sumOf { linha ->
+            val imposto = linha.LineTaxJurisdictions.filter { it.Unencumbered == "tYES" }.sumOf { decimal(it.TaxAmount) }
+            if (imposto.signum() == 0 && linha.temPrecoNegociado() && descontoTrocado(linha)) (totalLinhas(listOf(linha)) - negociadoDe(linha)).max(BigDecimal.ZERO)
+            else imposto
         }
 
         /**
@@ -596,14 +765,15 @@ class CarregamentoService(val batchService: BatchService, val pedidoVendaService
 
         /** Linhas a faturar (por pedido e linha): so as que o plano manda gerar. */
         fun pedidosParaFaturar(pedidos: List<OrderSales>, ordem: Int, aGerar: Set<Pair<Int, Int>>) =
-            pedidos.map { p -> p to linhasParaFaturar(p, ordem).filter { (it.DocEntry!! to it.LineNum!!) in aGerar } }
+            pedidos.filter { it.DocumentStatus == DocumentStatus.bost_Open && it.Cancelled != Cancelled.tYES }
+                .map { p -> p to linhasParaFaturar(p, ordem).filter { (it.DocEntry!! to it.LineNum!!) in aGerar } }
                 .filter { it.second.isNotEmpty() }
 
         const val NADA_PARA_FATURAR = "Nenhum pedido com linha aberta para faturar. Use \"Importar notas e entregas do SAP\"."
 
         /**
          * Cobertura por linha, so com NF/entrega JA ligada a esta ordem: coberta quando a soma >= quantidade. Linha nao coberta:
-         * com NF/entrega solta no SAP (sem vinculo) = importar antes; sem nenhuma cobertura e ainda aberta = gerar; o resto
+         * com NF/entrega solta no SAP (sem vinculo) = importar antes; sem cobertura e com pedido e linha abertos = gerar; o resto
          * (fechada sem cobertura, ou so parcial) a ordem nao sabe gerar. Linha fechada sem documento nem entra em [linhas].
          */
         fun planoDeGeracao(idOrdem: Int, linhas: List<LinhaPedido>, notas: List<NotaPedido>): PlanoDeGeracao {
@@ -630,7 +800,7 @@ class CarregamentoService(val batchService: BatchService, val pedidoVendaService
                 when {
                     coberto >= BigDecimal.valueOf(l.Quantity) -> Unit
                     (solto[chave] ?: BigDecimal.ZERO).signum() > 0 -> importar += rotulo
-                    l.LineStatus != "C" && coberto.signum() == 0 && chave !in comDocExcluido -> { aGerar += chave; linhasAGerar += l }
+                    l.DocStatus == "O" && l.LineStatus == "O" && coberto.signum() == 0 && chave !in comDocExcluido -> { aGerar += chave; linhasAGerar += l }
                     else -> bloqueados += rotulo
                 }
             }
@@ -660,13 +830,54 @@ class CarregamentoService(val batchService: BatchService, val pedidoVendaService
                 }
             }
 
-        internal fun liberacaoDoPedido(order: OrderSales, comDestino: Set<Pair<Int, Int>>): PedidoUpdate? = vinculoDoPedido(order, null, comDestino)
+        /**
+         * Pedido comum com linha com ICMS desonerado ja faturada e outra aberta: em qualquer alteracao o SAP deixa de abater o desonerado
+         * da linha faturada, o total ou o desconto muda e as regras de venda recusam. Nenhum corpo de PATCH evita isso.
+         */
+        internal fun faturadoEmParteComDesonerado(order: br.andrew.sap.model.sap.documents.base.Document, comDestino: Set<Pair<Int, Int>>): Boolean =
+            (order.U_venda_futura ?: 0) <= 0 &&
+                order.DocumentLines.any { it.LineStatus != DocumentStatus.bost_Close.typeName } &&
+                order.DocumentLines.any { l ->
+                    l.LineStatus == DocumentStatus.bost_Close.typeName && (l.DocEntry!! to l.LineNum!!) in comDestino &&
+                        l.LineTaxJurisdictions.any { it.Unencumbered == "tYES" && it.JurisdictionType == ICMS_DESONERADO }
+                }
+
+        private fun nomes(pedidos: List<OrderSales>) =
+            (if (pedidos.size == 1) "o Pedido " else "os Pedidos ") + pedidos.joinToString(", ") { it.docNum ?: it.DocEntry.orEmpty() }
+
+        internal fun avisoVincularFaturado(pedidos: List<OrderSales>): String =
+            if (pedidos.size == 1) "${nomes(pedidos).replaceFirstChar(Char::uppercase)} já tem produto faturado e o SAP não permite mais colocá-lo em uma ordem de carregamento. " +
+                "Nada foi gravado. Retire este pedido da ordem e fature o restante diretamente no SAP, conferindo o frete já cobrado."
+            else "${nomes(pedidos).replaceFirstChar(Char::uppercase)} já têm produto faturado e o SAP não permite mais colocá-los em uma ordem de carregamento. " +
+                "Nada foi gravado. Retire estes pedidos da ordem e fature o restante diretamente no SAP, conferindo o frete já cobrado."
+
+        /** Retirar da ordem tambem altera o pedido: aqui o usuario precisa mante-lo. */
+        internal fun avisoRetirarFaturado(pedidos: List<OrderSales>): String =
+            "O SAP não permite mais retirar da ordem ${nomes(pedidos)}: já existe produto faturado. Nada foi gravado. " +
+                "Mantenha ${if (pedidos.size == 1) "o pedido" else "os pedidos"} na ordem e gere a nota por aqui; se não conseguir, ou se a mercadoria não for sair, procure a Tecnologia."
+
+        internal fun avisoCancelarFaturado(ordem: Int, pedidos: List<OrderSales>): String =
+            "A ordem $ordem não pode ser cancelada pelo portal: ${nomes(pedidos)} ${if (pedidos.size == 1) "teve" else "tiveram"} produto faturado fora dela e " +
+                "o SAP não permite mais ${if (pedidos.size == 1) "alterá-lo" else "alterá-los"}. Nada foi alterado. " +
+                "Use \"Importar notas e entregas do SAP\" e gere as notas que faltam; se a mercadoria não for sair, procure a Tecnologia e informe o número da ordem e do pedido."
+
+        /** So as linhas da [ordem]: a outra parte do pedido pode estar em outra ordem de carregamento, que a perderia sem aviso. */
+        internal fun liberacaoDoPedido(order: OrderSales, ordem: Int, comDestino: Set<Pair<Int, Int>>): PedidoUpdate? {
+            val linhas = linhasAlteraveis(order, comDestino).filter { it.U_ORD_CARREGAMENTO == ordem }
+            if (linhas.isEmpty()) return null
+            return PedidoUpdate(order.DocEntry.toString(), linhas.map { PedidoUpdateLine(it.DocEntry!!, it.LineNum!!, null) }, order.docNum)
+        }
 
         /** Um PATCH por pedido a liberar, com "Pedido X" na frente do erro; cancelado/fechado fica de fora. */
-        internal fun itensDeLiberacao(pedidos: List<OrderSales>, service: OrdersService, comDestino: Set<Pair<Int, Int>>): List<BatchItem> =
+        internal fun itensDeLiberacao(pedidos: List<OrderSales>, ordem: Int, service: OrdersService, comDestino: Set<Pair<Int, Int>>): List<BatchItem> =
             pedidos.mapNotNull { order ->
-                liberacaoDoPedido(order, comDestino)?.let { BatchItem(BatchMethod.PATCH, it, service, descricao = "Pedido ${order.docNum ?: order.DocEntry}") }
+                liberacaoDoPedido(order, ordem, comDestino)?.also {
+                    if (totalMudaria(order)) LoggerFactory.getLogger(CarregamentoService::class.java).warn("Carregamento $ordem - Pedido " +
+                        "${order.docNum ?: order.DocEntry} tem desconto no cabecalho e frete: o SAP deve mudar o total dele (${order.DocTotal}) ao sair da ordem")
+                }?.let { BatchItem(BatchMethod.PATCH, it, service, descricao = "Pedido ${order.docNum ?: order.DocEntry}") }
             }
+
+        private val STATUS_CANCELAVEIS = setOf("Aberto", "Falhou")
 
         internal fun camposDoCancelamento(usuario: String): Map<String, Any?> =
             mapOf("U_Status" to "Cancelado", "U_usuario" to usuario, "U_acao" to "Cancelada")
@@ -825,7 +1036,7 @@ class CarregamentoService(val batchService: BatchService, val pedidoVendaService
 
         internal fun linhaPedido(l: Map<String, Any?>) = LinhaPedido(inteiro(l["DocEntry"]), inteiro(l["LineNum"]), l["Quantity"].toString().toDouble(),
             inteiroOuNulo(l["DocNum"]), l["LineStatus"]?.toString() ?: "O", l["ItemCode"]?.toString(), l["WhsCode"]?.toString(),
-            l["CardCode"]?.toString(), l["CardName"]?.toString())
+            l["CardCode"]?.toString(), l["CardName"]?.toString(), DocStatus = l["DocStatus"]?.toString().orEmpty())
 
         internal fun entregaCandidata(linha: Map<String, Any?>) = EntregaCandidata(
             DocEntry = linha["DocEntry"].toString().toDouble().toInt(), DocDate = linha["DocDate"].toString(),
@@ -837,25 +1048,195 @@ class CarregamentoService(val batchService: BatchService, val pedidoVendaService
 
         internal fun decimal(valor: Any?) = BigDecimal(valor?.toString() ?: "0")
 
-        /** Abate o saldo inteiro do adiantamento: a trava de PIX pago recusa a nota que abate menos. */
-        internal fun abatimentoDoPix(pix: PixPagoDoPedido) = DownPaymentsToDraw().also {
-            it.docEntry = pix.docEntry
-            it.grossAmountToDraw = pix.saldo
+        /**
+         * Despesas da nota: so o frete do pedido que ainda nao foi cobrado (decisao do usuario de 2026-12-29). A primeira nota leva tudo.
+         * Com mais de uma despesa, o ja cobrado abate na ordem delas: o codigo da nota pode ser outro (simples faturamento) e nao serve de par.
+         * Devolve copias: o frete inteiro do pedido continua valendo para o desconto dele ([descontoDaNota]).
+         *
+         * A despesa vai ligada a do pedido: o SAP a fecha quando o frete acaba, reabre se a nota for cancelada e recusa cobrar outra vez,
+         * mesmo que alguem fature no SAP depois da nossa leitura. Despesa que ele ja fechou com saldo nao serve de base e vai sem ligacao.
+         *
+         * Pedido com desconto de cabecalho vai sem ligacao: com ela o SAP ignora o percentual enviado e grava desconto do pedido x bruto da nota /
+         * (bruto - desconto - desonerado - PIX), e a nota de um pedido de 522,23 saiu por 499,19, ou por 3.425,73 com PIX (homologacao, 2026-12-29).
+         */
+        internal fun despesasDaNota(pedido: OrderSales, cobrado: FreteCobrado): MutableList<AdditionalExpenses> {
+            var abater = cobrado.valor.max(BigDecimal.ZERO)
+            val ligar = descontoDoPedido(pedido).signum() == 0
+            return pedido.documentAdditionalExpenses.mapNotNull { despesa ->
+                val valor = BigDecimal.valueOf(despesa.LineTotal)
+                val abatido = abater.min(valor.max(BigDecimal.ZERO))
+                abater -= abatido
+                val falta = (valor - abatido).setScale(2, RoundingMode.HALF_UP)
+                if (falta.signum() == 0) return@mapNotNull null
+                AdditionalExpenses(despesa.expenseCode, falta.toDouble()).also {
+                    it.distributionMethod = despesa.distributionMethod
+                    it.TaxType = despesa.TaxType
+                    it.DistributionRule = despesa.DistributionRule
+                    it.DistributionRule2 = despesa.DistributionRule2
+                    //O negociado e o liquido do frete majorado pelo desonerado: encolhe junto, porque o erro 88 compara com ele.
+                    it.U_frete_negociado = despesa.U_frete_negociado?.let { negociado ->
+                        BigDecimal.valueOf(negociado).multiply(falta).divide(valor, 2, RoundingMode.HALF_UP).toDouble()
+                    }
+                    if (ligar && despesa.Status != "bost_Close" && despesa.LineNum != null) {
+                        it.BaseDocType = DocumentTypes.oOrders.value
+                        it.BaseDocEntry = pedido.DocEntry?.toIntOrNull()
+                        it.BaseDocLine = despesa.LineNum
+                    }
+                }
+            }.toMutableList()
         }
 
-        private val ADIANTAMENTO_DA_TRAVA = Regex("usar o adiantamento (\\d+)")
+        /**
+         * Entrega de venda futura com frete a cobrar e produto aberto fora desta nota. A nota levaria o frete inteiro, e o SAP so aceita o
+         * proporcional ao saldo do contrato (SBO_SP_VALIDACAO_VENDA_FUTURA): a recusa desfaria as notas dos outros pedidos da ordem.
+         */
+        internal fun freteDeVendaFuturaDividido(pedido: OrderSales, linhas: List<DocumentLines>, cobrado: FreteCobrado?): Boolean {
+            if ((pedido.U_venda_futura ?: 0) <= 0 || pedido.U_entrega_vf != 1 || cobrado == null) return false
+            val daNota = linhas.map { it.LineNum }.toSet()
+            return pedido.DocumentLines.any { it.LineStatus != DocumentStatus.bost_Close.typeName && it.LineNum !in daNota } &&
+                despesasDaNota(pedido, cobrado).any { it.expenseCode == AdditionalExpenses.CODIGO_FRETE }
+        }
+
+        /** O produto aberto fora da nota ja tem documento de destino (ex.: devolvido em parte): o vinculo o pula, ele nunca entra em ordem nenhuma. */
+        internal fun temProdutoSoNoSap(pedido: OrderSales, linhas: List<DocumentLines>, comDestino: Set<Pair<Int, Int>>): Boolean {
+            val daNota = linhas.map { it.LineNum }.toSet()
+            return pedido.DocumentLines.any { it.LineStatus != DocumentStatus.bost_Close.typeName && it.LineNum !in daNota && (it.DocEntry!! to it.LineNum!!) in comDestino }
+        }
+
+        /**
+         * [comNotas] = a ordem ja tem (ou acabou de ganhar) nota e nao pode mais ser editada: so resta faturar no SAP e importar.
+         * [soNoSap] = os que tem produto que nao entra mais em ordem ([temProdutoSoNoSap]): juntar tudo em uma ordem e impossivel.
+         */
+        internal fun avisoFreteDividido(pedidos: List<OrderSales>, comNotas: Boolean, geradas: Boolean, soNoSap: List<OrderSales> = emptyList()): String {
+            val unir = pedidos - soNoSap.toSet()
+            fun retire(p: List<OrderSales>) = "Retire " + if (p.size < pedidos.size) nomes(p) else if (p.size == 1) "este pedido" else "estes pedidos"
+            val semNotas = listOfNotNull(
+                unir.takeIf { it.isNotEmpty() }?.let { "${retire(it)} da ordem e coloque todos os produtos ${if (it.size == 1) "dele" else "de cada um"} em uma única ordem de carregamento." },
+                soNoSap.takeIf { it.isNotEmpty() }?.let { "${retire(it)} da ordem e fature ${if (it.size == 1) "o pedido" else "os pedidos"} no SAP, com o frete proporcional: " +
+                    "um dos produtos não pode mais entrar em ordem de carregamento." }).joinToString(" ")
+            val um = pedidos.size == 1
+            return (if (geradas) "As outras notas e entregas da ordem foram geradas. " else "Nenhuma nota foi gerada. ") +
+                nomes(pedidos).replaceFirstChar(Char::uppercase) + (if (um) " é" else " são") + " de venda futura e " + (if (um) "tem" else "têm") +
+                " produto aberto fora desta ordem de carregamento, e o SAP não aceita o frete inteiro em uma nota parcial. " +
+                (if (comNotas) "Fature ${if (um) "este pedido" else "estes pedidos"} no SAP, com o frete proporcional, e use \"Importar notas e entregas do SAP\"."
+                else semNotas)
+        }
+
+        /**
+         * Estima o total da nota parcial antes do PIX, usando os valores gravados nas linhas do pedido e o desconto da propria nota.
+         * O DocTotal do pedido so serve para a nota inteira se nenhuma linha reabriu com o imposto zerado: ali o residuo de centavos que ele
+         * guarda nao vai na nota. [freteDesonerado] = desonerado do frete sem negociado por linha do pedido ([fretesDesonerados]).
+         */
+        internal fun totalNotaParaPix(pedido: OrderSales, nota: Document, freteDesonerado: Map<Int, BigDecimal> = emptyMap()): BigDecimal? {
+            if (levaTudo(pedido, nota) && pedido.DocumentLines.none(::descontoTrocado)) return pedido.DocTotal?.toBigDecimalOrNull()
+
+            val brutoNota = totalLinhas(nota.DocumentLines) + nota.totalDespesaAdicional()
+            // O mesmo percentual que vai na nota (produtos + frete), nunca o do pedido: ver [descontoDaNota].
+            val desconto = brutoNota.multiply(decimal(nota.discountPercent)).movePointLeft(2).setScale(2, RoundingMode.HALF_UP)
+            val desoneradoDoFrete = nota.documentAdditionalExpenses.filter { it.temFreteNegociado() }
+                .sumOf { (BigDecimal.valueOf(it.LineTotal) - decimal(it.U_frete_negociado)).max(BigDecimal.ZERO) }
+            return (brutoNota - desconto - desoneradoDe(nota.DocumentLines) - desoneradoDoFrete - desoneradoSemNegociado(pedido, nota, freteDesonerado))
+                .setScale(2, RoundingMode.HALF_UP)
+        }
+
+        /**
+         * O SAP distribui o frete pelo valor das linhas: a aliquota efetiva das linhas da nota, no pedido, vale para o frete que ela leva.
+         * Com a mesma aliquota em todas, vale a proporcao do total: a conta por linha multiplicaria o arredondamento de cada uma, e um centavo a
+         * mais no PIX faz o SAP recusar a nota.
+         */
+        private fun desoneradoSemNegociado(pedido: OrderSales, nota: Document, porLinha: Map<Int, BigDecimal>): BigDecimal {
+            fun frete(d: Document) = d.documentAdditionalExpenses.filter { !it.temFreteNegociado() }.sumOf { BigDecimal.valueOf(it.LineTotal) }
+            val desonerado = nota.DocumentLines.sumOf { porLinha[it.LineNum] ?: BigDecimal.ZERO }
+            val (fretePedido, linhasNota, linhasPedido) = Triple(frete(pedido), totalLinhas(nota.DocumentLines), totalLinhas(pedido.DocumentLines))
+            if (desonerado.signum() == 0 || fretePedido.signum() <= 0 || linhasNota.signum() <= 0) return BigDecimal.ZERO
+            val pelasLinhas = (desonerado * frete(nota) * linhasPedido).divide(fretePedido * linhasNota, 6, RoundingMode.HALF_UP)
+            val peloTotal = (porLinha.values.sumOf { it } * frete(nota)).divide(fretePedido, 6, RoundingMode.HALF_UP)
+            val arredondamento = BigDecimal("0.01") * linhasPedido.divide(linhasNota, 6, RoundingMode.HALF_UP)
+            return (if ((pelasLinhas - peloTotal).abs() <= arredondamento) peloTotal else pelasLinhas).setScale(2, RoundingMode.HALF_UP)
+        }
+
+        /** A folga de arredondamento da trava 88 do SAP (Tolerancia_Arredondamento_Desonerado). */
+        private fun toleranciaDoTotal(nota: Document) = BigDecimal("0.05") + BigDecimal("0.02") * nota.DocumentLines.size.toBigDecimal() +
+            BigDecimal("0.0001") * nota.DocumentLines.sumOf { decimal(it.Quantity) }
+
+        /**
+         * O total que o SAP calculou para a nota ([doSap]) nao e o que o pedido da ([esperado])? Com [limitadoAoPix], [doSap] e o menor entre o
+         * total e o saldo dos PIX, e so da para comparar ate esse saldo.
+         */
+        internal fun totalInesperado(esperado: BigDecimal, doSap: BigDecimal, pix: List<PixPagoDoPedido>, nota: Document, limitadoAoPix: Boolean): Boolean {
+            val comparavel = if (limitadoAoPix) esperado.min(pix.sumOf { it.saldo }) else esperado
+            return (comparavel - doSap).abs() > toleranciaDoTotal(nota)
+        }
+
+        internal fun avisoTotalInesperado(pedido: String, esperado: BigDecimal, doSap: BigDecimal): String {
+            fun reais(v: BigDecimal) = "R$ " + v.setScale(2, RoundingMode.HALF_UP).toPlainString().replace('.', ',')
+            return "$pedido: o SAP calculou outro total para a nota (${reais(doSap)}; o esperado era ${reais(esperado)}). " +
+                "Procure a Tecnologia e informe o número do pedido."
+        }
+
+        /** O SAP recusou o lote inteiro: diz que nada saiu, porque a recusa so fala de um dos [documentos]. */
+        internal fun comNadaGerado(mensagem: String, documentos: Int): String =
+            if (mensagem.contains("Nenhuma nota")) mensagem
+            else mensagem.trimEnd().removeSuffix(".") + ". Nenhuma nota foi gerada" +
+                (if (documentos > 1) ", nem a dos outros pedidos desta ordem." else ".")
+
+        /** Consome os PIX na ordem da consulta (DocNum crescente), ate o total da nota. */
+        internal fun abatimentosDoPix(pixPagos: List<PixPagoDoPedido>, totalNota: BigDecimal): List<DownPaymentsToDraw> {
+            var restante = totalNota.setScale(2, RoundingMode.DOWN)
+            val abatimentos = mutableListOf<DownPaymentsToDraw>()
+            for (pix in pixPagos) {
+                if (restante.signum() <= 0) break
+                val valor = pix.saldo.setScale(2, RoundingMode.DOWN).min(restante)
+                if (valor.signum() <= 0) continue
+                abatimentos += DownPaymentsToDraw().also {
+                    it.docEntry = pix.docEntry
+                    it.grossAmountToDraw = valor
+                }
+                restante -= valor
+            }
+            return abatimentos
+        }
+
+        private val VALOR_DA_TRAVA = Regex(
+            """(?:\(7\)\s+)?Pedido com PIX pago: a nota tem que usar o adiantamento ([0-9]+), no total de R\$ ([0-9]+,[0-9]{2}) \(o menor entre o saldo dos PIX do pedido e o total da nota\)\.""",
+        )
+        /** Texto da trava que esta em producao ate a FINANCEIRA nova ser instalada. */
+        private val VALOR_DA_TRAVA_ANTIGA = Regex(
+            """(?:\(7\)\s+)?Pedido com PIX pago: use o adiantamento ([0-9]+) \(saldo disponível R\$ [0-9]*,[0-9]{2}\) até zerar a nota ou o adiantamento\. Valor ainda a receber: R\$ ([0-9]*,[0-9]{2})\.""",
+        )
+        private const val GERAR_DE_NOVO = " Nenhuma nota foi gerada: gere as notas novamente. Se a recusa se repetir, procure o financeiro."
+        private val ADIANTAMENTO_DA_TRAVA = Regex("(?:usar|use) o adiantamento (\\d+)")
         private val PEDIDO_DO_PREFIXO = Regex("^Pedido \\S+: ", RegexOption.MULTILINE)
+
+        /** Numero do adiantamento e valor total exigido pela SBO_SP_VALIDACAO_FINANCEIRA. */
+        internal fun valorExigidoPeloPix(mensagem: String): Pair<Int, BigDecimal>? = adiantamentoEValor(VALOR_DA_TRAVA, mensagem)
+
+        /**
+         * Trava antiga: numero do adiantamento e quanto a nota ainda tinha a receber, JA descontado o que ela abateu.
+         * O saldo que o texto cita e so a sobra desse adiantamento, entao nenhum dos dois valores e o total a abater.
+         */
+        internal fun faltaReceberComPix(mensagem: String): Pair<Int, BigDecimal>? = adiantamentoEValor(VALOR_DA_TRAVA_ANTIGA, mensagem)
+
+        private fun adiantamentoEValor(trava: Regex, mensagem: String): Pair<Int, BigDecimal>? {
+            val (adiantamento, valor) = trava.matchEntire(mensagem.trim())?.destructured ?: return null
+            return (adiantamento.toIntOrNull() ?: return null) to valor.replace(',', '.').toBigDecimal()
+        }
+
+        /** O DocNum que a trava cita pode se repetir entre series. */
+        internal fun localizarPix(adiantamento: Int, pixPagos: Map<Int, List<PixPagoDoPedido>>): Pair<Int, Int>? =
+            pixPagos.flatMap { (pedido, pix) -> pix.filter { it.docNum == adiantamento }.map { pedido to it.docEntry } }.singleOrNull()
 
         /**
          * Erro da trava de PIX pago com o pedido certo. O prefixo "Pedido X:" vem da posicao que o SAP devolve
          * no lote e, com varias notas num changeset so, ja apontou um pedido sem PIX. A trava cita o numero do
          * adiantamento, que e o dono verdadeiro: troca o prefixo por ele, ou tira o prefixo se nao achar o dono.
+         * O PIX pode ter sido baixado depois da leitura dos saldos: gerar de novo le os saldos atuais.
          * Outro erro volta como veio.
          */
         internal fun comPedidoDoPix(mensagem: String, pixPagos: Map<Int, List<PixPagoDoPedido>>, descricaoDoPedido: Map<Int, String>): String {
             val adiantamento = ADIANTAMENTO_DA_TRAVA.find(mensagem)?.groupValues?.get(1)?.toIntOrNull() ?: return mensagem
-            val semPrefixo = mensagem.replace(PEDIDO_DO_PREFIXO, "")
-            val pedido = pixPagos.entries.firstOrNull { (_, pix) -> pix.any { it.docNum == adiantamento } }?.key
+            val semPrefixo = mensagem.replace(PEDIDO_DO_PREFIXO, "").trimEnd() + GERAR_DE_NOVO
+            val pedido = localizarPix(adiantamento, pixPagos)?.first
             val descricao = pedido?.let { descricaoDoPedido[it] } ?: return semPrefixo
             return "$descricao: $semPrefixo"
         }
@@ -927,6 +1308,9 @@ class CarregamentoService(val batchService: BatchService, val pedidoVendaService
     }
 }
 
+/** Frete que as notas ativas do pedido ja cobraram, menos o devolvido. [misturado] = ha nota ou devolucao com frete de mais de um pedido. */
+data class FreteCobrado(val valor: BigDecimal, val misturado: Boolean = false)
+
 /** Adiantamento de PIX pago de um pedido: saldo ainda sem abater em nota. */
 data class PixPagoDoPedido(val docEntry: Int, val docNum: Int, val saldo: BigDecimal)
 
@@ -939,7 +1323,8 @@ class NotaPedido(val DocEntry: Int, val PedidoDocEntry: Int, val PedidoLinha: In
 @JsonNaming(PropertyNamingStrategies.UpperCamelCaseStrategy::class)
 @JsonIgnoreProperties(ignoreUnknown = true)
 class LinhaPedido(val DocEntry: Int, val LineNum: Int, val Quantity: Double = 0.0, val DocNum: Int? = null, val LineStatus: String = "O",
-                  val ItemCode: String? = null, val WhsCode: String? = null, val CardCode: String? = null, val CardName: String? = null)
+                  val ItemCode: String? = null, val WhsCode: String? = null, val CardCode: String? = null, val CardName: String? = null,
+                  val DocStatus: String = "O")
 
 /**
  * Linha de entrega (ODLN ativa) de entrega com linha baseada em pedido desta ordem. OrdemPedido* vem nulo quando a linha
@@ -975,6 +1360,9 @@ class EntregaCandidata(val DocEntry: Int, val DocDate: String, val Vinculo: Int 
 
 /** Outro usuario/instancia mudou a ordem entre a leitura e a gravacao (SAP respondeu 412). */
 class ConflitoDeVersaoException : RuntimeException("A ordem foi alterada por outro usuário, recarregue.")
+
+/** A situacao da ordem nao permite cancelar. */
+class CancelamentoRecusadoException(mensagem: String) : RuntimeException(mensagem)
 
 /** motivo = por que nao pode fechar (null = pode); etag = da leitura, para o PATCH condicional do fechamento. */
 class ValidacaoFechamento(val motivo: String?, val etag: String?)

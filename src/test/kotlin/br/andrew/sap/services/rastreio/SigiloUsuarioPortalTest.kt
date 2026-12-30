@@ -97,12 +97,15 @@ class SigiloAutorizacaoTest {
         val autorizadores = mock(br.andrew.sap.services.autorizacao.AutorizadorService::class.java)
         val stored = autorizacao()
         whenever(service.getTodas()).thenReturn(listOf(stored))
+        whenever(service.getPendentes()).thenReturn(listOf(stored))
+        whenever(autorizadores.motivosDe("aprovador")).thenReturn(setOf("DESCONTO"))
         whenever(service.get(3)).thenReturn(stored)
         val identidade = mock(IdentidadePortalService::class.java)
         whenever(identidade.criadorDe(org.mockito.kotlin.any())).thenReturn(
             br.andrew.sap.model.authentication.IdentidadePortal("Maria Silva", "12345678900", 123, 45))
         whenever(autorizadores.podeAutorizar(org.mockito.kotlin.any(), org.mockito.kotlin.any())).thenReturn(true)
-        val mvc = MockMvcBuilders.standaloneSetup(br.andrew.sap.controllers.autorizacao.AutorizacaoController(service, autorizadores))
+        val mvc = MockMvcBuilders.standaloneSetup(br.andrew.sap.controllers.autorizacao.AutorizacaoController(service, autorizadores,
+            br.andrew.sap.services.autorizacao.AutorizacoesPendentes(service, autorizadores)))
             .setControllerAdvice(OcultaUsuarioPortalNaResposta(identidade)).build()
         val aprovador = br.andrew.sap.model.authentication.User("9", "Aprovador", br.andrew.sap.model.authentication.UserOriginEnum.EmployeesInfo,
             "aprovador", bussinesPlace = listOf())
@@ -126,7 +129,8 @@ class SigiloAutorizacaoTest {
             it.Code = 3; it.U_autorizador = "98765432100"
         }
         whenever(service.get(3)).thenReturn(autorizacao)
-        val mvc = MockMvcBuilders.standaloneSetup(br.andrew.sap.controllers.autorizacao.AutorizacaoController(service, autorizadores))
+        val mvc = MockMvcBuilders.standaloneSetup(br.andrew.sap.controllers.autorizacao.AutorizacaoController(service, autorizadores,
+            br.andrew.sap.services.autorizacao.AutorizacoesPendentes(service, autorizadores)))
             .setControllerAdvice(OcultaUsuarioPortalNaResposta()).build()
         listOf("APROVADO", "REJEITADO").forEach { status ->
             autorizacao.U_status = status

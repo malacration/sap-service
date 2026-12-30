@@ -1,13 +1,13 @@
 package br.andrew.sap.services.comercial
 
+import br.andrew.sap.services.comercial.operacao.OperacaoIncertaException
+import br.andrew.sap.services.rastreio.CarimboPortal
 import br.andrew.sap.model.self.vendafutura.DocumentoEvento
 import br.andrew.sap.model.self.vendafutura.TipoEventoContrato
 import br.andrew.sap.services.rastreio.HistoricoContratoService
 import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.infrastructure.odata.Condicao
 import br.andrew.sap.infrastructure.odata.Filter
-import br.andrew.sap.infrastructure.odata.Parameter
-import br.andrew.sap.model.sap.comercial.DocEntry
 import br.andrew.sap.model.sap.documents.CreditNotes
 import br.andrew.sap.model.sap.documents.DownPayment
 import br.andrew.sap.model.sap.documents.DownPaymentUnsetVendaFutura
@@ -24,7 +24,6 @@ import org.slf4j.LoggerFactory
 import org.springframework.data.domain.Pageable
 import org.springframework.stereotype.Service
 import java.math.BigDecimal
-import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 /**
@@ -34,7 +33,7 @@ import java.time.format.DateTimeFormatter
  *
  * Checked under the contract lock right before the write: it belongs to the contract, is open, has
  * nothing paid (receipts, header and installments), is not used, has no active BankPlus boleto
- * (anything not "Cancelado", or BankPlus unreachable, blocks) and no PIX that is valid or paid. A paid
+ * (anything not "Cancelado", or BankPlus unreachable, blocks) and no paid PIX. A valid unpaid one does not block. A paid
  * PIX is settled through verificaPixEhBaixa and the advance is NOT returned.
  */
 @Service
@@ -54,48 +53,38 @@ class DevolucaoAdiantamentoService(
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     var historico: HistoricoContratoService? = null
 
+    /** Cancelado e concluido sem saldo sao so leitura. Nulo so nos testes que montam o servico na mao. */
+    @org.springframework.beans.factory.annotation.Autowired
+    var saldo: SaldoContratoVendaFuturaService? = null
+
+    @org.springframework.beans.factory.annotation.Autowired
+    var contratos: ContratoVendaFuturaService? = null
+
     fun executar(contrato: Int, docEntry: Int, solicitante: Solicitante): List<DocumentoGerado> =
-        trava.executar(contrato) { verificarContrato -> trava.executarAdiantamentos(listOf(docEntry)) { verificarAdiantamento ->
+        trava.executar(contrato) { verificar ->
+            saldo?.exigirAtivo(contratos!!.getById(contrato).tryGetValue<br.andrew.sap.model.self.vendafutura.Contrato>(), verificar)
+            executarSobTrava(contrato, docEntry, solicitante, verificar)
+        }
+
+    /** For an operation that already holds the contract lock (it is not reentrant) for all of its steps. */
+    fun executarSobTrava(contrato: Int, docEntry: Int, solicitante: Solicitante, verificarContrato: () -> Unit): List<DocumentoGerado> =
+        trava.executarAdiantamentos(listOf(docEntry)) { verificarAdiantamento ->
         val adiantamento = downPayments.getById(docEntry).tryGetValue<DownPayment>()
         val vinculo = adiantamento.U_venda_futura
-        val devolucoes = devolucoes(docEntry)
+        val devolucoes = sql.devolucoesDoAdiantamento(docEntry)
         if (devolucoes.isNotEmpty()) {
             if (vinculo == null) {
                 if (!pertenciaAoContrato(contrato, docEntry, devolucoes))
-                    throw IllegalStateException("O adiantamento Nº ${adiantamento.docNum} ja foi devolvido, mas nao por este contrato")
+                    throw IllegalStateException("O adiantamento Nº ${adiantamento.docNum} já foi devolvido, mas não por este contrato")
                 logger.info("Adiantamento {} do contrato {} ja estava devolvido", docEntry, contrato)
-                return@executarAdiantamentos devolucoes.map { documento(it) }
+                return@executarAdiantamentos devolucoes.map { creditNotes.documentoDevolucao(it) }
                     .also { registrarEvento(contrato, adiantamento, it) }
             }
-            throw IllegalStateException("O adiantamento Nº ${adiantamento.docNum} ja tem devolucao mas continua vinculado ao contrato $vinculo; confira no SAP")
+            throw IllegalStateException("O adiantamento Nº ${adiantamento.docNum} já tem devolução mas continua vinculado ao contrato $vinculo; confira no SAP")
         }
-        if (vinculo != contrato) throw IllegalStateException("O adiantamento DocEntry $docEntry nao pertence ao contrato $contrato")
+        conferirElegivel(contrato, docEntry, adiantamento)
 
-        val snapshot = candidatos.consultar(contrato).firstOrNull { it.docEntry == docEntry }
-            ?: throw IllegalStateException("O adiantamento DocEntry $docEntry nao e do cliente e da filial do contrato")
-        val (verificado, status) = try { true to boletos.consultar(docEntry, snapshot.filial) } catch (e: Exception) {
-            logger.warn("BankPlus indisponivel para o adiantamento {}", docEntry, e)
-            false to emptyList()
-        }
-        val motivos = avaliarAdiantamentoParaSubstituir(AdiantamentoParaSubstituir(
-            cancelado = snapshot.cancelado, devolvido = snapshot.devolvido, aberto = snapshot.aberto,
-            pago = snapshot.pago, pagoCabecalho = snapshot.pagoCabecalho, pagoParcelas = snapshot.pagoParcelas,
-            parcelasVerificadas = snapshot.parcelas > 0 && snapshot.parcelasInvalidas == 0,
-            apropriado = snapshot.apropriado, conciliado = snapshot.conciliacoes > 0,
-            bankplusVerificado = verificado, boletosStatus = status.map { it.status },
-            pixValido = false,
-        )).map { motivo ->
-            if (!motivo.startsWith("Boleto bancario")) motivo
-            else if (!verificado) "Nao foi possivel consultar o boleto no banco"
-            else "Boleto ativo no banco (" + status.filter { it.status?.trim()?.equals("Cancelado", true) != true }
-                .joinToString { "${it.status ?: "status desconhecido"}, nosso numero ${it.nossoNumero ?: "-"}" } +
-                "). Peca o cancelamento na cobranca e tente de novo."
-        }
-        if (motivos.isNotEmpty())
-            throw IllegalStateException("O adiantamento Nº ${adiantamento.docNum} nao pode ser devolvido: ${motivos.joinToString("; ")}")
-        pix.conferir(adiantamento)
-
-        val agora = LocalDateTime.now()
+        val agora = CarimboPortal.agora()
         val data = agora.toLocalDate().toString()
         val hora = agora.format(DateTimeFormatter.ofPattern("HH:mm"))
         val devolucao = downPayments.devolucaoAdiantamentoVendaFutura(adiantamento).also {
@@ -117,11 +106,14 @@ class DevolucaoAdiantamentoService(
             .add(BatchMethod.POST, log, logs)
         val atual = downPayments.getById(docEntry).tryGetValue<DownPayment>().U_venda_futura
         if (atual != contrato)
-            throw IllegalStateException("O adiantamento Nº ${adiantamento.docNum} mudou de contrato durante a operacao; atualize a tela")
+            throw IllegalStateException("O adiantamento Nº ${adiantamento.docNum} mudou de contrato durante a operação; atualize a tela")
         verificarContrato()
         verificarAdiantamento()
         batch.run(lote)
-        val geradas = devolucoes(docEntry).map { documento(it) }
+        val geradas = try { sql.devolucoesDoAdiantamento(docEntry).map { creditNotes.documentoDevolucao(it) } } catch (e: Exception) {
+            throw OperacaoIncertaException("O adiantamento Nº ${adiantamento.docNum} foi devolvido no SAP, mas não foi possível ler a " +
+                "devolução gerada (${e.message}). Atualize a tela antes de repetir.", e)
+        }
         if (geradas.isNotEmpty())
             try {
                 logs.update(mapOf("U_Devolucoes" to JacksonMappers.kotlin().writeValueAsString(geradas)), "'${log.Code}'")
@@ -130,14 +122,46 @@ class DevolucaoAdiantamentoService(
             }
         registrarEvento(contrato, adiantamento, geradas)
         geradas
-    } }
+    }
+
+    /**
+     * Everything that would refuse the return, without writing the return. An operation that returns several
+     * advances calls it for all of them before the first write. (A paid PIX is settled here, and it refuses.)
+     */
+    fun conferir(contrato: Int, docEntry: Int) =
+        conferirElegivel(contrato, docEntry, downPayments.getById(docEntry).tryGetValue<DownPayment>())
+
+    /** For previews: why the bank blocks the return; empty = every boleto is "Cancelado" (or there is none). */
+    fun bloqueiosDoBanco(adiantamentos: List<AdiantamentoContrato>, filial: Int): List<String> {
+        fun semConsulta(a: AdiantamentoContrato, e: Throwable) =
+            listOf("Adiantamento Nº ${a.DocNum}: não foi possível consultar o boleto no BankPlus (${e.message})")
+        val lidos = try { boletos.consultarVarios(adiantamentos.map { it.DocEntry }, filial) }
+            catch (e: Exception) { return adiantamentos.flatMap { semConsulta(it, e) } }
+        return adiantamentos.flatMap { a ->
+            lidos.getValue(a.DocEntry).fold({ status ->
+                status.ativos().map { "Adiantamento Nº ${a.DocNum}: boleto ativo no banco (${it.status ?: "status desconhecido"}, " +
+                    "nosso número ${it.nossoNumero ?: "-"}). Peça o cancelamento na cobrança e tente novamente." }
+            }, { semConsulta(a, it) })
+        }
+    }
+
+    private fun conferirElegivel(contrato: Int, docEntry: Int, adiantamento: DownPayment) {
+        if (adiantamento.U_venda_futura != contrato)
+            throw IllegalStateException("O adiantamento DocEntry $docEntry não pertence ao contrato $contrato")
+        val snapshot = candidatos.consultar(contrato).firstOrNull { it.docEntry == docEntry }
+            ?: throw IllegalStateException("O adiantamento DocEntry $docEntry não é do cliente e da filial do contrato")
+        val motivos = motivosParaNaoDevolver(snapshot, boletos.consultarOuNulo(docEntry, snapshot.filial, logger))
+        if (motivos.isNotEmpty())
+            throw IllegalStateException("O adiantamento Nº ${adiantamento.docNum} não pode ser devolvido: ${motivos.joinToString("; ")}")
+        pix.conferir(adiantamento)
+    }
 
     /** Code fixo pelo adiantamento: a nova tentativa (ja devolvido) nao duplica a linha. */
     private fun registrarEvento(contrato: Int, adiantamento: DownPayment, geradas: List<DocumentoGerado>) {
         historico?.registrar(contrato, TipoEventoContrato.ADIANTAMENTO_DEVOLVIDO,
             DocumentoEvento("ODPI", adiantamento.docEntry, adiantamento.docNum?.toIntOrNull()),
             valor = adiantamento.DocTotal?.toBigDecimalOrNull(),
-            detalhe = geradas.takeIf { it.isNotEmpty() }?.let { "Devolucao (nota de credito) ${it.joinToString { d -> (d.docNum ?: d.docEntry).toString() }}" })
+            detalhe = geradas.takeIf { it.isNotEmpty() }?.let { "Devolução (nota de crédito) ${it.joinToString { d -> (d.docNum ?: d.docEntry).toString() }}" })
     }
 
     /**
@@ -164,15 +188,6 @@ class DevolucaoAdiantamentoService(
     private fun entriesAntigos(json: String?): List<Int> = try {
         JacksonMappers.kotlin().readTree(json ?: "[]").mapNotNull { it.get("docEntry")?.asInt() }
     } catch (e: Exception) { emptyList() }
-
-    private fun devolucoes(docEntry: Int): List<Int> =
-        sql.execute("devolucao-adiantamento.sql", Parameter("docEntry", docEntry))
-            ?.tryGetValues<DocEntry>()?.mapNotNull { it.DocEntry } ?: emptyList()
-
-    private fun documento(orin: Int): DocumentoGerado {
-        val docNum = try { creditNotes.getById(orin).tryGetValue<CreditNotes>().docNum?.toIntOrNull() } catch (e: Exception) { null }
-        return DocumentoGerado("DEVOLUCAO", orin, docNum)
-    }
 
     companion object {
         fun operacao(contrato: Int, docEntry: Int) = "devolucao-$contrato-$docEntry"

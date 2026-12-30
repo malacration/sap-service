@@ -18,14 +18,14 @@ class DescontosTroca(val avaliacoes: List<AvaliacaoDesconto>) {
         if (liberacao == null) return null
         // codigo antigo sem teto nao vale como "ilimitado"
         val limite = liberacao.limite
-            ?: return "A liberacao de desconto nao tem teto: peca ao liberador um novo codigo com o teto (%)."
+            ?: return "A liberação de desconto não tem teto: peça ao liberador um novo código com o teto (%)."
         return if (a.desconto > java.math.BigDecimal(limite.toString()).add(LimiteDescontoService.TOLERANCIA))
             "O desconto de ${a.desconto}% no produto ${a.itemCode} passa do teto liberado (${limite}%)."
         else null
     }
 
     fun avisos(): List<String> = acimaDoLimite.map {
-        "Desconto de ${it.desconto}% no produto ${it.itemCode} acima do limite da comissao (${it.teto}%): precisa de liberacao de desconto."
+        "Desconto de ${it.desconto}% no produto ${it.itemCode} acima do limite da comissão (${it.teto}%): precisa de liberação de desconto."
     }
 
     fun detalhe(): String = acimaDoLimite.joinToString("; ") { "${it.itemCode} ${it.desconto}% (teto ${it.teto}%)" }

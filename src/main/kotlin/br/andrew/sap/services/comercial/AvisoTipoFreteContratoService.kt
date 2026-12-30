@@ -67,9 +67,9 @@ class AvisoTipoFreteContratoService(
     private val avisados: MutableSet<Int> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     fun inconsistencia(tipo: TipoFrete, frete: Double): String? = when {
-        tipo == TipoFrete.INDEFINIDO -> "o pedido de origem nao tem Incoterms valido (vazio ou fora de 0 a 9), entao nao da para saber se e entrega ou retirada"
-        tipo == TipoFrete.ENTREGA && frete <= 0.0 -> "o contrato e de entrega (Incoterms diferente de 9) mas nao tem valor de frete"
-        tipo == TipoFrete.RETIRADA && frete > 0.0 -> "o contrato e de retirada (Incoterms 9) mas tem valor de frete"
+        tipo == TipoFrete.INDEFINIDO -> "o pedido de origem não tem Incoterms válido (vazio ou fora de 0 a 9), então não dá para saber se é entrega ou retirada"
+        tipo == TipoFrete.ENTREGA && frete <= 0.0 -> "o contrato é de entrega (Incoterms diferente de 9) mas não tem valor de frete"
+        tipo == TipoFrete.RETIRADA && frete > 0.0 -> "o contrato é de retirada (Incoterms 9) mas tem valor de frete"
         else -> null
     }
 
@@ -97,9 +97,9 @@ class AvisoTipoFreteContratoService(
         |O contrato de venda futura ${contrato.DocEntry}, criado a partir do pedido ${contrato.U_orderDocEntry}, foi gerado com frete inconsistente: $motivo.
         |
         |Tipo de frete: $tipo
-        |Valor do frete: R$ ${"%.2f".format(contrato.U_valorFrete)}
+        |Valor do frete: ${contrato.U_valorFrete.toBigDecimal().emReais()}
         |
-        |Enquanto isso nao for corrigido, a troca de produtos desse contrato fica bloqueada. Confira o pedido e acione o comercial para ajustar o contrato.
+        |Enquanto isso não for corrigido, a troca de produtos desse contrato fica bloqueada. Confira o pedido e acione o comercial para ajustar o contrato.
         """.trimMargin()
 
     /**

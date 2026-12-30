@@ -63,6 +63,17 @@ class FilterTest {
     }
 
     @Test
+    fun `aspas no valor nao mudam a consulta`(){
+        val valor = "x' or CardCode eq 'C1"
+        val esperado = "'x'' or CardCode eq ''C1'"
+        Assertions.assertEquals("\$filter=Code eq $esperado", Filter("Code",valor,Condicao.EQUAL).toString())
+        Assertions.assertEquals("contains(Code, $esperado)", Predicate("Code",valor,Condicao.CONTAINS).toString())
+        Assertions.assertEquals("(Code eq $esperado or Code eq 'b')", Predicate("Code",listOf(valor,"b"),Condicao.IN).toString())
+        Assertions.assertEquals("Code=$esperado", Predicate("Code",valor,Condicao.EQUAL).toSql())
+        Assertions.assertEquals("A/Code eq B/Code", Predicate("A/Code","B/Code",Condicao.EQUAL,true).toString(), "coluna com coluna vai como esta")
+    }
+
+    @Test
     fun in2String(){
         val resultado = Predicate("SequenceModel","39",Condicao.IN).toString()
         Assertions.assertEquals("SequenceModel eq '39'",resultado)

@@ -46,9 +46,10 @@ class RoleBasedAuthorizationFilter(
     companion object {
         /**
          * Liberadas a QUALQUER usuario autenticado, sem precisar estar nas regras de nenhum perfil: o menu de todo
-         * usuario pergunta por elas quais telas pode ver. Caminho exato e metodo exato (sem curinga). Anonimo nao chega
-         * aqui (o filtro so age com usuario autenticado; o Spring Security barra antes, com 403).
+         * usuario pergunta por elas quais telas pode ver, e o /me devolve so os dados do proprio login. Caminho exato e
+         * metodo exato (sem curinga). Anonimo nao chega aqui (o filtro so age com usuario autenticado; o Spring
+         * Security barra antes, com 401).
          */
-        val LIBERADAS_A_AUTENTICADOS = listOf(Rule("/acesso/minhas-permissoes", "post"))
+        val LIBERADAS_A_AUTENTICADOS = listOf(Rule("/acesso/minhas-permissoes", "post"), Rule("/me", "get"))
     }
 }

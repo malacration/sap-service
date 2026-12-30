@@ -225,6 +225,17 @@ class PainelVendasV2ServiceTest {
         assertEquals(0, params.firstValue["todosVendedores"], "vendedor comum nunca ve todos")
     }
 
+    @Test
+    fun `vendedor sem vendedor vinculado nao ve o painel de quem tem o codigo igual ao de colaborador dele`() {
+        val client = clienteQueDevolve(linhaVazia)
+        PainelVendasV2Service(client, listOf())
+            .kpis(usuario(id = "7", roles = listOf("vendedor"), origin = UserOriginEnum.EmployeesInfo), filtro)
+
+        val params = argumentCaptor<Map<String, Any?>>()
+        org.mockito.kotlin.verify(client).consultar(any(), params.capture(), any())
+        assertEquals(-2 to 0, params.firstValue["vendedor"] to params.firstValue["todosVendedores"])
+    }
+
     // ------------------------------------------------------------ periodo
 
     @Test
@@ -399,8 +410,8 @@ class PainelVendasV2ServiceTest {
 
     @Test
     fun `admin ve todas as filiais mesmo sem filial cadastrada`() {
-        // Decisao do time: o papel admin libera tudo, sem depender de HEM10,
-        // do UDO de vendedor ou de papel `filial-N` no Keycloak. E o caso que
+        // Decisao do time: o papel admin libera tudo, sem depender de HEM10
+        // ou do UDO de vendedor. E o caso que
         // antes travava o usuario com a mensagem de "sem filial liberada".
         val client = clienteQueDevolve(linhaVazia)
         PainelVendasV2Service(client, listOf()).kpis(usuario(filiais = listOf(), roles = listOf("admin")), filtro)
@@ -467,9 +478,10 @@ class PainelVendasV2ServiceTest {
         // A liberacao vale so para admin: vazio continua negando para os demais,
         // senao um usuario mal provisionado veria a empresa inteira.
         val service = PainelVendasV2Service(clienteQueDevolve(linhaVazia), listOf())
-        assertThrows(PainelAcessoException::class.java) {
+        val erro = assertThrows(PainelAcessoException::class.java) {
             service.kpis(usuario(filiais = listOf(), roles = listOf("vendedor")), filtro)
         }
+        assertTrue(erro.message!!.contains("falta a filial no"), erro.message)
     }
 
     // ------------------------------------------- falha alta em dado inesperado

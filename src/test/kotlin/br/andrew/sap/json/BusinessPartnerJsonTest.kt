@@ -14,8 +14,8 @@ class BusinessPartnerJsonTest {
     fun test(){
         val mapper = JacksonMappers.kotlin()
         val saida = mapper.writeValueAsString(
-            BusinessPartner("windson", BusinessPartnerType.C)
-                .also { it.setCpfCnpj(CpfCnpj("01847004261")) })
+            BusinessPartner("cliente exemplo", BusinessPartnerType.C)
+                .also { it.setCpfCnpj(CpfCnpj("12345678909")) })
         Assertions.assertTrue(saida.contains("BPFiscalTaxIDCollection"))
         Assertions.assertTrue(!saida.contains("BpfiscalTaxIDCollection"))
         println(saida)
@@ -25,7 +25,7 @@ class BusinessPartnerJsonTest {
     @Test
     fun teste2(){
         val mapper = JacksonMappers.kotlin()
-        val bp = Cliente("windson","27746773001").getUpdateBusinessPartner("CLI0666")
+        val bp = Cliente("cliente exemplo","11144477735").getUpdateBusinessPartner("CLI0666")
         val saida = mapper.writeValueAsString(bp)
         println(saida)
     }

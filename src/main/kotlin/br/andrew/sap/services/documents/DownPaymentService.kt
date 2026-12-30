@@ -1,10 +1,13 @@
 package br.andrew.sap.services.documents
 
+import br.andrew.sap.services.rastreio.CarimboPortal
 import br.andrew.sap.infrastructure.odata.*
 import br.andrew.sap.model.sistema.SapEnvrioment
 import br.andrew.sap.model.bank.Payment
 import br.andrew.sap.model.bank.PaymentInvoice
+import br.andrew.sap.model.comercial.PixRequestAdiantamento
 import br.andrew.sap.model.dto.InstallmentPixConsulta
+import br.andrew.sap.model.sap.documents.base.PixControleData
 import br.andrew.sap.model.payment.HandlePaymentTermsLines
 import br.andrew.sap.model.payment.PaymentDueDates
 import br.andrew.sap.model.sap.comercial.DocEntry
@@ -14,8 +17,6 @@ import br.andrew.sap.model.sap.documents.DownPayment
 import br.andrew.sap.model.sap.documents.Invoice
 import br.andrew.sap.model.sap.documents.OrderSales
 import br.andrew.sap.model.sap.documents.base.Document
-import br.andrew.sap.model.uzzipay.ContaUzziPayPix
-import br.andrew.sap.model.uzzipay.Transaction
 import br.andrew.sap.model.sap.documents.base.Installment
 import br.andrew.sap.model.sap.documents.base.Product
 import br.andrew.sap.model.self.vendafutura.BoletoVf
@@ -29,8 +30,10 @@ import br.andrew.sap.services.rastreio.TipoCarimbo
 import br.andrew.sap.services.security.AuthService
 import br.andrew.sap.services.cadastro.BusinessPartnersService
 import br.andrew.sap.services.bank.IncomingPaymentService
+import br.andrew.sap.services.comercial.ConferenciaPixAdiantamento
 import br.andrew.sap.services.abstracts.EntitiesService
 import br.andrew.sap.services.abstracts.SqlQueriesService
+import br.andrew.sap.services.abstracts.sapSemResposta
 import br.andrew.sap.services.bank.PaymentTermsTypesService
 import br.andrew.sap.services.fiscal.BankPlusService
 import br.andrew.sap.services.batch.BatchList
@@ -39,13 +42,17 @@ import br.andrew.sap.services.batch.BatchService
 import br.andrew.sap.services.fiscal.OrigemBoletoEnum
 import br.andrew.sap.services.journal.JournalEntriesService
 import br.andrew.sap.services.uzzipay.DynamicPixQrCodeService
+import br.andrew.sap.services.comercial.operacao.AndamentoOperacao
+import br.andrew.sap.services.comercial.operacao.OperacaoNaoGravadaException
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
+import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Service
-import org.springframework.web.client.ResourceAccessException
+import org.springframework.web.client.RestClientException
 import org.springframework.web.client.RestClientResponseException
 import org.springframework.web.client.RestTemplate
+import java.time.OffsetDateTime
 import br.andrew.sap.model.exceptions.SapGenericException
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -56,7 +63,6 @@ class DownPaymentService(env: SapEnvrioment,
                          private val orderService: OrdersService,
                          private val paymentService : PaymentTermsTypesService,
                          private val bankplus : BankPlusService,
-                         private val accountsReceivableService: AccountsReceivableService,
                          private val incomingPaymentService: IncomingPaymentService,
                          private val creditNotesService: CreditNotesService,
                          private val batchService: BatchService,
@@ -64,11 +70,15 @@ class DownPaymentService(env: SapEnvrioment,
                          private val pixService: DynamicPixQrCodeService,
                          private val businessPartnersService: BusinessPartnersService,
                          @Value("\${venda-futura.adiantamento-item:none}") val vfItemAdiantamento : String,
-                         @Value("\${venda-futura.adiantamento-utilizacao:66}") val vfUtilizacao : Int,
+                         @Value("\${venda-futura.adiantamento-utilizacao}") val vfUtilizacao : Int,
                          @Value("\${adiantamento-vf.formaPagamento:none}") vfFormaPagamento : String,
                          restTemplate: RestTemplate,
                          authService: AuthService,
+                         @Value("\${venda-futura.boleto-automatico:false}") val boletoAutomatico: Boolean = false,
 ) : EntitiesService<Document>(env, restTemplate, authService) {
+
+    @Autowired
+    lateinit var odbc: br.andrew.sap.services.odbc.OdbcClient
 
     val vfFormaPagamento: String? = if(vfFormaPagamento == "none")  null else vfFormaPagamento
 
@@ -82,7 +92,7 @@ class DownPaymentService(env: SapEnvrioment,
 
     fun adiantamentosVendaFuturaSave(contrato: Contrato, paymentInfo: PaymentDueDates, pedido: Document? = null): Document {
         val adiantamento = adiantamentosVendaFuturaWithoutSave(contrato,paymentInfo,pedido)
-        adiantamento.journalMemo = "Fatura de adiantamento venda futura. Contrato ${contrato.DocEntry}"
+        adiantamento.journalMemo = textoEmissao(contrato)
         adiantamento.comments = adiantamento.journalMemo
         return save(adiantamento).tryGetValue<Document>()
     }
@@ -111,7 +121,7 @@ class DownPaymentService(env: SapEnvrioment,
     fun adiantamentosVendaFuturaWithoutSave(contrato: Contrato, paymentInfo: PaymentDueDates, pedido: Document? = null): Document {
         val origem: Document? = pedido ?: buscaPedidoOrigem(contrato)?.tryGetValue<OrderSales>()
         if(vfItemAdiantamento == "none")
-            throw Exception("O parametro [venda-futura.adiantamento-item] nao pode ser $vfItemAdiantamento")
+            throw Exception("O parâmetro [venda-futura.adiantamento-item] não pode ser $vfItemAdiantamento")
         val linhas = listOf(Product(vfItemAdiantamento,paymentInfo.value.toString(),"1",vfUtilizacao))
         val adiantamento = DownPayment(
             contrato.U_cardCode,
@@ -128,9 +138,9 @@ class DownPaymentService(env: SapEnvrioment,
     }
 
     /**
-     * So a falha da consulta ao SAP cai no fallback (nulo): SapGenericException (4xx convertido por
-     * getById), RestClientResponseException (status HTTP de erro, ex. 5xx) e
-     * ResourceAccessException (I/O, timeout). Nao captura RestClientException generica: o RestTemplate
+     * So a recusa do SAP cai no fallback (nulo): SapGenericException (4xx convertido por getById) e
+     * RestClientResponseException (status HTTP de erro). Sem resposta ([sapSemResposta]) o pedido pode ter outra condicao e
+     * outra forma: para aqui, antes de gravar, e a proxima tentativa le de novo. RestClientException generica segue adiante: o RestTemplate
      * desserializa o corpo dentro de getById e um 200 com JSON invalido vira RestClientException, que
      * deve propagar. Nunca captura Error/Throwable.
      */
@@ -141,12 +151,20 @@ class DownPaymentService(env: SapEnvrioment,
             logFallbackPedido(contrato, e)
             null
         } catch (e: RestClientResponseException) {
+            if (sapSemResposta(e)) throw pedidoSemResposta(contrato, e)
             logFallbackPedido(contrato, e)
             null
-        } catch (e: ResourceAccessException) {
-            logFallbackPedido(contrato, e)
-            null
+        } catch (e: RestClientException) {
+            throw if (sapSemResposta(e)) pedidoSemResposta(contrato, e) else e
         }
+    }
+
+    /** Sem a causa encadeada: a troca leria a falha desta leitura como gravacao de resultado incerto, e nada foi enviado. */
+    private fun pedidoSemResposta(contrato: Contrato, e: Exception): OperacaoNaoGravadaException {
+        logger.warn("Pedido de origem nao lido por falta de resposta do SAP; adiantamento nao montado. contrato={}, pedido={}",
+            contrato.DocEntry, contrato.U_orderDocEntry, e)
+        return OperacaoNaoGravadaException("O SAP não respondeu ao ler o pedido de origem do contrato ${contrato.DocEntry}. " +
+            "Nenhum adiantamento foi emitido; tente novamente em instantes.")
     }
 
     private fun logFallbackPedido(contrato: Contrato, e: Exception) {
@@ -220,8 +238,10 @@ class DownPaymentService(env: SapEnvrioment,
         return linhas
     }
 
-    fun getOurNumbersByContratoVendaFutura(id: Int): List<String> {
+    /** [apenas]: so estes adiantamentos (os validos do contrato); nulo = todos. */
+    fun getOurNumbersByContratoVendaFutura(id: Int, apenas: Set<Int>? = null): List<String> {
         return getByContratoVendaFutura(id)
+            .filter { apenas == null || it.docEntry in apenas }
             .flatMap { adiantamento ->
                 val docEntry = adiantamento.docEntry ?: return@flatMap listOf()
                 try {
@@ -246,19 +266,48 @@ class DownPaymentService(env: SapEnvrioment,
     }
 
     fun createPixByContratoVendaFutura(id: Int, jurosMoraPercent: Double = 0.0): List<BoletoVf> {
-        getByContratoVendaFutura(id)
+        val cobrados = getByContratoVendaFutura(id)
             .filter {
                 it.DocumentStatus == DocumentStatus.bost_Open &&
                     it.Cancelled != br.andrew.sap.model.enums.Cancelled.tYES
             }
-            .forEach { document ->
+            .flatMap { document ->
                 val docEntry = document.docEntry
                     ?: throw Exception("Adiantamento do contrato $id sem DocEntry")
                 val downPayment = getById(docEntry).tryGetValue<DownPayment>()
                 createPix(downPayment, listOf(), jurosMoraPercent)
+                    .filter { it.valorEmAberto != null }.map { (docEntry to it.InstallmentId) to it }
+            }.toMap()
+        return getByContratoVendaFuturaStatus(id, jurosMoraPercent).onEach { boleto ->
+            // o valor do PIX que acabou de sair, nao o do titulo
+            cobrados[boleto.DocEntry to boleto.InstallmentId]?.let {
+                boleto.JurosValor = it.calcularJurosPix(jurosMoraPercent)
+                boleto.ValorTotal = it.valorACobrar().toDouble() + boleto.JurosValor
+                boleto.ValorCobradoPix = it.valorCobradoPix()
             }
-        return getByContratoVendaFuturaStatus(id, jurosMoraPercent)
+        }
     }
+
+    /** Parcela paga em parte: o PIX cobra so o que falta. A que ja tem PIX valido nao gera outro e fica como esta. */
+    private fun lerValorEmAberto(downPayment: DownPayment, parcelas: List<Int>) {
+        val semPix = downPayment.documentInstallments.orEmpty()
+            .filter { !it.isPixValido() && (parcelas.isEmpty() || it.InstallmentId in parcelas) }
+        if (semPix.isEmpty()) return
+        val saldos = odbc.consultar(br.andrew.sap.services.odbc.SqlResource.carregar("odbc/adiantamento-saldo-parcelas.sql"),
+            mapOf("adiantamento" to downPayment.docEntry), 1000).rows
+            .associate { it["Parcela"].toString().toBigDecimal().intValueExact() to it["Saldo"].toString().toBigDecimal() }
+        semPix.forEach {
+            it.valorEmAberto = checkNotNull(saldos[it.InstallmentId]) {
+                "Não foi possível conferir o saldo do adiantamento Nº ${downPayment.docNum}; o PIX não foi gerado. Tente novamente."
+            }
+        }
+    }
+
+    @Autowired
+    lateinit var conferenciaPix: ConferenciaPixAdiantamento
+
+    @Autowired
+    lateinit var camposPix: br.andrew.sap.services.uzzipay.PixCamposSap
 
     fun createPix(
         downPayment: DownPayment,
@@ -268,9 +317,10 @@ class DownPaymentService(env: SapEnvrioment,
         if(downPayment.documentInstallments.isNullOrEmpty()) {
             throw Exception(
                 "O adiantamento ${downPayment.docEntry} do contrato ${downPayment.U_venda_futura} " +
-                    "nao possui parcelas no SAP"
+                    "não possui parcelas no SAP"
             )
         }
+        lerValorEmAberto(downPayment, parcelas)
         val partner = businessPartnersService
             .getById("'${downPayment.CardCode}'")
             .tryGetValue<BusinessPartner>()
@@ -285,13 +335,11 @@ class DownPaymentService(env: SapEnvrioment,
         if(requests.isEmpty()) {
             return parcelasSolicitadas
         }
-        val installmentsAtualizadas = requests.mapNotNull {
-            downPayment.setPix(it, pixService.genereateFor(it))
-        }
-        updatePixInstallments(
-            downPayment.docEntry ?: throw Exception("DocEntry do adiantamento nao pode ser nulo"),
-            installmentsAtualizadas
-        )
+        camposPix.exigir()
+        val ids = requests.map { it.getInstallmentId() as Int }.toSet()
+        val substituidas = parcelasSolicitadas.filter { it.InstallmentId in ids && !it.U_pix_reference.isNullOrBlank() }
+        if (substituidas.isNotEmpty()) conferenciaPix.conferirSubstituicao(downPayment, substituidas)
+        PixInstallmentUpdater.gerarEGravar(downPayment, requests, pixService::genereateFor, ::updatePixInstallments)
         return parcelasSolicitadas
     }
 
@@ -302,39 +350,45 @@ class DownPaymentService(env: SapEnvrioment,
         )
     }
 
-    fun getPixsGeradosParaConsulta(dataReferencia: String): List<InstallmentPixConsulta> {
-        return sqlQueriesService.getAll(
-            "down-payment-installment-pix-consulta.sql",
-            listOf(Parameter("now", dataReferencia))
-        )
-    }
+    fun getPixsParaConsultaFinal(agora: String, ultimoDoc: Int, ultimaParcela: Int): List<InstallmentPixConsulta> =
+        sqlQueriesService.execute("down-payment-installment-pix-consulta-final.sql",
+            listOf(Parameter("now", agora), Parameter("doc", ultimoDoc), Parameter("parcela", ultimaParcela)))
+            ?.tryGetValues<InstallmentPixConsulta>().orEmpty().take(5)
 
-    fun getPixsVencidos(dataReferencia: String): List<InstallmentPixConsulta> {
-        return sqlQueriesService.getAll(
-            "down-payment-installment-pix-expirado.sql",
-            listOf(Parameter("now", dataReferencia))
-        )
-    }
+    fun getPixsGeradosParaConsulta(dataReferencia: String): List<InstallmentPixConsulta> =
+        consultarParcelasPix("down-payment-installment-pix-consulta.sql", dataReferencia)
 
-    fun getDownPaymentByIdPix(reference: String): DownPayment {
-        val list = sqlQueriesService.execute(
-            "down-payment-by-pix-reference.sql",
-            listOf(Parameter("reference", reference))
-        )?.tryGetValues<DocEntry>()
-            ?.mapNotNull { getBy(it).tryGetValue<DownPayment>() } ?: listOf()
-        if(list.size > 1) throw Exception("Mais de um adiantamento encontrado para o pix ${reference}")
-        return list.firstOrNull() ?: throw Exception("Nenhum adiantamento encontrado para o pix ${reference}")
-    }
+    data class AdiantamentoPixElegivel(val docEntry: Int, val pedido: Int?)
 
-    fun baixaPixBy(downPayment: DownPayment, installment: Installment, transaction: Transaction, conta: ContaUzziPayPix): Transaction {
-        return accountsReceivableService.baixaPixBy(downPayment, installment, transaction, conta)
-    }
+    fun getPixsElegiveisEstorno(
+        agora: OffsetDateTime,
+        semReferencia: Boolean,
+        docEntry: Int = 0
+    ): List<AdiantamentoPixElegivel> =
+        odbc.consultar(br.andrew.sap.services.odbc.SqlResource.carregar("odbc/adiantamento-pix-elegivel-estorno.sql"),
+            mapOf("docEntry" to docEntry, "agora" to PixControleData.formatar(agora),
+                "semReferencia" to if (semReferencia) 1 else 0), 20).rows.map {
+            AdiantamentoPixElegivel(it["DocEntry"].toString().toBigDecimal().intValueExact(),
+                it["Pedido"]?.toString()?.toBigDecimal()?.intValueExact())
+        }
+
+    fun getPixsVencidos(dataReferencia: String): List<InstallmentPixConsulta> =
+        consultarParcelasPix("down-payment-installment-pix-expirado.sql", dataReferencia)
+
+    private fun consultarParcelasPix(consulta: String, agora: String): List<InstallmentPixConsulta> =
+        sqlQueriesService.getAll<Map<String, Any?>>(consulta, listOf(Parameter("now", agora)))
+            .map { InstallmentPixConsulta.lerAdiantamento(it, consulta) }
+
+    fun adiantamentosDoPix(reference: String): List<DownPayment> = sqlQueriesService.execute(
+        "down-payment-by-pix-reference.sql",
+        listOf(Parameter("reference", reference))
+    )?.tryGetValues<DocEntry>()?.map { getBy(it).tryGetValue<DownPayment>() } ?: listOf()
 
     fun estornarPorDevolucao(
         downPayment: DownPayment,
         motivo: String = "Estorno automatico de adiantamento PIX expirado."
     ): CreditNotes {
-        val docEntry = downPayment.docEntry ?: throw Exception("DocEntry do adiantamento nao pode ser nulo")
+        val docEntry = downPayment.docEntry ?: throw Exception("DocEntry do adiantamento não pode ser nulo")
         val devolucaoExistente = sqlQueriesService
             .execute("devolucao-adiantamento.sql", Parameter("docEntry", docEntry))
             ?.tryGetValues<DocEntry>()
@@ -357,7 +411,7 @@ class DownPaymentService(env: SapEnvrioment,
     }
 
     fun adiantamentosAbertos(invoice : Invoice): List<DownPayment> {
-        val exp = Exception("Nao foi possivel buscar o adianemtno, entrega de venda sem id contrato")
+        val exp = Exception("Não foi possível buscar os adiantamentos: a entrega está sem o contrato de venda futura")
         return adiantamentosAbertos(invoice.CardCode,invoice.U_venda_futura?: throw exp)
     }
 
@@ -368,22 +422,22 @@ class DownPaymentService(env: SapEnvrioment,
             Predicate("DocumentStatus", DocumentStatus.bost_Close,Condicao.EQUAL),
             //Talvez DownPaymentStatus indique se tem saldo a apropriar ou nao
         )
-        return get(adiantamentoFilter).tryGetValues<DownPayment>()
+        return getAll(DownPayment::class.java, adiantamentoFilter)
             .filter { !foiDevolvido(it.docEntry!!) }
             .map{
                 val apropriacoes : List<Soma> = sqlQueriesService
                     .execute("adiantamento-apropriado.sql", Parameter("docEntry",it.docEntry!!))
                     ?.tryGetValues<Soma>() ?: listOf(Soma(BigDecimal.ZERO))
                 if(apropriacoes.size > 1)
-                    throw Exception("Nao pode ter mais de uma apropriacao para um adiantamento")
+                    throw Exception("Não pode ter mais de uma apropriação para um adiantamento")
                 it.apropriado = apropriacoes.firstOrNull()?.soma ?: BigDecimal.ZERO
                 it
         }
     }
 
     /**
-     * Total ja sacado (apropriado) desse adiantamento - soma de INV9.DrawnSum das notas
-     * nao canceladas. Mesma consulta usada dentro de adiantamentosAbertos, exposta aqui
+     * Total sacado (apropriado) desse adiantamento - ODPI.DpmAppl: o que as notas ativas sacaram (INV9)
+     * menos o que as devolucoes ativas devolveram (RIN9). Mesma consulta usada dentro de adiantamentosAbertos, exposta aqui
      * pra quem precisa so do valor (ex.: Mapa de Relacoes, pra saber se sobrou saldo).
      */
     fun valorApropriado(docEntry : Int): BigDecimal {
@@ -407,61 +461,105 @@ class DownPaymentService(env: SapEnvrioment,
 
     /**
      * Parcelas de [valor] pela condicao de pagamento do contrato (ou do pedido de origem) a partir de
-     * [inicio] - a mesma regra de "Gerar adiantamentos" quando o contrato nao tem adiantamento valido.
+     * [inicio], com o [DIA_A_MAIS] - a mesma regra de "Gerar adiantamentos" quando o contrato nao tem adiantamento valido.
      * Usada pela troca quando o contrato nao tem adiantamento em aberto para servir de referencia.
      */
     fun vencimentosPelaCondicao(contrato: Contrato, valor: BigDecimal, inicio: LocalDate): List<PaymentDueDates> {
         val condicao = contrato.U_condicaoPagamento
             ?: buscaPedidoOrigem(contrato)?.tryGetValue<OrderSales>()?.paymentGroupCode
-            ?: throw IllegalStateException("Contrato sem condicao de pagamento para calcular o vencimento")
-        return HandlePaymentTermsLines(paymentService.getParcelas(condicao)).calculaVencimentos(valor.toString(), inicio, 0)
+            ?: throw IllegalStateException("Contrato sem condição de pagamento para calcular o vencimento")
+        return vencimentos(condicao, valor, inicio)
     }
 
-    fun parcelasEmissao(contrato: Contrato, order: OrderSales, saldo: BigDecimal, ultimoVencimento: LocalDate?,
-                        carenciaDias: Int): List<PaymentDueDates> =
+    /** O unico calculo de vencimento por condicao na venda futura: emissao, previa, troca, equalizacao e emissao interrompida. */
+    private fun vencimentos(condicao: Int, valor: BigDecimal, inicio: LocalDate): List<PaymentDueDates> =
+        HandlePaymentTermsLines(paymentService.getParcelas(condicao)).calculaVencimentos(valor.toString(), inicio, DIA_A_MAIS)
+
+    /** As parcelas que [createAdiantamentoBycontrato] grava; a previa da emissao mostra estas mesmas. */
+    fun parcelasEmissao(contrato: Contrato, saldo: BigDecimal, ultimoVencimento: LocalDate?,
+                        order: OrderSales? = null): List<PaymentDueDates> =
         if (ultimoVencimento != null)
             listOf(PaymentDueDates(saldo, ultimoVencimento))
-        else {
-            val termos = HandlePaymentTermsLines(
-                paymentService.getParcelas(contrato.U_condicaoPagamento ?: order.paymentGroupCode
-                    ?: throw Exception("Erro ao pegar da condição de pagamento")))
-            termos.calculaVencimentos(saldo.toString(), LocalDate.now(), carenciaDias)
-        }
+        else vencimentos(contrato.U_condicaoPagamento
+            ?: (order ?: pedidoDoContrato(contrato)).paymentGroupCode
+            ?: throw Exception("Erro ao pegar da condição de pagamento"), saldo, CarimboPortal.hoje())
 
-    /** Returns warnings for the user: an ODPI created whose boleto BankPlus did not register. */
-    fun createAdiantamentoBycontrato(contrato: Contrato, carenciaDias: Int, saldo: BigDecimal,
+    /** Retorna avisos de falha no registro do boleto quando a emissão automática está ligada. */
+    fun createAdiantamentoBycontrato(contrato: Contrato, saldo: BigDecimal,
                                    ultimoVencimento: LocalDate?,
                                    /** Cada adiantamento ja gravado (e conferido), para o historico do contrato. */
                                    aoCriar: (Document) -> Unit = {},
+                                   operacao: String? = null,
                                    verificar: () -> Unit): List<String> {
         val order = pedidoDoContrato(contrato)
-        return criarAdiantamentos(contrato, order, parcelasEmissao(contrato, order, saldo, ultimoVencimento, carenciaDias), aoCriar, verificar)
+        return criarAdiantamentos(contrato, order, parcelasEmissao(contrato, saldo, ultimoVencimento, order), aoCriar,
+            verificar, operacao = operacao)
     }
 
     private fun pedidoDoContrato(contrato: Contrato): OrderSales = try {
         orderService.getById(contrato.U_orderDocEntry).tryGetValue<OrderSales>()
     } catch (e: Exception) {
-        throw Exception("O pedido do contrato nao foi encontrado")
+        throw Exception("O pedido do contrato não foi encontrado")
     }
 
-    /** Parcelas ja calculadas (equalizacao dos titulos). [aoFalharBoleto]: adiantamento gravado sem boleto no BankPlus. */
+    /**
+     * Parcelas ja calculadas. [aoFalharBoleto]: falha no registro automático após gravar o adiantamento. [operacao]: cada adiantamento
+     * leva "<operacao>|<n>" ([primeira] = n da primeira parcela da lista); o que uma tentativa anterior ja gravou nao e
+     * gravado de novo nem ganha outro boleto, e volta em [aoEncontrar].
+     */
     fun createAdiantamentosParcelas(contrato: Contrato, parcelas: List<PaymentDueDates>, aoCriar: (Document) -> Unit,
-                                    verificar: () -> Unit, aoFalharBoleto: (Document) -> Unit): List<String> =
-        criarAdiantamentos(contrato, pedidoDoContrato(contrato), parcelas, aoCriar, verificar, aoFalharBoleto)
+                                    verificar: () -> Unit, aoFalharBoleto: (Document) -> Unit = {}, operacao: String? = null,
+                                    primeira: Int = 1, aoEncontrar: (Document) -> Unit = {}): List<String> =
+        criarAdiantamentos(contrato, pedidoDoContrato(contrato), parcelas, aoCriar, verificar, aoFalharBoleto, operacao, primeira, aoEncontrar)
+
+    private fun daOperacao(contrato: Contrato, marca: String): Document? =
+        get(Filter(
+            Predicate("U_operacao_portal", marca, Condicao.EQUAL),
+            Predicate("U_venda_futura", contrato.DocEntry ?: throw IllegalStateException("Contrato sem DocEntry"), Condicao.EQUAL),
+            Predicate("Cancelled", br.andrew.sap.model.enums.Cancelled.tNO, Condicao.EQUAL),
+        )).tryGetValues<Document>().firstOrNull()
+
+    private fun salvarParcela(contrato: Contrato, parcela: PaymentDueDates, order: OrderSales, marca: String?): Document {
+        if (marca == null) return adiantamentosVendaFuturaSave(contrato, parcela, order)
+        val adiantamento = adiantamentosVendaFuturaWithoutSave(contrato, parcela, order) as DownPayment
+        adiantamento.journalMemo = textoEmissao(contrato)
+        adiantamento.comments = adiantamento.journalMemo
+        adiantamento.U_operacao_portal = marca
+        return try {
+            save(adiantamento).tryGetValue<Document>()
+        } catch (e: Exception) {
+            // Resposta perdida: o SAP pode ter gravado
+            if (!AndamentoOperacao.respostaPerdida(e)) throw e
+            // a falha desta busca nao pode esconder que a parcela pode ter sido gravada
+            val gravado = try { daOperacao(contrato, marca) } catch (busca: Exception) { e.addSuppressed(busca); null }
+            gravado ?: throw e
+        }
+    }
 
     private fun criarAdiantamentos(contrato: Contrato, order: OrderSales, parcelas: List<PaymentDueDates>,
                                    aoCriar: (Document) -> Unit, verificar: () -> Unit,
-                                   aoFalharBoleto: (Document) -> Unit = {}): List<String> {
+                                   aoFalharBoleto: (Document) -> Unit = {}, operacao: String? = null, primeira: Int = 1,
+                                   aoEncontrar: (Document) -> Unit = {}): List<String> {
         val avisos = mutableListOf<String>()
-        parcelas.forEach {
+        parcelas.forEachIndexed { indice, it ->
+            val marca = operacao?.let { op -> "$op|${primeira + indice}" }
+            marca?.let { m -> daOperacao(contrato, m) }?.let { existente -> aoEncontrar(existente); return@forEachIndexed }
             val adiantamento = try {
                 verificar()
-                this.adiantamentosVendaFuturaSave(contrato,it,order).also { verificar() }.also(aoCriar)
+                val salvo = salvarParcela(contrato, it, order, marca).also(aoCriar)
+                if (!boletoAutomatico) return@forEachIndexed
+                // Trava perdida depois do POST: nao gera o boleto (outra operacao pode estar no contrato), mas diz
+                // qual ODPI ficou gravada sem ele; a proxima emissao tambem avisa (semBoleto).
+                try { verificar() } catch (e: Exception) {
+                    throw IllegalStateException("O adiantamento Nº ${salvo.docNum} (DocEntry ${salvo.docEntry}) foi gravado, " +
+                        "mas a operação perdeu a trava do contrato antes do boleto. Gere o boleto pela cobrança.", e)
+                }
+                salvo
             } catch (e: Exception) {
                 // an earlier installment may already exist without a boleto: do not lose that warning
                 if (avisos.isNotEmpty()) {
                     logger.warn("Emissao do contrato {} interrompida; pendencias ja geradas: {}", contrato.DocEntry, avisos)
-                    e.addSuppressed(IllegalStateException("Pendencias ja geradas: " + avisos.joinToString(" | ")))
+                    e.addSuppressed(IllegalStateException("Pendências já geradas: " + avisos.joinToString(" | ")))
                 }
                 throw e
             }
@@ -475,9 +573,17 @@ class DownPaymentService(env: SapEnvrioment,
                 logger.error("Erro ao gerar boleto",e)
                 aoFalharBoleto(adiantamento)
                 avisos += "Adiantamento Nº ${adiantamento.docNum} (DocEntry ${adiantamento.docEntry}) gerado, mas o boleto " +
-                    "nao foi registrado no BankPlus (${e.message ?: e.javaClass.simpleName}). Gere o boleto pela cobranca."
+                    "não foi registrado no BankPlus (${e.message ?: e.javaClass.simpleName}). Gere o boleto pela cobrança."
             }
         }
         return avisos
     }
+
+    private companion object {
+        /** A parcela da venda futura vence um dia depois do prazo da condicao: a vista vence no dia seguinte, 30 dias vencem em 31. */
+        const val DIA_A_MAIS = 1
+    }
 }
+
+/** Texto que toda emissao do portal grava no adiantamento. A primeira emissao do contrato e achada por ele: nao mudar. */
+internal fun textoEmissao(contrato: Contrato) = "Fatura de adiantamento venda futura. Contrato ${contrato.DocEntry}"

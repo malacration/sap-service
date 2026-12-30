@@ -38,6 +38,11 @@ class AdditionalExpenses(val expenseCode : Int, var LineTotal : Double){
     @set:JsonProperty("TaxCode")
     var TaxCode : String? = null
 
+    //"bost_Close" = o SAP nao aceita mais esta despesa como base. So e lido, como o TaxCode.
+    @get:JsonIgnore
+    @set:JsonProperty("Status")
+    var Status : String? = null
+
     //Frete negociado com o cliente (UDF U_frete_negociado em INV3/RDR3/QUT3/RIN3). E o alvo:
     //quando ha ICMS desonerado o LineTotal e majorado a partir daqui para que o liquido volte
     //a esse valor. Vazio ou zero = documento anterior a essa funcionalidade, nada e recalculado.

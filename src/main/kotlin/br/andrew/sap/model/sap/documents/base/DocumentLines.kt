@@ -59,6 +59,11 @@ abstract class DocumentLines(
     var FatherType : String? = null
 
     var BatchNumbers: List<BatchStock> = listOf()
+
+    /** Frete lancado na propria linha (INV2/RIN2). So sai no JSON quando preenchido; nunca e lido do SAP. */
+    @get:JsonProperty("DocumentLineAdditionalExpenses")
+    @set:JsonIgnore
+    var DocumentLineAdditionalExpenses: List<DespesaLinha> = listOf()
     //Anotar so a propriedade deixa o @JsonProperty no campo e o getter getCFOPCode() vira uma
     //SEGUNDA propriedade implicita ("Cfopcode", depois do UpperCamelCase). O payload saia com
     //"CFOPCode" e "Cfopcode", e o Service Layer rejeita a segunda com "Internal error (-5002)".
@@ -181,7 +186,7 @@ abstract class DocumentLines(
                 try {
                     it.setter.call(this, null)
                 } catch (e: Exception) {
-                    e.printStackTrace()
+                    org.slf4j.LoggerFactory.getLogger(DocumentLines::class.java).warn("Campo {} da linha não aceita vazio", it.name, e)
                 }
             }
         }

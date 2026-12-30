@@ -1,6 +1,7 @@
 package br.andrew.sap.services.logistica
 
 import br.andrew.sap.model.sap.documents.OrderSales
+import br.andrew.sap.model.sap.documents.DocumentStatus
 import br.andrew.sap.model.sap.documents.DocumentTypes
 import br.andrew.sap.model.sap.documents.base.Product
 import com.fasterxml.jackson.annotation.JsonInclude
@@ -54,6 +55,7 @@ class CarregamentoVendaFuturaNotaTest {
     private fun pedidoBase(docEntry: Int, contrato: Int?, entregaVf: Int) = OrderSales("C1", "2026-12-01",
         listOf(Product("I", "1", "1").also { it.DocEntry = docEntry; it.LineNum = 0; it.LineStatus = "bost_Open"; it.U_ORD_CARREGAMENTO = 5 }), "1").also {
         it.DocEntry = docEntry.toString(); it.docNum = "9$docEntry"; it.docObjectCode = DocumentTypes.oOrders
+        it.DocumentStatus = DocumentStatus.bost_Open
         it.U_venda_futura = contrato; it.U_entrega_vf = entregaVf }
 
     /** Gera as notas da ordem 5 pelo endpoint e devolve os corpos das NFs (POST) que iriam no lote ao SAP. */
@@ -67,13 +69,12 @@ class CarregamentoVendaFuturaNotaTest {
         org.mockito.kotlin.whenever(ent.getAll(org.mockito.kotlin.eq(br.andrew.sap.model.sap.documents.base.Document::class.java), org.mockito.kotlin.any<br.andrew.sap.infrastructure.odata.Filter>())).thenReturn(listOf())
         org.mockito.kotlin.whenever(servico.getById("5")).thenReturn(br.andrew.sap.infrastructure.odata.OData(linkedMapOf("DocEntry" to 5, "U_Status" to "Aberto")))
         org.mockito.kotlin.whenever(servico.planoDeGeracao(5)).thenReturn(PlanoDeGeracao(pedidos.map { it.DocEntry!!.toInt() to 0 }.toSet(), listOf(), listOf()))
-        org.mockito.kotlin.whenever(servico.docEntryPedido(5)).thenReturn(pedidos.map { br.andrew.sap.model.sap.comercial.DocEntry(it.DocEntry!!.toInt()) })
         org.mockito.kotlin.whenever(servico.procuraSequenceCode(org.mockito.kotlin.any())).thenReturn(listOf(br.andrew.sap.model.sap.sistema.SequenceCode(1)))
         org.mockito.kotlin.whenever(pedidosSvc.getAll(org.mockito.kotlin.eq(OrderSales::class.java), org.mockito.kotlin.any<br.andrew.sap.infrastructure.odata.Filter>())).thenReturn(pedidos.toList())
         val lote = org.mockito.kotlin.argumentCaptor<br.andrew.sap.services.batch.BatchList>()
         org.mockito.kotlin.whenever(batch.run(lote.capture())).thenReturn(listOf())
         val c = br.andrew.sap.controllers.logistica.CarregamentoController(servico, org.mockito.kotlin.mock(), inv, ent, pedidosSvc, batch,
-            org.mockito.kotlin.mock(), org.mockito.kotlin.mock(), org.mockito.kotlin.mock(), org.mockito.kotlin.mock(), org.mockito.kotlin.mock(), true)
+            org.mockito.kotlin.mock(), org.mockito.kotlin.mock(), org.mockito.kotlin.mock(), org.mockito.kotlin.mock(), org.mockito.kotlin.mock(), true).also { it.travaCarregamento = br.andrew.sap.services.comercial.travaLocal() }
         //O que acontece depois do lote (fechar ordem/pedidos) nao interessa aqui; o corpo das NFs ja foi enviado ao batch.
         runCatching { c.saveForAngular(5, listOf(), null) }
         return lote.firstValue.filter { it.method == br.andrew.sap.services.batch.BatchMethod.POST }

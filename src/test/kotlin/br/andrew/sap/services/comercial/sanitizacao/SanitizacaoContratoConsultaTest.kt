@@ -32,7 +32,7 @@ class SanitizacaoContratoConsultaTest {
             val sql = invocation.arguments[0] as String
             val rows = when {
                 sql.contains("CURRENT_DATE") -> listOf(mapOf("Data" to "2026-01-13"))
-                sql.contains(".\"OFPR\"") -> listOf(mapOf("PeriodStat" to "N"))
+                sql.contains(".\"OFPR\"") && !sql.startsWith("WITH") -> listOf(mapOf("PeriodStat" to "N"))
                 sql.startsWith("WITH") -> listOf(mapOf(
                     "TransId" to 10, "DocEntry" to 20, "DocNum" to 30, "Contrato" to 40,
                     "BPLId" to 1, "CardCode" to "C1", "CardName" to "Cliente", "DocTotal" to "100.000000",

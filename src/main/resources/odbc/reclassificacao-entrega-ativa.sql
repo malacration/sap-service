@@ -11,7 +11,7 @@
 -- estorna a reclassificacao errada para o schedule refaze-la.
 SELECT
     lancamento."TransId"   AS "TransId",
-    lancamento."TransCode" AS "TransCode"
+    {{codigo-reclassificacao:lancamento}} AS "TransCode"
 FROM OJDT lancamento
 WHERE
     lancamento."Ref1" = :referencia

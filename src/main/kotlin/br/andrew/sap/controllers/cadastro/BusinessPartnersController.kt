@@ -32,9 +32,11 @@ import br.andrew.sap.services.documents.QuotationsService
 import br.andrew.sap.services.security.OneTimePasswordService
 import org.springframework.data.domain.Page
 import org.springframework.data.domain.Pageable
+import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.security.access.prepost.PostAuthorize
 import org.springframework.security.core.Authentication
+import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
@@ -45,8 +47,10 @@ import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.multipart.MultipartFile
 import br.andrew.sap.services.cadastro.BusinessPartnersService
+import br.andrew.sap.services.cadastro.FormularioCadastroPublico
 import br.andrew.sap.services.cadastro.ReferenciaComercialService
 import br.andrew.sap.services.cadastro.AtualizacaoCadastralService
+import br.andrew.sap.services.cadastro.LinkAtualizacaoCadastral
 import br.andrew.sap.services.cadastro.SalesPersonsService
 import br.andrew.sap.controllers.sistema.AttachmentController
 
@@ -69,7 +73,12 @@ class BusinessPartnersController(
 
     @GetMapping()
     fun get(): OData {
-        return service.get()
+        val resposta = service.get()
+        // resposta crua do SAP: aqui a chave do link publico nao passa pelo BusinessPartner, que a esconde
+        (resposta["value"] as? List<*>)?.let { linhas ->
+            resposta["value"] = linhas.map { linha -> (linha as? Map<*, *>)?.filterKeys { it != "U_keyUpdate" } ?: linha }
+        }
+        return resposta
     }
 
     @GetMapping("{id}")
@@ -109,27 +118,60 @@ class BusinessPartnersController(
 
     @GetMapping("/key/{hashcode}")
     fun getPnByHashUpdate(@PathVariable hashcode : String): BusinessPartner {
-        return service.get(Filter(Predicate("U_keyUpdate","$hashcode",Condicao.EQUAL)))
-            .tryGetValues<BusinessPartner>()
-            .firstOrNull()?.also {
-                if(hashcode != it.U_keyUpdate)
-                    throw Exception("Hashcode não confere")
-                it.referencias =
-                    refService.getByCardCode(it.cardCode!!) ?:
-                            refService.save(ReferenciaComercial(it.cardCode!!)).tryGetValue()
-        } ?: throw Exception("Parceiro não encontrado ou link invalido")
+        return donoDaChave(hashcode).also { it.referencias = referenciasDe(it.cardCode!!) }
     }
 
+    /**
+     * Rota publica: a chave entra no filtro do SAP, e uma aspa nela mudaria a consulta. So passa o formato que o sistema gera.
+     * A recusa e sempre a mesma: respostas diferentes diriam a quem nao tem login se a consulta achou alguem.
+     */
+    private fun donoDaChave(hashcode: String): BusinessPartner {
+        if(!AtualizacaoCadastralService.chaveValida(hashcode))
+            throw LinkInvalidoException()
+        return service.get(Filter(Predicate("U_keyUpdate",hashcode,Condicao.EQUAL)))
+            .tryGetValues<BusinessPartner>()
+            .firstOrNull()?.takeIf { it.U_keyUpdate == hashcode } ?: throw LinkInvalidoException()
+    }
+
+    private fun referenciasDe(cardCode: String): ReferenciaComercial =
+        refService.getByCardCode(cardCode) ?: refService.save(ReferenciaComercial(cardCode)).tryGetValue()
+
+    /**
+     * Rota publica: a chave so altera o cliente dono dela, e so os campos do formulario ([FormularioCadastroPublico]). Qualquer
+     * codigo de outro cliente no corpo recusa tudo, antes de gravar. O link vale uma vez: a tela envia os anexos antes.
+     */
     @PostMapping("/key/{hashcode}")
     fun setHashUpdat(@PathVariable hashcode : String, @RequestBody bp : BusinessPartner): OData? {
-        getPnByHashUpdate(hashcode)
-        if(bp.referencias != null){
-            val ref = bp.referencias!!
-            refService.update(ref,"'${ref.Code}'")
+        val atual = donoDaChave(hashcode)
+        val dono = atual.cardCode!!
+        val ref = bp.referencias
+        val codigos = listOf(bp.cardCode, ref?.U_cardCode) + bp.getAddresses().map { it.getBPCode() } + bp.ContactEmployees.map { it.CardCode }
+        if(codigos.any { !it.isNullOrBlank() && it != dono })
+            throw ClienteDeOutraChaveException()
+        if(ref != null){
+            val refAtual = referenciasDe(dono)
+            if(!ref.Code.isNullOrBlank() && ref.Code != refAtual.Code)
+                throw ClienteDeOutraChaveException()
+            refService.update(FormularioCadastroPublico.referencias(refAtual, ref),"'${refAtual.Code}'")
         }
-        bp.clearDataNotAllowUpdated()
-        return service.update(bp,"'${bp.cardCode}'")
+        val cadastro = FormularioCadastroPublico.cadastro(atual, bp)
+        cadastro.clearDataNotAllowUpdated()
+        // so depois de gravar: se algo falhou, o cliente ainda pode enviar de novo pelo mesmo link
+        return service.update(cadastro,"'$dono'").also { service.limpaKey(dono) }
     }
+
+    class ClienteDeOutraChaveException : RuntimeException("Este link não permite alterar o cadastro de outro cliente.")
+
+    // status proprio: o handler global transformaria em 500 e mandaria mensagem ao Telegram
+    @ExceptionHandler(ClienteDeOutraChaveException::class)
+    fun onClienteDeOutraChave(e: ClienteDeOutraChaveException): ResponseEntity<Map<String, String?>> =
+        ResponseEntity.status(HttpStatus.FORBIDDEN).body(mapOf("message" to e.message))
+
+    class LinkInvalidoException : RuntimeException("Parceiro não encontrado ou link inválido")
+
+    @ExceptionHandler(LinkInvalidoException::class)
+    fun onLinkInvalido(e: LinkInvalidoException): ResponseEntity<Map<String, String?>> =
+        ResponseEntity.status(HttpStatus.NOT_FOUND).body(mapOf("message" to e.message))
 
     @PostMapping("/key/{hashcode}/attachment")
     fun uploadCardCode(@PathVariable hashcode : String, @RequestParam("file") file : MultipartFile) {
@@ -139,11 +181,27 @@ class BusinessPartnersController(
     }
 
     @GetMapping("/key/{cardCode}/create")
-    fun generateKeyLinkForCardCode(@PathVariable cardCode : String): String {
-        val bp = service.getById("'$cardCode'")
-            .tryGetValue<BusinessPartner>()
-        return atualizacao.atualizaCardCode(bp)
+    fun generateKeyLinkForCardCode(@PathVariable cardCode : String, auth: Authentication): String =
+        atualizacao.atualizaCardCode(clienteDoLink(cardCode, auth))
+
+    /** Para a tela. POST porque troca a chave do cliente: o link anterior deixa de valer. */
+    @PostMapping("/key/{cardCode}/create")
+    fun gerarLinkAtualizacao(@PathVariable cardCode : String, auth: Authentication): LinkAtualizacaoCadastral =
+        atualizacao.gerarPelaTela(clienteDoLink(cardCode, auth))
+
+    private fun clienteDoLink(cardCode: String, auth: Authentication): BusinessPartner {
+        val cliente = try {
+            service.getById("'${cardCode.replace("'", "''")}'").tryGetValue<BusinessPartner>()
+        } catch (e: org.springframework.web.client.HttpClientErrorException.NotFound) { throw ClienteNaoEncontradoException() }
+        AcessoLinkCadastral.exigir(cliente, auth)
+        return cliente
     }
+
+    @ExceptionHandler(LinkNaoPermitidoException::class)
+    fun onLinkNaoPermitido(e: LinkNaoPermitidoException) = ResponseEntity.status(HttpStatus.FORBIDDEN).body(mapOf("mensagem" to e.message))
+
+    @ExceptionHandler(ClienteNaoEncontradoException::class)
+    fun onClienteNaoEncontrado(e: ClienteNaoEncontradoException) = ResponseEntity.status(HttpStatus.NOT_FOUND).body(mapOf("mensagem" to e.message))
 
     @PostMapping("")
     fun salvar(@RequestBody bp : Cliente): BusinessPartner {
@@ -237,7 +295,7 @@ class BusinessPartnersController(
             return ResponseEntity.noContent().build()
 
         val entidades = mutableListOf(
-            Entidade("BusinessPartners",listOf("CardCode","CardName","SalesPersonCode","Phone1","Phone2","CardType","Valid","CreditLine")),
+            Entidade("BusinessPartners",listOf("CardCode","CardName","SalesPersonCode","Phone1","Phone2","CardType","Valid","CreditLimit")),
         )
         val filter = Filter(listOf(
             Predicate("BusinessPartners/CardType", "C", Condicao.EQUAL),
@@ -245,7 +303,7 @@ class BusinessPartnersController(
         ))
 
         if(!auth.isListAllBusinessPartner()){
-            filter.add(Predicate("BusinessPartners/SalesPersonCode", auth.getIdInt(), Condicao.EQUAL))
+            filter.add(Predicate("BusinessPartners/SalesPersonCode", auth.codigoDoRecorte(), Condicao.EQUAL))
         } else if(salesPersonCode != null) {
             filter.add(Predicate("BusinessPartners/SalesPersonCode", salesPersonCode, Condicao.EQUAL))
         }
@@ -306,6 +364,7 @@ class BusinessPartnersController(
                 parceiro.TaxId0 = fiscal?.TaxId0
                 parceiro.TaxId4 = fiscal?.TaxId4
             }
+            parceiro.CreditLine = parceiro.CreditLine ?: parceiro.CreditLimit
             parceiro.salesEmployeeName = parceiro.salesPersonCode?.let { vendedores[it]?.SalesEmployeeName }
         }
         return page
@@ -431,7 +490,7 @@ class BusinessPartnersController(
 
     @PostMapping("/contas-receber/nextlink")
     fun nextLinkContasReceber(@RequestBody link: String, auth: Authentication): ResponseEntity<NextLink<ContasReceberDto>> {
-        val result = service.next(link).tryGetNextValues<ContasReceberDto>()
+        val result = service.proximaPaginaContasReceber(link)
         return ResponseEntity.ok(result)
     }
 

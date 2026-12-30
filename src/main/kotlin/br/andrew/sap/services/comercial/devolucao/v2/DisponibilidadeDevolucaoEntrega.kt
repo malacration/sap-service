@@ -1,23 +1,30 @@
 package br.andrew.sap.services.comercial.devolucao.v2
 
+import br.andrew.sap.infrastructure.sha256Hex
 import br.andrew.sap.model.authentication.User
 import br.andrew.sap.model.enums.Cancelled
 import br.andrew.sap.model.sap.documents.Invoice
+import br.andrew.sap.services.comercial.correcao.Leitura
+import br.andrew.sap.services.comercial.devolucao.DevolvidoDaNota
+import br.andrew.sap.services.comercial.devolucao.DevolvidoPorNotaService
 import br.andrew.sap.services.documents.InvoiceService
 import br.andrew.sap.services.odbc.OdbcClient
 import br.andrew.sap.services.odbc.SqlResource
 import org.springframework.stereotype.Service
 import java.math.BigDecimal
 import java.math.RoundingMode
-import java.security.MessageDigest
 
 /** Read-only snapshot. Any provenance not established by the queries is explicitly blocked. */
 @Service
-class DisponibilidadeDevolucaoEntrega(private val invoices: InvoiceService, private val odbc: OdbcClient) {
+class DisponibilidadeDevolucaoEntrega(
+    private val invoices: InvoiceService,
+    private val odbc: OdbcClient,
+    private val devolvidoPorNota: DevolvidoPorNotaService,
+) {
     private companion object { const val LIMITE = 10000 }
 
-    fun casasQuantidade(): Int {
-        val rows = odbc.consultar(SqlResource.carregar("odbc/devolucao-v2-precisao.sql"), emptyMap(), 2).rows
+    fun casasQuantidade(nota: Int): Int {
+        val rows = odbc.consultar(SqlResource.carregar("odbc/devolucao-v2-valores.sql"), mapOf("nota" to nota), 2).rows
         require(rows.size == 1) { "Não foi possível determinar a precisão de quantidade do SAP" }
         return rows.single().int("QtyDec").also { require(it in 0..10) { "Precisão de quantidade inválida" } }
     }
@@ -26,7 +33,7 @@ class DisponibilidadeDevolucaoEntrega(private val invoices: InvoiceService, priv
         val invoice = invoices.getById(nota).tryGetValue<Invoice>()
         require(invoice.U_venda_futura == contrato) { "A nota não pertence ao contrato informado" }
         val filial = invoice.getBPL_IDAssignedToInvoice()
-        require("admin" in usuario.roles || filial.toIntOrNull() in usuario.bussinesPlace) { "Você não tem acesso à filial da nota" }
+        require("admin" in usuario.roles || filial.toIntOrNull() in usuario.bussinesPlace) { usuario.recusaPorFilial("Você não tem acesso à filial da nota.") }
         val bloqueios = mutableListOf<Bloqueio>()
         if (invoice.U_entrega_vf != 1) bloqueios += Bloqueio("NAO_ENTREGA_VF", "A nota não é uma entrega de venda futura.")
         if (invoice.Cancelled == Cancelled.tYES) bloqueios += Bloqueio("NOTA_CANCELADA", "A nota está cancelada.")
@@ -35,6 +42,7 @@ class DisponibilidadeDevolucaoEntrega(private val invoices: InvoiceService, priv
             check(!it.truncated && it.rows.size < LIMITE) { "Consulta $nome truncada" }
             it.rows
         }
+        val devolvidoNoContrato = Leitura { devolvidoPorNota.consultar(contrato)[nota] }
         val linhas = consulta("devolucao-v2-linhas")
         val movimentos = consulta("devolucao-v2-lotes-nota")
         val retornos = consulta("devolucao-v2-retornos")
@@ -48,7 +56,8 @@ class DisponibilidadeDevolucaoEntrega(private val invoices: InvoiceService, priv
             bloqueios += Bloqueio("LINHAS_INCOMPLETAS", "Não foi possível conferir todas as linhas da nota.")
         if (numeros.size != linhas.size || retornos.any { it.int("BaseLine") !in numeros })
             bloqueios += Bloqueio("LINHAS_DIVERGENTES", "As linhas da nota ou das devoluções estão inconsistentes.")
-        val disponiveis = linhas.map { row ->
+        val depositoDevolucao = ParametrosFiscaisDevolucaoSap.DEPOSITO_DEVOLUCAO[filial.toIntOrNull()]
+        val copiadas = linhas.map { row ->
             val numero = row.int("LineNum")
             val item = row.string("ItemCode")
             val deposito = row.string("WhsCode")
@@ -67,14 +76,17 @@ class DisponibilidadeDevolucaoEntrega(private val invoices: InvoiceService, priv
                 val quantidade = primeiro.decimal("Quantity")
                 if (quantidade.signum() <= 0) bloqueios += Bloqueio("RETORNO_DIVERGENTE", "A quantidade devolvida da linha $numero é inválida.")
                 devolvido += quantidade
-                if (primeiro.decimal("InvQty").compareTo(quantidade) != 0 || primeiro.string("ItemCode") != item || primeiro.string("WhsCode") != deposito)
+                // a devolucao da filial 2 entra no 500.05, nao no deposito da nota; os lotes seguem o deposito da devolucao
+                val depositoRetorno = primeiro.string("WhsCode")
+                if (primeiro.decimal("InvQty").compareTo(quantidade) != 0 || primeiro.string("ItemCode") != item ||
+                    (depositoRetorno != deposito && depositoRetorno != depositoDevolucao))
                     bloqueios += Bloqueio("RETORNO_DIVERGENTE", "A devolução vinculada à linha $numero possui unidade, item ou depósito divergente.")
                 if (gerenciado) {
                     var soma = BigDecimal.ZERO
                     grupo.forEach { movimento ->
                         val lote = movimento["BatchNum"]?.toString()
                         if (lote.isNullOrBlank() || movimento["BatchQty"] == null || movimento["Direction"]?.toString() != "0" ||
-                            movimento["BatchItem"]?.toString() != item || movimento["BatchWhs"]?.toString() != deposito) {
+                            movimento["BatchItem"]?.toString() != item || movimento["BatchWhs"]?.toString() != depositoRetorno) {
                             bloqueios += Bloqueio("LOTE_RETORNO_DIVERGENTE", "Não foi possível conferir os lotes devolvidos da linha $numero.")
                         } else {
                             val qtd = movimento.decimal("BatchQty")
@@ -116,6 +128,11 @@ class DisponibilidadeDevolucaoEntrega(private val invoices: InvoiceService, priv
             LinhaDisponivelDevolucao(numero, item, row["Dscription"]?.toString(), row["unitMsr"]?.toString(), gerenciado,
                 entregue, devolvido, entregue - devolvido, row.decimal("LineTotal").divide(entregue, 6, RoundingMode.HALF_UP), lotes)
         }.sortedBy { it.linha }
+        val devolvidoDaNota = devolvidoNoContrato.ler()
+        // cancelada ou fora da venda futura nao vem na consulta, e ja esta bloqueada acima
+        if (devolvidoDaNota == null && bloqueios.none { it.codigo in setOf("NAO_ENTREGA_VF", "NOTA_CANCELADA") })
+            bloqueios += Bloqueio("DEVOLVIDO_NAO_VERIFICADO", "Não foi possível conferir quanto desta nota já foi devolvido.")
+        val disponiveis = comDevolucaoSemVinculo(copiadas, devolvidoDaNota)
         val valores = baseValores(linhas) { nome -> consulta(nome) }
         val canonico = buildString {
             fun campo(value: Any?) { val texto = value?.toString() ?: ""; append(texto.length).append(':').append(texto) }
@@ -130,12 +147,30 @@ class DisponibilidadeDevolucaoEntrega(private val invoices: InvoiceService, priv
             campo(valores != null)
             valores?.let { base ->
                 campo(base.casas); campo(base.freteNota); campo(base.freteSemLinha); campo(base.ajusteTributos)
-                base.linhas.forEach { campo(it.linha); campo(it.mercadoria); campo(it.frete); campo(it.tributos) }
+                base.linhas.forEach {
+                    campo(it.linha); campo(it.mercadoria); campo(it.frete); campo(it.tributos)
+                    campo(it.preco); campo(it.deducao); campo(it.deducaoFrete)
+                }
             }
         }
-        val versao = MessageDigest.getInstance("SHA-256").digest(canonico.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
+        val versao = sha256Hex(canonico)
         return ItensDevolucao(contrato, nota, invoice.docNum, versao, disponiveis, bloqueios.distinct(), valores)
+    }
+
+    /**
+     * The lines count only the returns copied from the invoice. What the contract balance also counts as returned from it (a return
+     * without base document reconciled with it, contract 100) comes off the lines of the item, in order: which line and which batch
+     * came back is unknown, so the batches keep their quantities and the line sets the limit.
+     */
+    private fun comDevolucaoSemVinculo(linhas: List<LinhaDisponivelDevolucao>, devolvido: DevolvidoDaNota?): List<LinhaDisponivelDevolucao> {
+        val resta = devolvido?.itens.orEmpty().associate { it.item to it.devolvido }.toMutableMap()
+        linhas.forEach { l -> resta[l.item]?.let { resta[l.item] = it - l.devolvido.min(l.entregue) } }
+        return linhas.map { l ->
+            val parte = (resta[l.item] ?: BigDecimal.ZERO).min(l.disponivel).max(BigDecimal.ZERO)
+            if (parte.signum() == 0) return@map l
+            resta[l.item] = resta.getValue(l.item) - parte
+            l.copy(devolvido = l.devolvido + parte, disponivel = l.disponivel - parte)
+        }
     }
 
     /**
@@ -175,11 +210,33 @@ class DisponibilidadeDevolucaoEntrega(private val invoices: InvoiceService, priv
         require(totalLinhas.signum() > 0 || (desconto.signum() == 0 && ajuste.signum() == 0))
         fun rateio(valor: BigDecimal, linha: BigDecimal) =
             if (totalLinhas.signum() == 0) BigDecimal.ZERO else valor.multiply(linha).divide(totalLinhas, casas, RoundingMode.HALF_UP)
+        val deducoes = consulta("devolucao-v2-deducoes").associateBy { it.int("LineNum") to it.string("Parte") }
+        // only when the deduction explains the whole difference; any other tax keeps the apportioned estimate
+        val deducaoExplica = deducoes.values.fold(ajuste) { soma, it -> soma + it.decimal("Deducao") }.signum() == 0
+        fun fator(chave: Pair<Int, String>, base: BigDecimal): BigDecimal? {
+            val deducao = deducoes[chave] ?: return BigDecimal.ZERO
+            if (base.signum() == 0) return null
+            val valor = deducao.decimal("Deducao")
+            val taxa = deducao.decimal("Taxa").movePointLeft(2)
+            // reduced base (interstate 12%): the effective share is the one the invoice shows
+            return if (base.multiply(taxa).setScale(casas, RoundingMode.HALF_UP).compareTo(valor) == 0) taxa
+                else valor.divide(base, 12, RoundingMode.HALF_UP)
+        }
         val porLinha = linhas.map { row ->
+            val numero = row.int("LineNum")
             val total = row.decimal("LineTotal")
-            ValorLinhaDevolucao(row.int("LineNum"), (total - rateio(desconto, total)).setScale(casas, RoundingMode.HALF_UP),
-                (fretes[row.int("LineNum")] ?: BigDecimal.ZERO).setScale(casas, RoundingMode.HALF_UP), rateio(ajuste, total))
-        }.sortedBy { it.linha }
+            val mercadoria = (total - rateio(desconto, total)).setScale(casas, RoundingMode.HALF_UP)
+            val frete = (fretes[numero] ?: BigDecimal.ZERO).setScale(casas, RoundingMode.HALF_UP)
+            val preco = row["PriceBefDi"]?.toString()?.toBigDecimal()?.let {
+                it.multiply(BigDecimal.ONE - (row["DiscPrcnt"]?.toString()?.toBigDecimal() ?: BigDecimal.ZERO).movePointLeft(2))
+            }?.takeIf { it.multiply(row.decimal("Quantity")).setScale(casas, RoundingMode.HALF_UP).compareTo(mercadoria) == 0 }
+            ValorLinhaDevolucao(numero, mercadoria, frete, rateio(ajuste, total), preco,
+                fator(numero to "MERCADORIA", mercadoria), fator(numero to "FRETE", frete))
+        }.sortedBy { it.linha }.let { lista ->
+            if (deducaoExplica && lista.all { it.deducao != null && it.deducaoFrete != null })
+                lista.map { it.copy(tributos = BigDecimal.ZERO.setScale(casas)) }
+            else lista.map { it.copy(deducao = null, deducaoFrete = null) }
+        }
         val freteSemLinha = freteNota - fretes.values.fold(BigDecimal.ZERO, BigDecimal::add)
         require(freteSemLinha.signum() >= 0)
         BaseValoresDevolucao(casas, freteNota, freteSemLinha, ajuste, porLinha)

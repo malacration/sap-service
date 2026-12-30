@@ -2,6 +2,27 @@ sap.service.layer.url=https://localhost:500000
 sap.service.layer.user=usuario
 sap.service.layer.password=senha
 sap.service.layer.companyDB=base
+# Chamadas simultaneas ao Service Layer; as demais esperam uma conexao livre. Minimo 1.
+#sap.service.layer.conexoes=20
+# Diagnostico: registra no log o tempo de cada chamada ao Service Layer (espera por conexao, abertura, resposta, corpo).
+# -1 = desligado; 0 = todas; N = so as que levaram N ms ou mais. Alimenta o painel do Service Layer no Grafana.
+#sap.service.layer.tempo-minimo-ms=1000
+# Limite de tempo das chamadas ao Service Layer, em ms; 0 = sem limite. Vencido, a chamada falha e o corte vai para o log.
+# conexao = abrir a conexao; vaga = esperar uma conexao livre; leitura-longa = SQLQueries e anexos;
+# lote = $batch e criacao de campos e tabelas. Cortar uma gravacao nao a desfaz no SAP: mantenha 0 ate decidir o contrario.
+#sap.service.layer.prazo.conexao-ms=5000
+#sap.service.layer.prazo.vaga-ms=15000
+#sap.service.layer.prazo.login-ms=15000
+#sap.service.layer.prazo.leitura-ms=30000
+#sap.service.layer.prazo.leitura-longa-ms=120000
+#sap.service.layer.prazo.gravacao-ms=0
+#sap.service.layer.prazo.lote-ms=0
+# Leitura (GET) sem resposta do Service Layer neste tempo e pedida mais uma vez, e vale a que responder primeiro. 0 = desligado.
+#sap.service.layer.repetir-leitura-ms=700
+# Repeticoes ao mesmo tempo, no maximo. So repete se ainda sobrar conexao livre (ver conexoes).
+#sap.service.layer.repeticoes-simultaneas=4
+# Repeticao sem resposta neste tempo e cancelada e a leitura ganha mais uma, a ultima. 0 = sem limite, uma repeticao so.
+#sap.service.layer.limite-repeticao-ms=1000
 
 
 
@@ -22,21 +43,31 @@ pix.juros.mora.percent=0.1
 # Variavel de ambiente equivalente: VENDA_FUTURA_BLOQUEIO_RETIRADA_INADIMPLENCIA=false
 # para desativar. Se nao for informada, o bloqueio permanece ligado.
 venda-futura.bloqueio-retirada-inadimplencia=true
+# Registra boletos no BankPlus ao gerar adiantamentos do contrato ou equalizar títulos.
+# Desligado por padrão: a cobrança gera o boleto manualmente.
+venda-futura.boleto-automatico=false
+# Utilizacao (OUSG.ID) da linha do adiantamento e da devolucao dele. Obrigatoria e sem padrao: sem ela a aplicacao nao
+# sobe. Muda por empresa do SAP; a errada faz o SAP recusar a devolucao por falta de CFOP.
+venda-futura.adiantamento-utilizacao=79
 # Vincular/substituir adiantamento: o novo pode ter ate esta diferenca A MENOS do saldo (fechada depois na
 # baixa com spread); precisa ficar entre 0 e venda-futura.spread-maximo.
 venda-futura.vinculo-adiantamento.tolerancia=0.10
+# Maior diferenca que uma pessoa pode baixar com spread, e so a favor do cliente: o que os adiantamentos nao cobrem da nota.
+# O teto e 1.00: um valor maior aqui e ignorado, so da para diminuir. Sobra do cliente nunca e baixada.
+# venda-futura.spread-maximo e outra coisa: a tolerancia das conferencias. Nao diminua junto.
+venda-futura.spread-baixa-maximo=1.00
 # Quando o Service Layer nao devolve DownPaymentType, aceita como fatura de adiantamento so com
 # lancamento contabil (ODPI.TransId + OJDT) e pagamento. false = so o tipo explicito (modo estrito).
 venda-futura.vinculo-adiantamento.tipo-fallback-lancamento=true
-# Sobra de centavos do adiantamento depois da apropriacao: ate este valor, e so quando nenhuma outra
-# entrega do contrato pode usar o saldo, o schedule saca o adiantamento inteiro e lanca a diferenca
-# como ganho em venda-futura.conta-ganho-spread (sem a conta, nao absorve). Entre 0 e spread-maximo;
-# a SBO_SP_VALIDACAO_VENDA_FUTURA aceita apropriado ate o total da nota + 0,10.
-venda-futura.sobra-tolerancia=0.10
-venda-futura.conta-ganho-spread=
-# "Hoje" do negocio (Rovema, RO) para datas da liberacao por codigo (ex.: novo vencimento nao pode
-# ser passado). O servidor roda em UTC; depois das 20h em Porto Velho o UTC ja e amanha.
+# "Hoje" do negocio (Rovema, RO) em todas as datas da venda futura: vencimentos, carencia do titulo vencido,
+# criacao do contrato, auditoria e liberacao por codigo. O servidor roda em UTC; depois das 20h em Porto Velho o UTC ja e amanha.
 venda-futura.zona-negocio=America/Porto_Velho
+
+# Tela "Correcao de pendencias" (admin, lista fixa): desligada, a lista aparece mas nada pode ser aplicado.
+venda-futura.correcao-pendencias.habilitada=false
+# Ligar so depois de instalar no SAP a TN 7 que aceita o saldo liquido da devolucao (sap-sql). Desligada, as correcoes que
+# reapropriam o que ficou de uma devolucao parcial (C1-68037 e C1-75259) sao recusadas sem gravar.
+venda-futura.correcao-pendencias.tn7-saldo-liquido=false
 # Aviso de Incoterms x frete: USER_CODEs que nao sao pessoa e nunca recebem o aviso, separados por
 # virgula. O sap.service.layer.user entra sempre. Candidato a confirmar com o negocio: SECADOR.SN.
 venda-futura.aviso.usuarios-tecnicos=manager
@@ -141,7 +172,7 @@ odbc.query-timeout-seconds=30
 # ----- Painel de vendas v2 -----
 # Limita QUAIS filiais o painel pode consultar neste ambiente. E limite de
 # deploy, nao permissao de usuario: nem o papel admin passa dele. A permissao
-# por usuario (HEM10 / papel filial-N do Keycloak) continua valendo por cima.
+# por usuario (filial do colaborador ou do vendedor no SAP) continua valendo por cima.
 # Vazio = sem restricao adicional.
 painel-vendas.filiais=
 

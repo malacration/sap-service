@@ -1,6 +1,8 @@
 package br.andrew.sap.offline
 
+import br.andrew.sap.controllers.comercial.AcessoContratoVendaFutura
 import br.andrew.sap.model.authentication.User
+import br.andrew.sap.services.comercial.ContratoVendaFuturaService
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
@@ -15,7 +17,10 @@ import org.springframework.web.bind.annotation.RestController
 @RestController
 @RequestMapping("offline/quotations")
 @ConditionalOnProperty(prefix = "offline", name = ["enabled"], havingValue = "true")
-class OfflineQuotationController(private val service: OfflineQuotationService) {
+class OfflineQuotationController(
+    private val service: OfflineQuotationService,
+    private val contratos: ContratoVendaFuturaService,
+) {
 
     @PostMapping("sync")
     fun sync(
@@ -23,6 +28,8 @@ class OfflineQuotationController(private val service: OfflineQuotationService) {
         authentication: Authentication
     ): ResponseEntity<OfflineQuotationSyncResponse> {
         val user = authentication as? User ?: return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build()
+        // mesma regra do POST /quotation/angular
+        request.quotation.U_venda_futura?.takeIf { it > 0 }?.let { AcessoContratoVendaFutura.exigirMovimentacao(contratos, it, user) }
         val response = service.sync(request, user)
         val status = if (response.status == OfflineQuotationStatus.IN_PROGRESS) HttpStatus.ACCEPTED else HttpStatus.OK
         return ResponseEntity.status(status).body(response)

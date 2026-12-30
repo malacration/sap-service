@@ -10,6 +10,7 @@ import java.util.UUID
 class SanitizacaoContratoService(
     private val consulta: SanitizacaoContratoConsulta,
     private val lancamentos: SanitizacaoContratoLancamentos,
+    private val trava: br.andrew.sap.services.comercial.TravaContratoVendaFutura,
 ) {
     private class Sessao(val usuario: String, val previa: PreviaSanitizacao) {
         val resultados = mutableMapOf<Int, ResultadoSanitizacao>()
@@ -37,6 +38,7 @@ class SanitizacaoContratoService(
             require(original.podeAplicar) { "A reclassificação está bloqueada para correção automática." }
             var enviou = false
             val resultado = try {
+                trava.executar(original.contrato) { verificar ->
                 val dataSap = consulta.dataCorrente()
                 val atual = consulta.buscar(original.transId, dataSap).singleOrNull()
                 check(atual == original) { "Dados alterados desde a prévia, ou lançamento já estornado. Gere uma nova prévia." }
@@ -48,9 +50,11 @@ class SanitizacaoContratoService(
                 consulta.validarPeriodo(original, dataExecucao)
                 // Só aqui: falha em qualquer leitura acima não enviou nada ao SAP e deve voltar
                 // REJEITADO, não CONFERIR.
+                verificar()
                 enviou = true
                 lancamentos.aplicar(original)
                 consulta.verificar(original, dataExecucao)
+                }
             } catch (e: Exception) {
                 logger.error("Falha sanitização contrato: usuario={}, transId={}, enviado={}", usuario, original.transId, enviou, e)
                 ResultadoSanitizacao(original.transId, if (enviou) "CONFERIR" else "REJEITADO",

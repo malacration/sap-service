@@ -35,7 +35,7 @@ enum class Condicao(val value: String) {
                 if(value.get(0) is Int)
                     return "("+value.map { EQUAL.get(coluna,"${it}") }
                         .joinToString(" or ")+")"
-                "("+value.map { EQUAL.get(coluna,"'${it}'") }
+                "("+value.map { EQUAL.get(coluna,Predicate.texto(it)) }
                         .joinToString(" or ")+")"
             }
             else -> "Tipo de dado é invalido para a condição"

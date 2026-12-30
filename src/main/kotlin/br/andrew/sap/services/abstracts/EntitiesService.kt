@@ -291,15 +291,6 @@ open abstract class EntitiesService<T>(protected val env: SapEnvrioment,
         }.body!!
     }
 
-    fun cruUp(body: String, id : String): OData{
-        return exchangeWithValidSession(OData::class.java) { session ->
-            RequestEntity
-                .patch(uri(id))
-                .header("cookie", session.cookieHeader())
-                .body(body)
-        }.body!!
-    }
-
     fun serviceCancel(payload : String) {
         exchangeWithValidSession(Void::class.java) { session ->
             RequestEntity

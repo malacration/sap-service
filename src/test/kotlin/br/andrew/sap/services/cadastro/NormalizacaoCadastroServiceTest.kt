@@ -46,14 +46,14 @@ class NormalizacaoCadastroServiceTest {
         cenario(
             item("PAC0000069", "Ox Beef"),
             localidade("20", "Manicore"),
-            cliente("CLI001", "Mauro Carreta"))
+            cliente("CLI001", "Fulano Exemplo"))
 
         val previa = service.previa()
 
         assertEquals(3, previa.size)
         assertEquals("OX BEEF", previa.single { it.tipo == "item" }.novo)
         assertEquals("MANICORE", previa.single { it.tipo == "localidade" }.novo)
-        assertEquals("MAURO CARRETA", previa.single { it.tipo == "cliente" }.novo)
+        assertEquals("FULANO EXEMPLO", previa.single { it.tipo == "cliente" }.novo)
     }
 
     @Test
@@ -61,8 +61,8 @@ class NormalizacaoCadastroServiceTest {
         //a view nao deveria devolver esses, mas se o UPPER do HANA discordar do Java a
         //reconferencia no Kotlin descarta - o banco e filtro, nao autoridade
         cenario(
-            cliente("CLI001", "MAURO CARRETA"),
-            cliente("CLI002", "FRISACRE LTDA"))
+            cliente("CLI001", "FULANO EXEMPLO"),
+            cliente("CLI002", "EXEMPLAR LTDA"))
 
         assertTrue(service.previa().isEmpty())
     }
@@ -77,7 +77,7 @@ class NormalizacaoCadastroServiceTest {
 
     @Test
     fun `previa nao grava nada`() {
-        cenario(cliente("CLI001", "Mauro Carreta"))
+        cenario(cliente("CLI001", "Fulano Exemplo"))
 
         service.previa()
 
@@ -87,14 +87,14 @@ class NormalizacaoCadastroServiceTest {
     /** O PATCH leva so o campo do nome - mandar a entidade inteira derruba o Service Layer. */
     @Test
     fun `aplicar envia patch minimo com o campo do nome`() {
-        cenario(cliente("CLI001", "Mauro Carreta"))
+        cenario(cliente("CLI001", "Fulano Exemplo"))
 
         service.aplicar()
 
         val corpo = argumentCaptor<Any>()
         val id = argumentCaptor<String>()
         verify(businessPartnersService).update(corpo.capture(), id.capture())
-        assertEquals("""{"CardName":"MAURO CARRETA"}""", corpo.firstValue)
+        assertEquals("""{"CardName":"FULANO EXEMPLO"}""", corpo.firstValue)
         assertEquals("'CLI001'", id.firstValue, "chave de texto tem que ir entre aspas")
     }
 
@@ -133,7 +133,7 @@ class NormalizacaoCadastroServiceTest {
     fun `falha em um cadastro nao interrompe os demais`() {
         cenario(
             localidade("20", "Manicore"),
-            cliente("CLI001", "Mauro Carreta"))
+            cliente("CLI001", "Fulano Exemplo"))
         whenever(localidadeService.update(any(), any<String>())).doThrow(RuntimeException("Locais(20) travado"))
 
         val resultado = service.aplicar()

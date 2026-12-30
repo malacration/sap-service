@@ -37,22 +37,25 @@ class LiberacaoContratoController(
 
     @PostMapping("{docEntry}/liberacao/solicitacao")
     fun solicitar(@PathVariable docEntry: Int, @RequestBody body: SolicitacaoLiberacaoDto, auth: Authentication) {
-        val contrato = contratoService.getById(docEntry).tryGetValue<Contrato>()
-        // mesma regra da listagem de contratos: vendedor so o proprio, admin/vendedor_admin todos
-        val user = auth as? User
-        if (user != null && user.superVendedor() == -1 && contrato.U_vendedor.toString() != user.id)
-            throw org.springframework.web.server.ResponseStatusException(HttpStatus.FORBIDDEN, "Sem acesso a este contrato")
+        val contrato = exigirAcesso(docEntry, auth)
         liberacaoService.solicitar(docEntry, contrato.U_filial, body.regra ?: "", body.detalhe, solicitante(auth))
     }
 
     @PostMapping("{docEntry}/liberacao")
-    fun trocarCodigo(@PathVariable docEntry: Int, @RequestBody body: TrocaCodigoDto, auth: Authentication): LiberacaoEmitida =
-        liberacaoService.trocarCodigo(docEntry, body.regra ?: "", body.codigo, solicitante(auth))
+    fun trocarCodigo(@PathVariable docEntry: Int, @RequestBody body: TrocaCodigoDto, auth: Authentication): LiberacaoEmitida {
+        exigirAcesso(docEntry, auth)
+        return liberacaoService.trocarCodigo(docEntry, body.regra ?: "", body.codigo, solicitante(auth))
+    }
 
     @DeleteMapping("{docEntry}/liberacao/{regra}")
     fun cancelar(@PathVariable docEntry: Int, @PathVariable regra: String, auth: Authentication) {
+        exigirAcesso(docEntry, auth)
         liberacaoService.cancelar(docEntry, regra, solicitante(auth))
     }
+
+    /** As liberacoes so servem para a troca: pede quem pode trocar. */
+    private fun exigirAcesso(docEntry: Int, auth: Authentication): Contrato =
+        contratoService.getById(docEntry).tryGetValue<Contrato>().also { AcessoContratoVendaFutura.exigirMovimentacao(it, auth) }
 
     @ExceptionHandler(IllegalArgumentException::class)
     fun invalido(e: IllegalArgumentException) = ResponseEntity.badRequest().body(mapOf("mensagem" to e.message))
@@ -72,7 +75,7 @@ class LiberacaoContratoController(
         /** Mesmo id que amarra o nonce na emissao e no uso (troca). */
         fun solicitante(auth: Authentication): Solicitante {
             val user = auth as? User
-            return if (user != null) Solicitante(user.id, user._name, user.origin.name, user.userName)
+            return if (user != null) Solicitante.de(user)
             else Solicitante(auth.name ?: "anonimo", auth.name ?: "anonimo", login = auth.name)
         }
     }

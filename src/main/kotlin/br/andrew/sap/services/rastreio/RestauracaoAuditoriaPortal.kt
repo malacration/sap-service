@@ -1,5 +1,6 @@
 package br.andrew.sap.services.rastreio
 
+import br.andrew.sap.infrastructure.configurations.CaminhoServiceLayer
 import br.andrew.sap.infrastructure.configurations.RestTemplateConfig
 import br.andrew.sap.infrastructure.odata.OData
 import br.andrew.sap.model.sap.sistema.Session
@@ -70,16 +71,18 @@ class RestauracaoAuditoriaPortal internal constructor(
             if (guardados.isEmpty()) return
             executor.execute { restaurar(path, id, guardados) }
         } catch (e: Exception) {
-            logger.error("Restauracao da auditoria do portal nao agendada para {}({})", path, id, e)
+            logger.error("Restauracao da auditoria do portal nao agendada para {}", registro(path, id), e)
         }
     }
+
+    private fun registro(path: String, id: String) = CaminhoServiceLayer.mascarar("$path($id)")
 
     internal fun restaurar(path: String, id: String, guardados: Map<String, Any?>) {
         try {
             val session = authService.sessaoValidaSemEspera()
             if (session == null) {
-                logger.warn("Auditoria do portal nao restaurada em {}({}): sem sessao valida do Service Layer agora " +
-                    "(a restauracao nao faz login para nao disputar a trava com o negocio)", path, id)
+                logger.warn("Auditoria do portal nao restaurada em {}: sem sessao valida do Service Layer agora " +
+                    "(a restauracao nao faz login para nao disputar a trava com o negocio)", registro(path, id))
                 return
             }
             val endpoint = "${env.host}$path($id)"
@@ -91,26 +94,26 @@ class RestauracaoAuditoriaPortal internal constructor(
                 }.toMap(LinkedHashMap())
                 if (faltando.isEmpty()) return
                 if (etag == null) {
-                    logger.warn("Auditoria do portal nao restaurada em {}({}): o Service Layer nao devolveu ETag e sem " +
-                        "If-Match a gravacao poderia sobrescrever um carimbo novo. Perdidos: {}", path, id, faltando.keys)
+                    logger.warn("Auditoria do portal nao restaurada em {}: o Service Layer nao devolveu ETag e sem " +
+                        "If-Match a gravacao poderia sobrescrever um carimbo novo. Perdidos: {}", registro(path, id), faltando.keys)
                     return
                 }
                 if (gravarSeIgual(endpoint, session, etag, faltando)) {
-                    logger.info("Auditoria do portal restaurada em {}({}): {}", path, id, faltando.keys)
+                    logger.info("Auditoria do portal restaurada em {}: {}", registro(path, id), faltando.keys)
                     return
                 }
             }
-            logger.warn("Auditoria do portal nao restaurada em {}({}): o registro mudou entre a leitura e a gravacao " +
-                "(412) {} vezes; o carimbo mais novo fica", path, id, TENTATIVAS)
+            logger.warn("Auditoria do portal nao restaurada em {}: o registro mudou entre a leitura e a gravacao " +
+                "(412) {} vezes; o carimbo mais novo fica", registro(path, id), TENTATIVAS)
         } catch (e: HttpClientErrorException) {
             if (e.statusCode.value() == 401 || e.statusCode.value() == 403)
-                logger.warn("Auditoria do portal nao restaurada em {}({}): sessao recusada pelo Service Layer ({})",
-                    path, id, e.statusCode.value())
-            else logger.warn("Nao foi possivel restaurar os campos de auditoria do portal em {}({}) apos o PUT sem U_portal_*",
-                path, id, e)
+                logger.warn("Auditoria do portal nao restaurada em {}: sessao recusada pelo Service Layer ({})",
+                    registro(path, id), e.statusCode.value())
+            else logger.warn("Nao foi possivel restaurar os campos de auditoria do portal em {} apos o PUT sem U_portal_*",
+                registro(path, id), e)
         } catch (e: Exception) {
-            logger.warn("Nao foi possivel restaurar os campos de auditoria do portal em {}({}) apos o PUT sem U_portal_*",
-                path, id, e)
+            logger.warn("Nao foi possivel restaurar os campos de auditoria do portal em {} apos o PUT sem U_portal_*",
+                registro(path, id), e)
         }
     }
 

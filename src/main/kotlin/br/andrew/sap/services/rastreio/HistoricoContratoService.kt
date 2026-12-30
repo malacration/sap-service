@@ -1,5 +1,7 @@
 package br.andrew.sap.services.rastreio
 
+import br.andrew.sap.infrastructure.sha256Hex
+import br.andrew.sap.infrastructure.configurations.RestTemplateConfig
 import br.andrew.sap.infrastructure.odata.Condicao
 import br.andrew.sap.infrastructure.odata.Filter
 import br.andrew.sap.infrastructure.odata.Predicate
@@ -13,25 +15,38 @@ import br.andrew.sap.services.abstracts.EntitiesService
 import br.andrew.sap.services.batch.BatchResponse
 import br.andrew.sap.services.comercial.troca.PreviaTroca
 import br.andrew.sap.infrastructure.json.JacksonMappers
+import br.andrew.sap.infrastructure.json.asTextJackson2
+import br.andrew.sap.model.exceptions.SapGenericException
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
 import br.andrew.sap.services.security.AuthService
 import org.slf4j.LoggerFactory
+import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Service
-import org.springframework.web.client.HttpClientErrorException
+import org.springframework.web.client.RestClientResponseException
 import org.springframework.web.client.RestTemplate
 import java.math.BigDecimal
 import java.time.format.DateTimeFormatter
+import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.Executor
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
-/** @AR_CF_EVENTO no Service Layer (UDO master data criado em RastreioContratoConfiguration). */
+/**
+ * @AR_CF_EVENTO no Service Layer (UDO master data criado em RastreioContratoConfiguration).
+ *
+ * Cliente HTTP proprio, com prazo: o ContratosEmCorrecao grava aqui segurando a vez das rotinas, e o cliente comum espera a
+ * resposta para sempre. Prazo estourado = nao se sabe se gravou; quem chama rele o historico ou tenta de novo (Code fixo).
+ */
 @Service
-class EventoContratoService(env: SapEnvrioment, restTemplate: RestTemplate, authService: AuthService) :
+class EventoContratoService internal constructor(env: SapEnvrioment, restTemplate: RestTemplate, authService: AuthService) :
     EntitiesService<EventoContrato>(env, restTemplate, authService) {
+    @Autowired
+    constructor(env: SapEnvrioment, config: RestTemplateConfig, authService: AuthService) :
+        this(env, config.diagnosticoRestTemplate(Duration.ofSeconds(5), Duration.ofSeconds(15)), authService)
+
     override fun path(): String = "/b1s/v1/AR_CF_EVENTO"
 }
 
@@ -46,6 +61,8 @@ class EventoContratoService(env: SapEnvrioment, restTemplate: RestTemplate, auth
  *
  * Evento de documento tem Code fixo (tipo + documento): a nova tentativa de uma operacao idempotente nao
  * duplica a linha, o SAP recusa o segundo POST e isso so vira log.
+ *
+ * naHora = grava na thread de quem chama, para ele poder conferir o historico em seguida; tambem nao lanca.
  */
 @Service
 class HistoricoContratoService(private val eventos: EventoContratoService) {
@@ -66,14 +83,15 @@ class HistoricoContratoService(private val eventos: EventoContratoService) {
         freteDepois: BigDecimal? = null,
         autor: IdentidadePortal? = null,
         chave: String? = null,
+        naHora: Boolean = false,
     ) {
         try {
             if (contrato == null || contrato <= 0) return
             val evento = montar(contrato, tipo, documento, valor, detalhe, freteAntes, freteDepois,
                 autor ?: CarimboPortal.atual() ?: SISTEMA, chave)
-            executor.execute { gravar(evento) }
+            if (naHora) gravar(evento) else executor.execute { gravar(evento) }
         } catch (e: Exception) {
-            logger.error("Historico do contrato {}: evento {} nao registrado", contrato, tipo, e)
+            logger.warn("Historico do contrato {}: evento {} nao registrado ({})", contrato, tipo, e.javaClass.simpleName)
         }
     }
 
@@ -83,35 +101,33 @@ class HistoricoContratoService(private val eventos: EventoContratoService) {
      */
     fun registrarNotasEmitidas(respostas: List<BatchResponse>, detalhe: String?) {
         try {
-            respostas.filter { it.success && !it.body.isNullOrBlank() }
-                .mapNotNull { runCatching { leitor.readValue(it.body, NotaGerada::class.java) }.getOrNull() }
-                .filter { it.DocObjectCode == "oInvoices" && (it.U_venda_futura ?: 0) > 0 && it.DocEntry != null }
+            documentosGerados(respostas)
+                .filter { it.DocObjectCode == "oInvoices" && (it.U_venda_futura ?: 0) > 0 }
                 .forEach {
                     registrar(it.U_venda_futura, TipoEventoContrato.NOTA_EMITIDA, DocumentoEvento("OINV", it.DocEntry, it.DocNum),
                         valor = it.DocTotal, detalhe = detalhe)
                 }
         } catch (e: Exception) {
-            logger.error("Historico do contrato: notas emitidas nao registradas", e)
+            logger.warn("Historico do contrato: notas emitidas nao registradas ({})", e.javaClass.simpleName)
         }
     }
 
     /**
      * Troca de produtos ja gravada (o $batch voltou sem erro): TROCA com a diferenca e o frete antes/depois,
      * ADIANTAMENTO_DEVOLVIDO para cada adiantamento que a previa confirmada devolvia e SALDO_EMITIDO para
-     * cada adiantamento que o SAP criou no batch.
+     * cada adiantamento que o SAP criou no batch. [linhasRepetidas]: ver [detalheTroca].
      */
-    fun registrarTroca(previa: PreviaTroca, pedido: PedidoTroca, respostas: List<BatchResponse>?) {
+    fun registrarTroca(previa: PreviaTroca, pedido: PedidoTroca, respostas: List<BatchResponse>?,
+                       linhasRepetidas: Map<Pair<String, Int?>, Int>) {
         try {
             val contrato = previa.contrato
-            val gerados = (respostas ?: listOf()).filter { it.success && !it.body.isNullOrBlank() }
-                .mapNotNull { runCatching { leitor.readValue(it.body, NotaGerada::class.java) }.getOrNull() }
-                .filter { it.DocEntry != null }
+            val gerados = documentosGerados(respostas)
             val chave = chaveTroca(contrato, previa.assinatura, previa.boletosCancelar.mapNotNull { it.docEntry },
                 gerados.map { "${it.DocObjectCode}:${it.DocEntry}" }, pedido.liberacoes.orEmpty(),
                 listOf(previa.produtosAtual, previa.produtosNovo, previa.diferencaProdutos, previa.freteAtual,
                     previa.freteNovo, previa.diferencaFrete, previa.diferencaTotal) +
                     previa.boletosCancelar.map { it.valor } + previa.boletosEmitir.map { it.valor } + gerados.mapNotNull { it.DocTotal })
-            registrar(contrato, TipoEventoContrato.TROCA, valor = previa.diferencaTotal, detalhe = detalheTroca(pedido),
+            registrar(contrato, TipoEventoContrato.TROCA, valor = previa.diferencaTotal, detalhe = detalheTroca(pedido, linhasRepetidas),
                 freteAntes = previa.freteAtual, freteDepois = previa.freteNovo, chave = chave)
             previa.boletosCancelar.filter { it.docEntry != null }.forEach {
                 registrar(contrato, TipoEventoContrato.ADIANTAMENTO_DEVOLVIDO, DocumentoEvento("ODPI", it.docEntry, it.docNum),
@@ -123,12 +139,13 @@ class HistoricoContratoService(private val eventos: EventoContratoService) {
                         valor = it.DocTotal, detalhe = "Emitido pela troca de produtos")
                 }
         } catch (e: Exception) {
-            logger.error("Historico do contrato {}: troca nao registrada", previa.contrato, e)
+            logger.warn("Historico do contrato {}: troca nao registrada ({})", previa.contrato, e.javaClass.simpleName)
         }
     }
 
     fun listar(contrato: Int): List<EventoContrato> =
         eventos.getAll(EventoContrato::class.java, Filter(Predicate("U_Contrato", contrato, Condicao.EQUAL)))
+            .filter { it.U_Tipo != PLANO_EQUALIZACAO }
             .sortedWith(compareBy({ it.U_Data }, { it.U_Hora }, { it.Code }))
 
     internal fun montar(
@@ -161,19 +178,26 @@ class HistoricoContratoService(private val eventos: EventoContratoService) {
     private fun gravar(evento: EventoContrato) {
         try {
             eventos.save(evento)
-        } catch (e: HttpClientErrorException) {
-            if (repetido(e.responseBodyAsString))
-                logger.info("Historico do contrato {}: evento {} ja registrado", evento.U_Contrato, evento.Code)
-            else
-                logger.error("Historico do contrato {}: evento {} nao gravado: {}", evento.U_Contrato, evento.Code,
-                    e.responseBodyAsString, e)
         } catch (e: Exception) {
-            if (repetido(e.message))
+            val sap = (e as? SapGenericException)?.erro
+            val http = (e as? RestClientResponseException) ?: e.cause as? RestClientResponseException
+            val corpo = http?.responseBodyAsString
+            val codigo = sap?.error?.code?.trim()?.toIntOrNull() ?: corpo?.let(::codigoSapDoCorpo)
+            if (codigo == -2035 || repetido(e.message) || repetido(corpo)) {
                 logger.info("Historico do contrato {}: evento {} ja registrado", evento.U_Contrato, evento.Code)
-            else
-                logger.error("Historico do contrato {}: evento {} nao gravado", evento.U_Contrato, evento.Code, e)
+            } else {
+                val status = sap?.httpStatusCode ?: http?.statusCode
+                val falha = status?.let { "HTTP ${it.value()}" } ?: e.javaClass.simpleName
+                logger.warn("Historico do contrato {}: evento {} nao gravado ({}, código SAP {})",
+                    evento.U_Contrato, evento.Code, falha, codigo ?: "indisponível")
+            }
         }
     }
+
+    /** Extrai só o código numérico. Mensagem, corpo e exceção podem incluir dados do cliente. */
+    private fun codigoSapDoCorpo(corpo: String): Int? = runCatching {
+        leitor.readTree(corpo).path("error").path("code").asTextJackson2().trim().toIntOrNull()
+    }.getOrNull()
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     internal class NotaGerada(
@@ -185,12 +209,23 @@ class HistoricoContratoService(private val eventos: EventoContratoService) {
     )
 
     companion object {
+        /** Documentos que o SAP criou no lote. Resposta que nao da para ler fica de fora: o lote ja foi gravado. */
+        internal fun documentosGerados(respostas: List<BatchResponse>?): List<NotaGerada> =
+            respostas.orEmpty().asSequence()
+                // Um PUT/PATCH pode devolver o documento existente, inclusive um ODPI que a troca desvinculou.
+                .filter { it.statusCode == 201 }
+                .mapNotNull { it.lerJson(leitor, NotaGerada::class.java) }
+                .filter { (it.DocEntry ?: 0) > 0 && !it.DocObjectCode.isNullOrBlank() }
+                .distinctBy { it.DocObjectCode to it.DocEntry }
+                .toList()
+
         /**
-         * Release details only expose identities after both names have been checked as display names. v2 = the
-         * check also rejects names that contain the login or a CPF/CNPJ; v1 details (weaker check) stay admin-only.
+         * Release details only expose identities after both names have been checked as display names (never the
+         * login or a CPF/CNPJ). Details without the marker stay admin-only.
          */
         const val DETALHE_LIBERACAO_NOMES_SEGUROS = "[portal-display-names-v2] "
-        const val DETALHE_LIBERACAO_NOMES_V1 = "[portal-display-names-v1] "
+        /** Linha de controle da equalizacao (PlanosEqualizacaoService): fica na mesma tabela, mas nao e acao do historico. */
+        const val PLANO_EQUALIZACAO = "EQUALIZACAO_PLANO"
         private val leitor = JacksonMappers.kotlin()
         val SISTEMA = IdentidadePortal(nome = "Sistema", usuario = "sistema")
         private val HORA = DateTimeFormatter.ofPattern("HH:mm:ss")
@@ -207,9 +242,7 @@ class HistoricoContratoService(private val eventos: EventoContratoService) {
             val sufixo = "-C$contrato"
             if (fixo.length + sufixo.length <= 50) return fixo + sufixo
             // Hash the whole key, including the contract; truncating its right edge loses DocEntry digits.
-            val digest = java.security.MessageDigest.getInstance("SHA-256")
-                .digest("${tipo.name}|${documento?.tipo}|${documento?.docEntry}|$fixo|$contrato".toByteArray(Charsets.UTF_8))
-                .joinToString("") { "%02x".format(it) }
+            val digest = sha256Hex("${tipo.name}|${documento?.tipo}|${documento?.docEntry}|$fixo|$contrato")
             return "H" + digest.take(49 - sufixo.length) + sufixo
         }
 
@@ -226,15 +259,19 @@ class HistoricoContratoService(private val eventos: EventoContratoService) {
             val partes = listOf("contrato=$contrato", "assinatura=$assinatura", "devolvidos=${devolvidos.sorted()}",
                 "gerados=${gerados.sorted()}", "liberacoes=${liberacoes.sorted()}",
                 "valores=${valoresMonetarios.map { it.stripTrailingZeros().toPlainString() }}")
-            val hash = java.security.MessageDigest.getInstance("SHA-256").digest(partes.joinToString("\n").toByteArray())
-            return "TROCA-" + hash.joinToString("") { "%02x".format(it) }.take(32)
+            return "TROCA-" + sha256Hex(partes.joinToString("\n")).take(32)
         }
 
-        /** "Sai: A 10; entra: B 10" (codigo e quantidade de cada item do pedido de troca). */
-        internal fun detalheTroca(pedido: PedidoTroca): String {
+        /**
+         * "Sai: A 10; entra: B 10" (codigo e quantidade de cada item do pedido de troca). [linhasRepetidas] tem a posicao, por
+         * item e LineId, do item que estava em mais de uma linha do contrato: "Sai: A 9 (linha 1), A 2 (linha 2)".
+         */
+        internal fun detalheTroca(pedido: PedidoTroca, linhasRepetidas: Map<Pair<String, Int?>, Int> = emptyMap()): String {
             fun qtd(v: Any?): String = runCatching { BigDecimal(v.toString().trim().replace(',', '.')).stripTrailingZeros().toPlainString() }
                 .getOrDefault(v.toString())
-            val sai = pedido.itemSaida.joinToString(", ") { "${it.itemCode} ${qtd(it.quantidade)}" }
+            val sai = pedido.itemSaida.joinToString(", ") {
+                "${it.itemCode} ${qtd(it.quantidade)}" + (linhasRepetidas[it.itemCode to it.LineId]?.let { n -> " (linha $n)" } ?: "")
+            }
             val entra = pedido.itemRecebido.joinToString(", ") { "${it.ItemCode} ${qtd(it.Quantity)}" }
             return listOfNotNull(sai.ifEmpty { null }?.let { "Sai: $it" }, entra.ifEmpty { null }?.let { "entra: $it" })
                 .joinToString("; ")

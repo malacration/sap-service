@@ -13,15 +13,15 @@ class SapUserJsonTest {
     fun test(){
         val mapper = JacksonMappers.kotlin()
         val sapUser = mapper.readValue(json,jacksonTypeRef<OData>()).tryGetValue<SapUser>()
-        Assertions.assertEquals(162,sapUser.internalKey)
+        Assertions.assertEquals(999,sapUser.internalKey)
     }
 
     val json = "{\n" +
-            "   \"odata.metadata\" : \"https://134.65.16.195:50000/b1s/v1/\$metadata#Users/@Element\",\n" +
-            "   \"InternalKey\" : 162,\n" +
+            "   \"odata.metadata\" : \"https://192.0.2.10:50000/b1s/v1/\$metadata#Users/@Element\",\n" +
+            "   \"InternalKey\" : 999,\n" +
             "   \"UserPassword\" : null,\n" +
-            "   \"UserCode\" : \"ROVEMA\",\n" +
-            "   \"UserName\" : \"implementação\",\n" +
+            "   \"UserCode\" : \"USUARIO1\",\n" +
+            "   \"UserName\" : \"Usuario de Teste\",\n" +
             "   \"Superuser\" : \"tYES\",\n" +
             "   \"eMail\" : null,\n" +
             "   \"MobilePhoneNumber\" : null,\n" +
@@ -37,157 +37,157 @@ class SapUserJsonTest {
             "   \"MaxDiscountPurchase\" : 100.0,\n" +
             "   \"CashLimit\" : \"tNO\",\n" +
             "   \"MaxCashAmtForIncmngPayts\" : 0.0,\n" +
-            "   \"LastLogoutDate\" : \"2023-04-25\",\n" +
-            "   \"LastLoginTime\" : \"14:27:37\",\n" +
-            "   \"LastLogoutTime\" : \"14:22:04\",\n" +
-            "   \"LastPasswordChangeTime\" : \"17:00:26\",\n" +
-            "   \"LastPasswordChangedBy\" : \"FRANCISC\",\n" +
+            "   \"LastLogoutDate\" : \"2020-01-01\",\n" +
+            "   \"LastLoginTime\" : \"08:00:00\",\n" +
+            "   \"LastLogoutTime\" : \"08:00:00\",\n" +
+            "   \"LastPasswordChangeTime\" : \"08:00:00\",\n" +
+            "   \"LastPasswordChangedBy\" : \"USUARIO2\",\n" +
             "   \"UserPermission\" : [],\n" +
             "   \"UserActionRecord\" : [\n" +
             "      {\n" +
-            "         \"UserCode\" : \"ROVEMA\",\n" +
+            "         \"UserCode\" : \"USUARIO1\",\n" +
             "         \"Action\" : \"actionLogin\",\n" +
-            "         \"ActionBy\" : \"ROVEMA\",\n" +
-            "         \"ClientIP\" : \"10.117.163.225\",\n" +
-            "         \"ClientName\" : \"SAP-ROVE3-INT\",\n" +
-            "         \"ActionDate\" : \"2023-04-25\",\n" +
-            "         \"ActionTime\" : \"14:27:37\",\n" +
+            "         \"ActionBy\" : \"USUARIO1\",\n" +
+            "         \"ClientIP\" : \"192.0.2.11\",\n" +
+            "         \"ClientName\" : \"COMPUTADOR-1\",\n" +
+            "         \"ActionDate\" : \"2020-01-01\",\n" +
+            "         \"ActionTime\" : \"08:01:00\",\n" +
             "         \"WindowsSession\" : 2,\n" +
-            "         \"WindowsUser\" : \"partner\",\n" +
+            "         \"WindowsUser\" : \"usuario\",\n" +
             "         \"ProcessName\" : \"SAP Business One.exe\",\n" +
-            "         \"ProcessID\" : 14572,\n" +
+            "         \"ProcessID\" : 1000,\n" +
             "         \"AliveDuration\" : 0\n" +
             "      },\n" +
             "      {\n" +
-            "         \"UserCode\" : \"ROVEMA\",\n" +
+            "         \"UserCode\" : \"USUARIO1\",\n" +
             "         \"Action\" : \"actionLogoff\",\n" +
-            "         \"ActionBy\" : \"ROVEMA\",\n" +
-            "         \"ClientIP\" : \"10.117.163.225\",\n" +
-            "         \"ClientName\" : \"SAP-ROVE3-INT\",\n" +
-            "         \"ActionDate\" : \"2023-04-25\",\n" +
-            "         \"ActionTime\" : \"14:22:04\",\n" +
+            "         \"ActionBy\" : \"USUARIO1\",\n" +
+            "         \"ClientIP\" : \"192.0.2.11\",\n" +
+            "         \"ClientName\" : \"COMPUTADOR-1\",\n" +
+            "         \"ActionDate\" : \"2020-01-01\",\n" +
+            "         \"ActionTime\" : \"08:02:00\",\n" +
             "         \"WindowsSession\" : 2,\n" +
-            "         \"WindowsUser\" : \"partner\",\n" +
+            "         \"WindowsUser\" : \"usuario\",\n" +
             "         \"ProcessName\" : \"SAP Business One.exe\",\n" +
-            "         \"ProcessID\" : 652,\n" +
+            "         \"ProcessID\" : 1000,\n" +
             "         \"AliveDuration\" : 0\n" +
             "      },\n" +
             "      {\n" +
-            "         \"UserCode\" : \"ROVEMA\",\n" +
+            "         \"UserCode\" : \"USUARIO1\",\n" +
             "         \"Action\" : \"actionLoginFail\",\n" +
-            "         \"ActionBy\" : \"ROVEMA\",\n" +
-            "         \"ClientIP\" : \"10.117.163.225\",\n" +
-            "         \"ClientName\" : \"10.117.163.225\",\n" +
-            "         \"ActionDate\" : \"2023-04-24\",\n" +
-            "         \"ActionTime\" : \"16:19:29\",\n" +
+            "         \"ActionBy\" : \"USUARIO1\",\n" +
+            "         \"ClientIP\" : \"192.0.2.11\",\n" +
+            "         \"ClientName\" : \"COMPUTADOR-2\",\n" +
+            "         \"ActionDate\" : \"2020-01-02\",\n" +
+            "         \"ActionTime\" : \"08:03:00\",\n" +
             "         \"WindowsSession\" : -1,\n" +
             "         \"WindowsUser\" : null,\n" +
             "         \"ProcessName\" : null,\n" +
-            "         \"ProcessID\" : 0,\n" +
+            "         \"ProcessID\" : 1000,\n" +
             "         \"AliveDuration\" : 0\n" +
             "      },\n" +
             "      {\n" +
-            "         \"UserCode\" : \"ROVEMA\",\n" +
+            "         \"UserCode\" : \"USUARIO1\",\n" +
             "         \"Action\" : \"actionLogin\",\n" +
-            "         \"ActionBy\" : \"ROVEMA\",\n" +
-            "         \"ClientIP\" : \"10.117.163.225\",\n" +
-            "         \"ClientName\" : \"SAP-ROVE3-INT\",\n" +
-            "         \"ActionDate\" : \"2023-04-19\",\n" +
-            "         \"ActionTime\" : \"16:18:16\",\n" +
+            "         \"ActionBy\" : \"USUARIO1\",\n" +
+            "         \"ClientIP\" : \"192.0.2.11\",\n" +
+            "         \"ClientName\" : \"COMPUTADOR-1\",\n" +
+            "         \"ActionDate\" : \"2020-01-03\",\n" +
+            "         \"ActionTime\" : \"08:04:00\",\n" +
             "         \"WindowsSession\" : 2,\n" +
-            "         \"WindowsUser\" : \"partner\",\n" +
+            "         \"WindowsUser\" : \"usuario\",\n" +
             "         \"ProcessName\" : \"SAP Business One.exe\",\n" +
-            "         \"ProcessID\" : 652,\n" +
+            "         \"ProcessID\" : 1000,\n" +
             "         \"AliveDuration\" : 8519\n" +
             "      },\n" +
             "      {\n" +
-            "         \"UserCode\" : \"ROVEMA\",\n" +
+            "         \"UserCode\" : \"USUARIO1\",\n" +
             "         \"Action\" : \"actionLogoff\",\n" +
-            "         \"ActionBy\" : \"ROVEMA\",\n" +
-            "         \"ClientIP\" : \"10.117.163.225\",\n" +
-            "         \"ClientName\" : \"SAP-ROVE3-INT\",\n" +
-            "         \"ActionDate\" : \"2023-04-19\",\n" +
-            "         \"ActionTime\" : \"16:10:07\",\n" +
+            "         \"ActionBy\" : \"USUARIO1\",\n" +
+            "         \"ClientIP\" : \"192.0.2.11\",\n" +
+            "         \"ClientName\" : \"COMPUTADOR-1\",\n" +
+            "         \"ActionDate\" : \"2020-01-03\",\n" +
+            "         \"ActionTime\" : \"08:05:00\",\n" +
             "         \"WindowsSession\" : 2,\n" +
-            "         \"WindowsUser\" : \"partner\",\n" +
+            "         \"WindowsUser\" : \"usuario\",\n" +
             "         \"ProcessName\" : \"SAP Business One.exe\",\n" +
-            "         \"ProcessID\" : 652,\n" +
+            "         \"ProcessID\" : 1000,\n" +
             "         \"AliveDuration\" : 0\n" +
             "      },\n" +
             "      {\n" +
-            "         \"UserCode\" : \"ROVEMA\",\n" +
+            "         \"UserCode\" : \"USUARIO1\",\n" +
             "         \"Action\" : \"actionLogin\",\n" +
-            "         \"ActionBy\" : \"ROVEMA\",\n" +
-            "         \"ClientIP\" : \"10.117.163.225\",\n" +
-            "         \"ClientName\" : \"SAP-ROVE3-INT\",\n" +
-            "         \"ActionDate\" : \"2023-04-19\",\n" +
-            "         \"ActionTime\" : \"16:06:01\",\n" +
+            "         \"ActionBy\" : \"USUARIO1\",\n" +
+            "         \"ClientIP\" : \"192.0.2.11\",\n" +
+            "         \"ClientName\" : \"COMPUTADOR-1\",\n" +
+            "         \"ActionDate\" : \"2020-01-03\",\n" +
+            "         \"ActionTime\" : \"08:06:00\",\n" +
             "         \"WindowsSession\" : 2,\n" +
-            "         \"WindowsUser\" : \"partner\",\n" +
+            "         \"WindowsUser\" : \"usuario\",\n" +
             "         \"ProcessName\" : \"SAP Business One.exe\",\n" +
-            "         \"ProcessID\" : 652,\n" +
+            "         \"ProcessID\" : 1000,\n" +
             "         \"AliveDuration\" : 0\n" +
             "      },\n" +
             "      {\n" +
-            "         \"UserCode\" : \"ROVEMA\",\n" +
+            "         \"UserCode\" : \"USUARIO1\",\n" +
             "         \"Action\" : \"actionLoginFail\",\n" +
-            "         \"ActionBy\" : \"ROVEMA\",\n" +
-            "         \"ClientIP\" : \"10.117.163.225\",\n" +
-            "         \"ClientName\" : \"10.117.163.225\",\n" +
-            "         \"ActionDate\" : \"2023-04-19\",\n" +
-            "         \"ActionTime\" : \"16:04:35\",\n" +
+            "         \"ActionBy\" : \"USUARIO1\",\n" +
+            "         \"ClientIP\" : \"192.0.2.11\",\n" +
+            "         \"ClientName\" : \"COMPUTADOR-2\",\n" +
+            "         \"ActionDate\" : \"2020-01-03\",\n" +
+            "         \"ActionTime\" : \"08:07:00\",\n" +
             "         \"WindowsSession\" : -1,\n" +
             "         \"WindowsUser\" : null,\n" +
             "         \"ProcessName\" : null,\n" +
-            "         \"ProcessID\" : 0,\n" +
+            "         \"ProcessID\" : 1000,\n" +
             "         \"AliveDuration\" : 0\n" +
             "      },\n" +
             "      {\n" +
-            "         \"UserCode\" : \"ROVEMA\",\n" +
+            "         \"UserCode\" : \"USUARIO1\",\n" +
             "         \"Action\" : \"actionLogoff\",\n" +
-            "         \"ActionBy\" : \"ROVEMA\",\n" +
-            "         \"ClientIP\" : \"10.117.163.225\",\n" +
-            "         \"ClientName\" : \"SAP-ROVE3-INT\",\n" +
-            "         \"ActionDate\" : \"2023-04-18\",\n" +
-            "         \"ActionTime\" : \"18:10:54\",\n" +
+            "         \"ActionBy\" : \"USUARIO1\",\n" +
+            "         \"ClientIP\" : \"192.0.2.11\",\n" +
+            "         \"ClientName\" : \"COMPUTADOR-1\",\n" +
+            "         \"ActionDate\" : \"2020-01-04\",\n" +
+            "         \"ActionTime\" : \"08:08:00\",\n" +
             "         \"WindowsSession\" : 2,\n" +
-            "         \"WindowsUser\" : \"partner\",\n" +
+            "         \"WindowsUser\" : \"usuario\",\n" +
             "         \"ProcessName\" : \"SAP Business One.exe\",\n" +
-            "         \"ProcessID\" : 9816,\n" +
+            "         \"ProcessID\" : 1000,\n" +
             "         \"AliveDuration\" : 0\n" +
             "      },\n" +
             "      {\n" +
-            "         \"UserCode\" : \"ROVEMA\",\n" +
+            "         \"UserCode\" : \"USUARIO1\",\n" +
             "         \"Action\" : \"actionLogin\",\n" +
-            "         \"ActionBy\" : \"ROVEMA\",\n" +
-            "         \"ClientIP\" : \"10.117.163.225\",\n" +
-            "         \"ClientName\" : \"SAP-ROVE3-INT\",\n" +
-            "         \"ActionDate\" : \"2023-04-18\",\n" +
-            "         \"ActionTime\" : \"17:06:20\",\n" +
+            "         \"ActionBy\" : \"USUARIO1\",\n" +
+            "         \"ClientIP\" : \"192.0.2.11\",\n" +
+            "         \"ClientName\" : \"COMPUTADOR-1\",\n" +
+            "         \"ActionDate\" : \"2020-01-04\",\n" +
+            "         \"ActionTime\" : \"08:09:00\",\n" +
             "         \"WindowsSession\" : 2,\n" +
-            "         \"WindowsUser\" : \"partner\",\n" +
+            "         \"WindowsUser\" : \"usuario\",\n" +
             "         \"ProcessName\" : \"SAP Business One.exe\",\n" +
-            "         \"ProcessID\" : 9816,\n" +
+            "         \"ProcessID\" : 1000,\n" +
             "         \"AliveDuration\" : 61\n" +
             "      },\n" +
             "      {\n" +
-            "         \"UserCode\" : \"ROVEMA\",\n" +
+            "         \"UserCode\" : \"USUARIO1\",\n" +
             "         \"Action\" : \"actionLoginFail\",\n" +
-            "         \"ActionBy\" : \"ROVEMA\",\n" +
-            "         \"ClientIP\" : \"10.117.163.230\",\n" +
-            "         \"ClientName\" : \"10.117.163.230\",\n" +
-            "         \"ActionDate\" : \"2023-04-18\",\n" +
-            "         \"ActionTime\" : \"17:03:04\",\n" +
+            "         \"ActionBy\" : \"USUARIO1\",\n" +
+            "         \"ClientIP\" : \"192.0.2.12\",\n" +
+            "         \"ClientName\" : \"COMPUTADOR-3\",\n" +
+            "         \"ActionDate\" : \"2020-01-04\",\n" +
+            "         \"ActionTime\" : \"08:10:00\",\n" +
             "         \"WindowsSession\" : -1,\n" +
             "         \"WindowsUser\" : null,\n" +
             "         \"ProcessName\" : null,\n" +
-            "         \"ProcessID\" : 0,\n" +
+            "         \"ProcessID\" : 1000,\n" +
             "         \"AliveDuration\" : 0\n" +
             "      }\n" +
             "   ],\n" +
             "   \"UserGroupByUser\" : [\n" +
             "      {\n" +
-            "         \"USERId\" : 162,\n" +
+            "         \"USERId\" : 999,\n" +
             "         \"GroupId\" : 8,\n" +
             "         \"StartDate\" : null,\n" +
             "         \"DueDate\" : null\n" +
@@ -195,59 +195,59 @@ class SapUserJsonTest {
             "   ],\n" +
             "   \"UserBranchAssignment\" : [\n" +
             "      {\n" +
-            "         \"UserCode\" : \"ROVEMA\",\n" +
+            "         \"UserCode\" : \"USUARIO1\",\n" +
             "         \"BPLID\" : 2\n" +
             "      },\n" +
             "      {\n" +
-            "         \"UserCode\" : \"ROVEMA\",\n" +
+            "         \"UserCode\" : \"USUARIO1\",\n" +
             "         \"BPLID\" : 3\n" +
             "      },\n" +
             "      {\n" +
-            "         \"UserCode\" : \"ROVEMA\",\n" +
+            "         \"UserCode\" : \"USUARIO1\",\n" +
             "         \"BPLID\" : 4\n" +
             "      },\n" +
             "      {\n" +
-            "         \"UserCode\" : \"ROVEMA\",\n" +
+            "         \"UserCode\" : \"USUARIO1\",\n" +
             "         \"BPLID\" : 5\n" +
             "      },\n" +
             "      {\n" +
-            "         \"UserCode\" : \"ROVEMA\",\n" +
+            "         \"UserCode\" : \"USUARIO1\",\n" +
             "         \"BPLID\" : 6\n" +
             "      },\n" +
             "      {\n" +
-            "         \"UserCode\" : \"ROVEMA\",\n" +
+            "         \"UserCode\" : \"USUARIO1\",\n" +
             "         \"BPLID\" : 7\n" +
             "      },\n" +
             "      {\n" +
-            "         \"UserCode\" : \"ROVEMA\",\n" +
+            "         \"UserCode\" : \"USUARIO1\",\n" +
             "         \"BPLID\" : 8\n" +
             "      },\n" +
             "      {\n" +
-            "         \"UserCode\" : \"ROVEMA\",\n" +
+            "         \"UserCode\" : \"USUARIO1\",\n" +
             "         \"BPLID\" : 9\n" +
             "      },\n" +
             "      {\n" +
-            "         \"UserCode\" : \"ROVEMA\",\n" +
+            "         \"UserCode\" : \"USUARIO1\",\n" +
             "         \"BPLID\" : 10\n" +
             "      },\n" +
             "      {\n" +
-            "         \"UserCode\" : \"ROVEMA\",\n" +
+            "         \"UserCode\" : \"USUARIO1\",\n" +
             "         \"BPLID\" : 11\n" +
             "      },\n" +
             "      {\n" +
-            "         \"UserCode\" : \"ROVEMA\",\n" +
+            "         \"UserCode\" : \"USUARIO1\",\n" +
             "         \"BPLID\" : 12\n" +
             "      },\n" +
             "      {\n" +
-            "         \"UserCode\" : \"ROVEMA\",\n" +
+            "         \"UserCode\" : \"USUARIO1\",\n" +
             "         \"BPLID\" : 13\n" +
             "      },\n" +
             "      {\n" +
-            "         \"UserCode\" : \"ROVEMA\",\n" +
+            "         \"UserCode\" : \"USUARIO1\",\n" +
             "         \"BPLID\" : 14\n" +
             "      },\n" +
             "      {\n" +
-            "         \"UserCode\" : \"ROVEMA\",\n" +
+            "         \"UserCode\" : \"USUARIO1\",\n" +
             "         \"BPLID\" : 15\n" +
             "      }\n" +
             "   ]\n" +

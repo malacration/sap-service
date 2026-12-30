@@ -20,10 +20,11 @@ import java.math.RoundingMode
 class PedidoRetirada(
     val docEntryVendaFutura : Int,
     val itensRetirada : List<ItemRetirada>,
-    //Endereco de entrega escolhido na tela. Nulo cai no primeiro bo_ShipTo do cliente, que era o
-    //comportamento antigo (o SAP aplicava o endereco padrao) - mantido para nao quebrar chamador
-    //que ainda nao manda o campo.
-    val shipToCode : String? = null){
+    //Endereco de entrega escolhido na tela. Nulo: contrato com localidade usa o bo_ShipTo dela, ou o
+    //primeiro, como a tela; contrato antigo, sem localidade, deixa o SAP aplicar o endereco padrao.
+    val shipToCode : String? = null,
+    //Chave gerada pela tela a cada pedido novo: repetida, devolve a mesma cotacao (RetiradaComChave).
+    val chave : String? = null){
 
     fun parse(
         contrato: Contrato,

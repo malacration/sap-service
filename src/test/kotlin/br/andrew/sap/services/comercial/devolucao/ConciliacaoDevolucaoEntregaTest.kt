@@ -1,10 +1,21 @@
 package br.andrew.sap.services.comercial.devolucao
 
+import br.andrew.sap.model.sap.comercial.InternalReconciliations
+import br.andrew.sap.services.financeiro.InternalReconciliationsService
+import br.andrew.sap.services.odbc.OdbcClient
+import br.andrew.sap.services.odbc.QueryResponse
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.mockito.kotlin.any
+import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 import java.math.BigDecimal
 import java.nio.file.Files
 import java.nio.file.Path
@@ -46,7 +57,7 @@ class ConciliacaoDevolucaoEntregaTest {
         val e = assertThrows<IllegalStateException> {
             ConciliacaoDevolucaoEntrega.montar(listOf(deb("NF", 1, "300.00"), cred(3, "500.00")))
         }
-        assertTrue(e.message!!.contains("analise manual"))
+        assertTrue(e.message!!.contains("análise manual"))
     }
 
     @Test
@@ -97,5 +108,66 @@ class ConciliacaoDevolucaoEntregaTest {
         assertThrows<IllegalStateException> {
             ConciliacaoNotaDevolucao.montar(listOf(nf(0, "100.00"), PartidaAberta("ORIN", 1, 888, 0, "C1", BigDecimal.ONE, BigDecimal.ONE)))
         }
+    }
+
+    private val controle = "1.1.2.001.00001"
+    private val redutora = "2.1.2.001.00004"
+    private fun linha(trans: Int, linha: Int, conta: String, debito: String, credito: String): Map<String, Any?> = mapOf(
+        "TransId" to trans, "Linha" to linha, "Conta" to conta, "ShortName" to "C1", "Debito" to debito, "Credito" to credito)
+    /** NF 68403: VFET 1385188 e o VFDV novo, 3.000,00 nas duas contas. */
+    private val doCliente = listOf(linha(1385188, 0, controle, "0", "3000.00"), linha(99, 1, controle, "3000.00", "0"))
+    private val daRedutora = listOf(linha(1385188, 1, redutora, "3000.00", "0"), linha(99, 0, redutora, "0", "3000.00"))
+
+    private fun estorno(vararg leituras: List<Map<String, Any?>>): Pair<ConciliacaoDevolucaoEntregaService, InternalReconciliationsService> {
+        val odbc = mock<OdbcClient>(); val reconciliacoes = mock<InternalReconciliationsService>()
+        val fila = leituras.toMutableList()
+        whenever(odbc.consultar(any(), any(), any())).thenAnswer { val r = fila.removeAt(0); QueryResponse(rows = r) }
+        return ConciliacaoDevolucaoEntregaService(odbc, reconciliacoes) to reconciliacoes
+    }
+
+    private fun gravadas(reconciliacoes: InternalReconciliationsService, vezes: Int) =
+        argumentCaptor<InternalReconciliations>().also { verify(reconciliacoes, times(vezes)).save(it.capture()) }.allValues
+            .map { r -> r.internalReconciliationOpenTransRows!!.associate { it.transId to Triple(it.transRowId, it.creditOrDebit, it.reconcileAmount) } }
+
+    @Test
+    fun `estorno da devolucao vinculada fecha a conta controle e a redutora`() {
+        val (servico, reconciliacoes) = estorno(doCliente + daRedutora, listOf())
+        servico.conciliarEstorno(152912, 1385188, 99)
+        assertEquals(listOf(
+            mapOf(1385188 to Triple(0, "codCredit", 3000.0), 99 to Triple(1, "codDebit", 3000.0)),
+            mapOf(99 to Triple(0, "codCredit", 3000.0), 1385188 to Triple(1, "codDebit", 3000.0)),
+        ), gravadas(reconciliacoes, 2))
+    }
+
+    @Test
+    fun `nova tentativa concilia so a conta que ficou em aberto, e nada quando as duas estao fechadas`() {
+        val (servico, reconciliacoes) = estorno(doCliente, listOf())
+        servico.conciliarEstorno(152912, 1385188, 99)
+        assertEquals(setOf(1385188, 99), gravadas(reconciliacoes, 1).single().keys)
+        val (fechado, nenhuma) = estorno(listOf())
+        fechado.conciliarEstorno(152912, 1385188, 99)
+        verify(nenhuma, never()).save(any<InternalReconciliations>())
+    }
+
+    @Test
+    fun `estorno que nao fecha uma das contas nao concilia nenhuma`() {
+        val (servico, reconciliacoes) = estorno(daRedutora + doCliente.take(1))
+        val e = assertThrows<IllegalStateException> { servico.conciliarEstorno(152912, 1385188, 99) }
+        assertTrue(controle in e.message!!, e.message)
+        verify(reconciliacoes, never()).save(any<InternalReconciliations>())
+    }
+
+    @Test
+    fun `partida que continua aberta depois de gravar e erro`() {
+        val (servico, _) = estorno(doCliente + daRedutora, doCliente)
+        assertThrows<IllegalStateException> { servico.conciliarEstorno(152912, 1385188, 99) }
+    }
+
+    @Test
+    fun `centavo devolvido a mais fica em aberto na devolucao, a favor do cliente`() {
+        val linhas = ConciliacaoNotaDevolucao.montar(listOf(nf(0, "2776.66"), orin("2776.67")))!!.internalReconciliationOpenTransRows!!
+        assertEquals(listOf(2776.66, 2776.66), linhas.map { it.reconcileAmount })
+        assertNull(ConciliacaoNotaDevolucao.montar(listOf(orin("0.01"))))
+        assertThrows<IllegalStateException> { ConciliacaoNotaDevolucao.montar(listOf(orin("0.11"))) }
     }
 }

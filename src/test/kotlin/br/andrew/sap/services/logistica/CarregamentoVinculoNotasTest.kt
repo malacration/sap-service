@@ -123,7 +123,7 @@ class CarregamentoVinculoNotasTest {
         doReturn(OData(linkedMapOf("DocEntry" to 5, "U_Status" to "Aberto", "U_custoFrete" to 99.0)) to "W/\"7\"").whenever(servico).getByIdComEtag(5)
         doReturn(true).whenever(servico).updateIfMatch(any(), any(), anyOrNull())
 
-        val devolvido = servico.cancelar("5", "Maria")
+        val devolvido = servico.cancelar("5", "Maria", listOf())
 
         val enviado = argumentCaptor<Any>()
         verify(servico).updateIfMatch(enviado.capture(), eq("5"), eq("W/\"7\""))
@@ -136,6 +136,32 @@ class CarregamentoVinculoNotasTest {
     }
 
     @Test
+    fun `cancelar recusa ordem fechada ou cancelada e ordem com nota ou entrega ligada, sem gravar nada`() {
+        val batch = mock(BatchService::class.java)
+        val sql = mock(SqlQueriesService::class.java)
+        whenever(sql.execute(any<String>(), any<List<Parameter>>())).thenReturn(vazio())
+        val servico = servicoComSpy(sql, batch)
+        fun status(valor: String?) = doReturn(OData(linkedMapOf("DocEntry" to 5, "U_Status" to valor)) to "e").whenever(servico).getByIdComEtag(5)
+        val emitida = br.andrew.sap.model.sap.documents.Invoice("C1", null, listOf(), "2").also { it.docEntry = 90; it.docNum = "1090" }
+
+        listOf("Fechado", "Cancelado", null).forEach {
+            status(it)
+            val erro = assertThrows(CancelamentoRecusadoException::class.java) { servico.cancelar("5", "Maria", listOf()) }
+            assertTrue((it ?: "vazio") in erro.message!!, erro.message)
+        }
+        listOf("Aberto", "Falhou").forEach {
+            status(it)
+            val erro = assertThrows(CancelamentoRecusadoException::class.java) { servico.cancelar("5", "Maria", listOf(emitida)) }
+            assertTrue("1090" in erro.message!!, erro.message)
+        }
+        verify(servico, org.mockito.Mockito.never()).updateIfMatch(any(), any(), anyOrNull())
+        org.mockito.kotlin.verifyNoInteractions(batch, sql)
+
+        doReturn(true).whenever(servico).updateIfMatch(any(), any(), anyOrNull())
+        assertEquals("Cancelado", servico.cancelar("5", "Maria", listOf()).U_Status)
+    }
+
+    @Test
     fun `cancelar com 412 no PATCH do status pede para recarregar`() {
         val sql = mock(SqlQueriesService::class.java)
         whenever(sql.execute(any<String>(), any<List<Parameter>>())).thenReturn(vazio())
@@ -143,7 +169,7 @@ class CarregamentoVinculoNotasTest {
         doReturn(OData(linkedMapOf("DocEntry" to 5, "U_Status" to "Aberto")) to "W/\"7\"").whenever(servico).getByIdComEtag(5)
         doReturn(false).whenever(servico).updateIfMatch(any(), any(), anyOrNull())
 
-        val erro = assertThrows(ConflitoDeVersaoException::class.java) { servico.cancelar("5", "Maria") }
+        val erro = assertThrows(ConflitoDeVersaoException::class.java) { servico.cancelar("5", "Maria", listOf()) }
         assertEquals("A ordem foi alterada por outro usuário, recarregue.", erro.message)
         val fonte = java.io.File("src/main/kotlin/br/andrew/sap/controllers/logistica/CarregamentoController.kt").readText()
         assertTrue(fonte.contains("catch (e: ConflitoDeVersaoException)") && fonte.contains("mapOf(\"mensagem\" to e.message)"))
@@ -157,7 +183,7 @@ class CarregamentoVinculoNotasTest {
         val servico = servicoComSpy(sql)
         doReturn(OData(linkedMapOf("DocEntry" to 5, "U_Status" to "Aberto")) to "W/\"7\"").whenever(servico).getByIdComEtag(5)
 
-        assertThrows(Exception::class.java) { servico.cancelar("5", "Maria") }
+        assertThrows(Exception::class.java) { servico.cancelar("5", "Maria", listOf()) }
 
         verify(servico, org.mockito.Mockito.never()).updateIfMatch(any(), any(), anyOrNull())
         verify(servico, org.mockito.Mockito.never()).update(any(), any())
@@ -171,7 +197,7 @@ class CarregamentoVinculoNotasTest {
             assertFalse(controlador.contains(it) || servico.contains(it), it)
         }
         // Geracao normal de primeira vez: sem reserva previa, le a ordem pelo getById como no original.
-        val ini = controlador.indexOf("val docEntrys = carregamentoServico.docEntryPedido(docEntry).map { it.DocEntry }")
+        val ini = controlador.indexOf("val lidos = lerPedidos()")
         val normal = controlador.substring(ini, controlador.indexOf("private fun entregasEmLote"))
         assertFalse(normal.contains("updateIfMatch"))
         assertTrue(normal.contains("carregamentoServico.getById(docEntry.toString())"))
@@ -187,7 +213,7 @@ class CarregamentoVinculoNotasTest {
         assertTrue(corpo.contains("docEntry.toString(), etagLeitura)"))
         assertTrue(corpo.contains("alterada por outro usuário antes de fechar"))
         assertFalse(corpo.contains("carregamentoServico.update("), "nenhum PATCH incondicional no caminho misto")
-        assertTrue(corpo.contains("shortcut: operacoes concorrentes"))
+        assertTrue(corpo.indexOf("verificar()") < corpo.indexOf("batchService.run"))
         // 412 -> a retentativa cai no ramo "sem pendencia", que so fecha a ordem (T3).
         assertTrue(fonte.contains("getByIdComEtag(docEntry)"))
     }
@@ -195,11 +221,13 @@ class CarregamentoVinculoNotasTest {
     // T3
     @Test
     fun `retentativa com notas ja emitidas nunca fecha pedido de venda, so a ordem`() {
+        val r = Retentativa(faltantes = emptyList())
+        val erro = assertThrows(Exception::class.java) { r.controller.saveForAngular(5, listOf(), null) }
+        assertTrue(erro.message!!.contains("ja tem notas geradas"), erro.message)
+        val gravado = argumentCaptor<Any>().also { verify(r.ordens).update(it.capture(), eq("5")) }.firstValue as Map<*, *>
+        assertEquals("Fechado" to "Fechada (as notas já existiam)", gravado["U_Status"] to gravado["U_acao"])
+        org.mockito.kotlin.verifyNoInteractions(r.pedidos, r.lote)
         val fonte = java.io.File("src/main/kotlin/br/andrew/sap/controllers/logistica/CarregamentoController.kt").readText()
-        val ini = fonte.indexOf("if (carregamentoAtual != null && plano.aGerar.isEmpty()) {")
-        val ramo = fonte.substring(ini, fonte.indexOf("//Daqui: ha linha a faturar", ini))
-        assertTrue(ramo.contains("fecharOrdem(docEntry, usuario, \"Fechada (as notas já existiam)\")"))
-        assertFalse(ramo.contains("fecharPedidos("))
         // Geracao normal de primeira vez continua fechando os pedidos.
         assertTrue(fonte.contains("pedidosFechaveis(pedidosParaFechar, it.first)"))
     }
@@ -317,8 +345,42 @@ class CarregamentoVinculoNotasTest {
         assertEquals("PAC1", faltam[0].U_itemCode)
         assertEquals(2, CarregamentoService.retiradasPendentes(retiradas, listOf(entrega(60, 0, 6.0), entrega(61, 2, 4.0))))
         assertTrue(CarregamentoService.retiradasFaltantes(retiradas, retiradas.map { entrega(it.U_docEntryFatura!!, it.U_baseLine!!, it.U_qtdRetirada!!) }).isEmpty())
-        val fonte = java.io.File("src/main/kotlin/br/andrew/sap/controllers/logistica/CarregamentoController.kt").readText()
-        assertTrue(fonte.contains("gerarEntregasFaltantes(docEntry, lotesAgrupados, usuario, carregamentoAtual, faltantes, estado!!.second)"))
+
+        // Pelo endpoint: so a entrega do que falta vai no lote, e a ordem fecha com o ETag da leitura; pedido nenhum e tocado.
+        val falta = faltam.take(1)
+        val r = Retentativa(falta)
+        val lotes = BatchesGroupByItemCode().also { it.DocEntry = 60; it.BaseType = 13; it.BaseLine = 0; it.ItemCode = "PAC1"
+            it.Batches = listOf(BatchStock("L1", "4.0", "500.01")) }
+        assertEquals(200, r.controller.saveForAngular(5, listOf(lotes), null).statusCode.value())
+        verify(r.ordens).entregasDaOrdem(any(), eq(falta), any())
+        val enviado = argumentCaptor<br.andrew.sap.services.batch.BatchList>().also { verify(r.lote).run(it.capture()) }.firstValue
+        assertEquals(1, enviado.size)
+        val fechou = argumentCaptor<Any>().also { verify(r.ordens).updateIfMatch(it.capture(), eq("5"), eq(etagLido)) }.firstValue as Map<*, *>
+        assertEquals("Fechado", fechou["U_Status"])
+        org.mockito.kotlin.verifyNoInteractions(r.pedidos)
+    }
+
+    /** Ordem 5 aberta, com nota ja emitida e todos os pedidos cobertos: o que [faltantes] diz e a unica pendencia. */
+    private inner class Retentativa(faltantes: List<CarregamentoLinha>) {
+        val ordens = org.mockito.kotlin.mock<CarregamentoService>()
+        val pedidos = org.mockito.kotlin.mock<OrdersService>()
+        val lote = org.mockito.kotlin.mock<BatchService>()
+        private val notas = org.mockito.kotlin.mock<br.andrew.sap.services.documents.InvoiceService>()
+        private val entregas = org.mockito.kotlin.mock<br.andrew.sap.services.documents.DeliveryService>()
+        val controller = br.andrew.sap.controllers.logistica.CarregamentoController(ordens, org.mockito.kotlin.mock(), notas, entregas, pedidos, lote,
+            org.mockito.kotlin.mock(), org.mockito.kotlin.mock(), org.mockito.kotlin.mock(), org.mockito.kotlin.mock(), org.mockito.kotlin.mock(), true)
+            .also { it.travaCarregamento = br.andrew.sap.services.comercial.travaLocal() }
+
+        init {
+            val emitida = br.andrew.sap.model.sap.documents.Invoice("C1", null, listOf(), "2").also { it.docEntry = 90; it.docNum = "90" }
+            whenever(notas.getAll(eq(br.andrew.sap.model.sap.documents.base.Document::class.java), any<br.andrew.sap.infrastructure.odata.Filter>())).thenReturn(listOf(emitida))
+            whenever(entregas.getAll(eq(br.andrew.sap.model.sap.documents.base.Document::class.java), any<br.andrew.sap.infrastructure.odata.Filter>())).thenReturn(listOf())
+            whenever(ordens.getByIdComEtag(eq(5), anyOrNull())).thenReturn(OData(linkedMapOf("DocEntry" to 5, "U_Status" to "Aberto")) to etagLido)
+            whenever(ordens.planoDeGeracao(5)).thenReturn(PlanoDeGeracao(emptySet(), emptyList(), emptyList()))
+            whenever(ordens.retiradasFaltantes(eq(5), any())).thenReturn(faltantes)
+            whenever(ordens.entregasDaOrdem(any(), any(), any())).thenReturn(listOf(br.andrew.sap.model.sap.documents.Delivery("C1", null, listOf(), "2") to 1060))
+            whenever(ordens.updateIfMatch(any(), eq("5"), eq(etagLido))).thenReturn(true)
+        }
     }
 
     // S1
@@ -394,8 +456,8 @@ class CarregamentoVinculoNotasTest {
     @Test
     fun `gerar em ordem com notas so anda com a ordem Aberta, e fechar so conta NF ja ligada a esta ordem`() {
         val fonte = java.io.File("src/main/kotlin/br/andrew/sap/controllers/logistica/CarregamentoController.kt").readText()
-        assertTrue(fonte.contains("carregamentoAtual.U_Status != \"Aberto\""))
-        assertTrue(fonte.indexOf("carregamentoAtual.U_Status != \"Aberto\"") < fonte.indexOf("carregamentoServico.planoDeGeracao(docEntry)"))
+        assertTrue(fonte.contains("ordem.U_Status != \"Aberto\""))
+        assertTrue(fonte.indexOf("val carregamentoAtual = ordemAberta(") in 0 until fonte.indexOf("carregamentoServico.planoDeGeracao(docEntry)"))
 
         val linhas = listOf(linha(10, 0, 5.0))
         val soltaNoSap = listOf(nota(500, 10, 0, 5.0, ordem = 0))

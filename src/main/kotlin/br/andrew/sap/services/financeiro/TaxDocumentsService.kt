@@ -1,6 +1,5 @@
 package br.andrew.sap.services.financeiro
 import br.andrew.sap.infrastructure.odata.OData
-import br.andrew.sap.model.sap.documents.base.Document
 import br.andrew.sap.model.sistema.SapEnvrioment
 import org.springframework.http.RequestEntity
 import org.springframework.stereotype.Service
@@ -23,9 +22,5 @@ class TaxDocumentsService(val env : SapEnvrioment,
             ).body!!
         }
         return pagamentos
-    }
-
-    fun getNfeFile(document: Document, s: String): ByteArray {
-        return "windson".toByteArray()
     }
 }

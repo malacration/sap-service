@@ -34,6 +34,7 @@ class Invoice(CardCode: String,
      * operacao acha o documento por aqui, e o schedule estorno() deixa a devolucao do portal em paz.
      */
     var U_operacao_portal: String? = null
+    var U_vf_contexto: String? = null
 
     override fun toString(): String {
         return "OrderSales(CardCode='$CardCode', Branch='${getBPL_IDAssignedToInvoice()}', docEntry=$docEntry, docNum=$docNum, pedido_forca=$u_id_pedido_forca)"

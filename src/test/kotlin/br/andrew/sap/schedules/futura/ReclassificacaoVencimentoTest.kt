@@ -22,7 +22,7 @@ class ReclassificacaoVencimentoTest {
 
     private val adiantamentos = mock<DownPaymentService>()
     private val schedule = ReclassificacaoEntregaVendaFuturaSchedule(
-        mock(), mock(), mock(), mock(), mock(), mock(), mock(), adiantamentos, mock(), mock(),
+        mock(), mock(), mock(), mock(), mock(), mock(), mock(), adiantamentos, mock(), mock(), mock(),
         listOf(2), "VF-ITEM", 79, "2.1.1.01"
     )
 

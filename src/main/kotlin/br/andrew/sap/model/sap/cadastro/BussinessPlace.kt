@@ -1,5 +1,4 @@
 package br.andrew.sap.model.sap.cadastro
-import br.andrew.sap.model.sap.partner.CpfCnpj
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
 import tools.jackson.databind.PropertyNamingStrategies
@@ -28,8 +27,4 @@ class BussinessPlace {
     var FederalTaxID : String? = null
     /** tYES quando a filial esta desativada no SAP. */
     var Disabled: String? = null
-
-    fun cnpjSemMascara() : String {
-        return CpfCnpj(FederalTaxID ?: throw Exception("Erro, filial $BPLName sem cnpj")).value
-    }
 }

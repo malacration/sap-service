@@ -15,10 +15,17 @@ import org.springframework.core.io.ClassPathResource
  *
  * So comentario de LINHA (dois hifens) e removido. Comentario de BLOCO (barra-asterisco)
  * sobreviveria a limpeza e cairia na recusa do validador: nao use nos .sql desta pasta.
+ *
+ * `{{nome:alias}}` traz `odbc/trecho/nome.sql` para dentro da consulta, com `{j}` trocado pelo alias.
  */
 object SqlResource {
+    private val TRECHO = Regex("""\{\{([a-z-]+):(\w+)}}""")
 
-    fun carregar(caminho: String): String {
+    fun carregar(caminho: String): String = TRECHO.replace(limpar(caminho)) { m ->
+        limpar("odbc/trecho/${m.groupValues[1]}.sql").replace("{j}", m.groupValues[2])
+    }
+
+    private fun limpar(caminho: String): String {
         val bruto = ClassPathResource(caminho).inputStream.bufferedReader().use { it.readText() }
         return bruto.lineSequence()
             .map { linha -> linha.substringBefore("--").trimEnd() }

@@ -11,7 +11,8 @@ import br.andrew.sap.services.bank.IncomingPaymentService
 import br.andrew.sap.services.bank.PaymentTermsTypesService
 import br.andrew.sap.services.batch.BatchService
 import br.andrew.sap.services.cadastro.BusinessPartnersService
-import br.andrew.sap.services.documents.AccountsReceivableService
+import br.andrew.sap.services.comercial.operacao.AndamentoOperacao
+import br.andrew.sap.services.comercial.operacao.OperacaoNaoGravadaException
 import br.andrew.sap.services.documents.CreditNotesService
 import br.andrew.sap.services.documents.DownPaymentService
 import br.andrew.sap.services.documents.OrdersService
@@ -74,13 +75,12 @@ class DownPaymentServiceCondicaoFormaTest {
     private val bankPlus = mock(BankPlusService::class.java)
     private val service = novoService("FORMA-CONFIG")
 
-    private fun novoService(formaConfig: String) = spy(DownPaymentService(
+    private fun novoService(formaConfig: String, boletoAutomatico: Boolean = false) = spy(DownPaymentService(
         mock(SapEnvrioment::class.java),
         sql,
         orderService,
         mock(PaymentTermsTypesService::class.java),
         bankPlus,
-        mock(AccountsReceivableService::class.java),
         mock(IncomingPaymentService::class.java),
         mock(CreditNotesService::class.java),
         mock(BatchService::class.java),
@@ -91,7 +91,8 @@ class DownPaymentServiceCondicaoFormaTest {
         66,
         formaConfig,
         mock(RestTemplate::class.java),
-        mock(AuthService::class.java)
+        mock(AuthService::class.java),
+        boletoAutomatico = boletoAutomatico,
     ))
 
     private val contrato = Contrato(99, "C0001", mutableListOf(Item("A", "A", 10.0, 1.0, 10.0, 0.0, 1.0, "UN")), 1, "Cliente", 2)
@@ -138,49 +139,82 @@ class DownPaymentServiceCondicaoFormaTest {
 
     @Test
     fun `perda da trava apos criar adiantamento impede emissao bancaria`() {
+        val service = novoService("FORMA-CONFIG", boletoAutomatico = true)
         val odata = OData(linkedMapOf("value" to OData().mapper.writeValueAsString(pedido(13, null))))
         whenever(orderService.getById(99)).doReturn(odata)
         val salvo = Document("C0001", "2027-01-16", listOf(), "2").also { it.docEntry = 9 }
         doReturn(salvo).whenever(service).adiantamentosVendaFuturaSave(eq(contrato), any(), any())
         var checagens = 0
 
-        assertThrows<IllegalStateException> {
-            service.createAdiantamentoBycontrato(contrato, 0, BigDecimal("100"), LocalDate.of(2027, 1, 16)) {
+        val erro = assertThrows<IllegalStateException> {
+            service.createAdiantamentoBycontrato(contrato, BigDecimal("100"), LocalDate.of(2027, 1, 16)) {
                 if (++checagens == 2) throw IllegalStateException("trava perdida")
             }
         }
+        assertTrue("DocEntry 9" in erro.message!!, erro.message)
         verify(bankPlus, never()).geraBoletos(any(), any(), any(), any(), any())
     }
 
     @Test
     fun `falha do BankPlus depois de criar o adiantamento volta como aviso`() {
+        val service = novoService("FORMA-CONFIG", boletoAutomatico = true)
         val odata = OData(linkedMapOf("value" to OData().mapper.writeValueAsString(pedido(13, null))))
         whenever(orderService.getById(99)).doReturn(odata)
         val salvo = Document("C0001", "2027-01-16", listOf(), "2").also { it.docEntry = 9; it.docNum = "90" }
         doReturn(salvo).whenever(service).adiantamentosVendaFuturaSave(eq(contrato), any(), any())
         whenever(bankPlus.geraBoletos(any(), any(), any(), any(), any())).thenThrow(RuntimeException("data invalida"))
 
-        val avisos = service.createAdiantamentoBycontrato(contrato, 0, BigDecimal("100"), LocalDate.of(2027, 1, 16)) { }
+        val avisos = service.createAdiantamentoBycontrato(contrato, BigDecimal("100"), LocalDate.of(2027, 1, 16)) { }
 
         assertEquals(1, avisos.size)
         assertTrue(avisos.single().contains("Nº 90") && avisos.single().contains("data invalida"), avisos.single())
     }
 
     @Test
+    fun `vencimento pela condicao tem um dia a mais que o prazo, contado da data pedida`() {
+        contrato.U_condicaoPagamento = 21
+        assertEquals(listOf(LocalDate.of(2027, 1, 17)),
+            service.vencimentosPelaCondicao(contrato, BigDecimal("100"), LocalDate.of(2027, 1, 16)).map { it.dueDate })
+    }
+
+    @Test
     fun `parcela seguinte que falha leva junto o aviso do boleto que faltou na anterior`() {
+        val service = novoService("FORMA-CONFIG", boletoAutomatico = true)
         val odata = OData(linkedMapOf("value" to OData().mapper.writeValueAsString(pedido(13, null))))
         whenever(orderService.getById(99)).doReturn(odata)
         val salvo = Document("C0001", "2027-01-16", listOf(), "2").also { it.docEntry = 9; it.docNum = "90" }
         doReturn(salvo).doThrow(RuntimeException("SL fora")).whenever(service).adiantamentosVendaFuturaSave(eq(contrato), any(), any())
         whenever(bankPlus.geraBoletos(any(), any(), any(), any(), any())).thenThrow(RuntimeException("data invalida"))
         doReturn(listOf(PaymentDueDates(BigDecimal("50"), LocalDate.of(2027, 1, 16)), PaymentDueDates(BigDecimal("50"), LocalDate.of(2027, 2, 16))))
-            .whenever(service).parcelasEmissao(any(), any(), any(), anyOrNull(), any())
+            .whenever(service).parcelasEmissao(any(), any(), anyOrNull(), anyOrNull())
 
         val e = assertThrows<RuntimeException> {
-            service.createAdiantamentoBycontrato(contrato, 0, BigDecimal("100"), null) { }
+            service.createAdiantamentoBycontrato(contrato, BigDecimal("100"), null) { }
         }
         assertEquals("SL fora", e.message)
         assertTrue(e.suppressed.single().message!!.contains("DocEntry 9"), e.suppressed.single().message)
+    }
+
+    @Test
+    fun `sem boleto automatico confere a trava antes de cada parcela e preserva o adiantamento salvo`() {
+        whenever(orderService.getById(99)).doReturn(odata(OData().mapper.writeValueAsString(pedido(13, null))))
+        val salvo = Document("C0001", "2027-01-16", listOf(), "2").also { it.docEntry = 9 }
+        doReturn(salvo).whenever(service).adiantamentosVendaFuturaSave(eq(contrato), any(), any())
+        val seguinte = PaymentDueDates(parcela.value, parcela.dueDate.plusMonths(1))
+        val criados = mutableListOf<Int?>()
+        var checagens = 0
+
+        val erro = assertThrows<IllegalStateException> {
+            service.createAdiantamentosParcelas(contrato, listOf(parcela, seguinte),
+                aoCriar = { criados += it.docEntry },
+                verificar = { if (++checagens == 2) throw IllegalStateException("trava perdida") },
+                aoFalharBoleto = { org.junit.jupiter.api.Assertions.fail<Unit>("Não houve tentativa de registrar boleto") })
+        }
+
+        assertEquals("trava perdida", erro.message)
+        assertEquals(listOf<Int?>(9), criados)
+        verify(service).adiantamentosVendaFuturaSave(eq(contrato), eq(parcela), any())
+        org.mockito.kotlin.verifyNoInteractions(bankPlus)
     }
 
     @Test
@@ -282,8 +316,7 @@ class DownPaymentServiceCondicaoFormaTest {
     @Test
     fun `GET do pedido falha e forma configurada none - forma nula`() {
         contrato.U_condicaoPagamento = 21
-        //5xx / I-O no RestTemplate
-        whenever(orderService.getById(99)).thenThrow(ResourceAccessException("SAP fora do ar"))
+        whenever(orderService.getById(99)).thenThrow(HttpServerErrorException(HttpStatus.INTERNAL_SERVER_ERROR))
 
         val adiantamento = assertDoesNotThrow { novoService("none").adiantamentosVendaFuturaWithoutSave(contrato, parcela) }
 
@@ -292,14 +325,35 @@ class DownPaymentServiceCondicaoFormaTest {
     }
 
     @Test
-    fun `GET do pedido com 5xx - usa condicao do contrato e forma configurada`() {
+    fun `GET do pedido com erro 500 - usa condicao do contrato e forma configurada`() {
         contrato.U_condicaoPagamento = 21
-        whenever(orderService.getById(99)).thenThrow(HttpServerErrorException(HttpStatus.BAD_GATEWAY))
+        whenever(orderService.getById(99)).thenThrow(HttpServerErrorException(HttpStatus.INTERNAL_SERVER_ERROR))
 
         val adiantamento = assertDoesNotThrow { service.adiantamentosVendaFuturaWithoutSave(contrato, parcela) }
 
         assertEquals(21, adiantamento.paymentGroupCode)
         assertEquals("FORMA-CONFIG", adiantamento.paymentMethod)
+    }
+
+    /** O pedido pode ter outra condicao e outra forma: sem resposta nao se emite com as do contrato. */
+    @Test
+    fun `GET do pedido sem resposta do SAP - para sem emitir, e nao conta como resultado incerto`() {
+        listOf(ResourceAccessException("Read timed out", java.net.SocketTimeoutException("Read timed out")),
+            ResourceAccessException("recusada", java.net.ConnectException("Connection refused")),
+            HttpServerErrorException(HttpStatus.BAD_GATEWAY), HttpServerErrorException(HttpStatus.SERVICE_UNAVAILABLE),
+            HttpServerErrorException(HttpStatus.GATEWAY_TIMEOUT),
+            RestClientException("corpo parou no meio", java.net.SocketTimeoutException("Read timed out"))).forEach { falha ->
+            org.mockito.kotlin.reset(orderService)
+            whenever(orderService.getById(99)).thenThrow(falha)
+            contrato.U_condicaoPagamento = 21
+            val erros = listOf(
+                assertThrows<OperacaoNaoGravadaException> { service.adiantamentosVendaFuturaSave(contrato, parcela) },
+                contrato.let { it.U_condicaoPagamento = null
+                    assertThrows<OperacaoNaoGravadaException> { service.vencimentosPelaCondicao(it, BigDecimal.TEN, LocalDate.of(2027, 1, 16)) } })
+            // a troca trataria o tempo esgotado como gravacao incerta, mas nada foi enviado
+            erros.forEach { assertFalse(AndamentoOperacao.respostaPerdida(it), "$falha") }
+        }
+        verify(service, never()).save(any())
     }
 
     @Test
@@ -353,7 +407,7 @@ class DownPaymentServiceCondicaoFormaTest {
         val serviceReal = DownPaymentService(
             env, sql, ordersReal,
             mock(PaymentTermsTypesService::class.java), mock(BankPlusService::class.java),
-            mock(AccountsReceivableService::class.java), mock(IncomingPaymentService::class.java),
+            mock(IncomingPaymentService::class.java),
             mock(CreditNotesService::class.java), mock(BatchService::class.java),
             mock(JournalEntriesService::class.java), mock(DynamicPixQrCodeService::class.java),
             mock(BusinessPartnersService::class.java),
@@ -377,5 +431,62 @@ class DownPaymentServiceCondicaoFormaTest {
         assertEquals("BB-RC-BOL-1199", adiantamento.paymentMethod)
         verify(orderService, never()).getById(any<Int>())
         verify(orderService, never()).getById(any<String>())
+    }
+
+    private fun odata(json: String) = OData(linkedMapOf("value" to json))
+
+    private fun emitirDuas(aoEncontrar: MutableList<Int?>, criados: MutableList<Int?>, service: DownPaymentService = this.service) {
+        whenever(orderService.getById(99)).doReturn(OData(linkedMapOf("value" to OData().mapper.writeValueAsString(pedido(13, null)))))
+        service.createAdiantamentosParcelas(contrato, listOf(parcela, PaymentDueDates(BigDecimal("50.00"), LocalDate.of(2027, 2, 16))),
+            { criados += it.docEntry }, {}, operacao = "equalizar:713:abc", aoEncontrar = { aoEncontrar += it.docEntry })
+    }
+
+    @Test
+    fun `parcela ja gravada pela mesma operacao nao e emitida nem ganha outro boleto`() {
+        val service = novoService("FORMA-CONFIG", boletoAutomatico = true)
+        doReturn(odata("""[{"DocEntry":9,"DocNum":"90","CardCode":"C0001","DocDueDate":"2027-01-16","DocumentLines":[],"BPL_IDAssignedToInvoice":"2"}]"""), odata("[]")).whenever(service).get(any<br.andrew.sap.infrastructure.odata.Filter>())
+        doReturn(odata("""{"DocEntry":10,"DocNum":"91","CardCode":"C0001","DocDueDate":"2027-01-16","DocumentLines":[],"BPL_IDAssignedToInvoice":"2"}""")).whenever(service).save(any())
+        val achados = mutableListOf<Int?>(); val criados = mutableListOf<Int?>()
+        emitirDuas(achados, criados, service)
+        assertEquals(listOf<Int?>(9), achados)
+        assertEquals(listOf<Int?>(10), criados)
+        val enviado = org.mockito.kotlin.argumentCaptor<br.andrew.sap.model.sap.documents.DownPayment>()
+        verify(service).save(enviado.capture())
+        assertEquals("equalizar:713:abc|2", enviado.firstValue.U_operacao_portal)
+        assertTrue("\"U_operacao_portal\":\"equalizar:713:abc|2\"" in OData().mapper.writeValueAsString(enviado.firstValue))
+        verify(bankPlus, org.mockito.kotlin.times(1)).geraBoletos(any(), any(), any(), any(), any())
+    }
+
+    /** A parcela pode ter entrado: a falta de conexao na busca dela nao pode virar "nada gravado". */
+    @Test
+    fun `resposta perdida e busca sem conexao continuam incertas`() {
+        val perdida = ResourceAccessException("timeout", java.net.SocketTimeoutException("Read timed out"))
+        doReturn(odata("[]")).doThrow(org.springframework.web.client.ResourceAccessException("I/O error", java.net.ConnectException("Connection refused"))).whenever(service).get(any<br.andrew.sap.infrastructure.odata.Filter>())
+        org.mockito.kotlin.doThrow(perdida).whenever(service).save(any())
+        val andamento = AndamentoOperacao()
+        val erro = assertThrows<Exception> { andamento.gravar { emitirDuas(mutableListOf(), mutableListOf()) } }
+        assertSame(perdida, erro)
+        assertEquals("RESULTADO_INCERTO", (andamento.falha(erro, "") as br.andrew.sap.services.comercial.operacao.ErroComCodigo).codigo)
+    }
+
+    @Test
+    fun `parcela que nem saiu e nada gravado`() {
+        doReturn(odata("[]")).whenever(service).get(any<br.andrew.sap.infrastructure.odata.Filter>())
+        org.mockito.kotlin.doThrow(org.springframework.web.client.ResourceAccessException("I/O error", java.net.ConnectException("Connection refused"))).whenever(service).save(any())
+        val andamento = AndamentoOperacao()
+        val erro = assertThrows<Exception> { andamento.gravar { emitirDuas(mutableListOf(), mutableListOf()) } }
+        assertTrue(andamento.falha(erro, "") is br.andrew.sap.services.abstracts.SapIndisponivelException)
+    }
+
+    @Test
+    fun `resposta perdida do SAP acha o adiantamento gravado pela marca`() {
+        doReturn(odata("[]"), odata("""[{"DocEntry":9,"DocNum":"90","CardCode":"C0001","DocDueDate":"2027-01-16","DocumentLines":[],"BPL_IDAssignedToInvoice":"2"}]"""), odata("""[{"DocEntry":10,"DocNum":"91","CardCode":"C0001","DocDueDate":"2027-01-16","DocumentLines":[],"BPL_IDAssignedToInvoice":"2"}]"""))
+            .whenever(service).get(any<br.andrew.sap.infrastructure.odata.Filter>())
+        org.mockito.kotlin.doThrow(org.springframework.web.client.ResourceAccessException("timeout")).whenever(service).save(any())
+        val achados = mutableListOf<Int?>(); val criados = mutableListOf<Int?>()
+        emitirDuas(achados, criados)
+        assertEquals(listOf<Int?>(9), criados)
+        assertEquals(listOf<Int?>(10), achados)
+        verify(service, org.mockito.kotlin.times(1)).save(any())
     }
 }

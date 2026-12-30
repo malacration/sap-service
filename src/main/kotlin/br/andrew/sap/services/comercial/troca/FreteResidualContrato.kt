@@ -60,17 +60,4 @@ object FreteResidualContrato {
             quantidadeFaturada,
         )
     }
-
-    /** Quantidade liquida ja entregue por item (notas de entrega menos devolucoes). */
-    fun entreguePorItem(entregasFaturadas: List<Document>): Map<String, BigDecimal> =
-        entregasValidas(entregasFaturadas)
-            .flatMap { doc ->
-                doc.DocumentLines.mapNotNull { linha ->
-                    val item = linha.ItemCode ?: return@mapNotNull null
-                    val qtd = BigDecimal(linha.Quantity.replace(',', '.').ifBlank { "0" })
-                    item to qtd.multiply(BigDecimal(doc.sinalNoContrato()))
-                }
-            }
-            .groupBy({ it.first }, { it.second })
-            .mapValues { (_, qs) -> qs.fold(BigDecimal.ZERO, BigDecimal::add) }
 }

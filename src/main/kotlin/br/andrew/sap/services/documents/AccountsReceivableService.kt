@@ -18,6 +18,7 @@ import br.andrew.sap.services.batch.BatchMethod
 import br.andrew.sap.services.batch.BatchService
 import br.andrew.sap.services.fiscal.BankPlusService
 import br.andrew.sap.services.journal.JournalEntriesService
+import br.andrew.sap.services.uzzipay.detalheFalhaPix
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
@@ -31,11 +32,15 @@ class AccountsReceivableService(
 ) {
     private val logger: Logger = LoggerFactory.getLogger(AccountsReceivableService::class.java)
 
-    fun baixaPixBy(document: Document, installment: Installment, transaction: Transaction, conta: ContaUzziPayPix): Transaction {
+    fun baixaPixBy(document: Document, installment: Installment, transaction: Transaction, conta: ContaUzziPayPix,
+                   observacao: String? = null): Transaction {
         if(!transaction.paid) {
             throw Exception("O Pagamento não foi realizado ainda")
         }
         val payment = Payment(transaction, conta).also {
+            it.U_pix_reference = installment.U_pix_reference ?: transaction.txId
+            it.remarks = listOfNotNull(MARCA_BOLETO.takeIf { document is DownPayment && (document.U_venda_futura ?: 0) > 0 }, observacao)
+                .joinToString(" ").take(254).ifEmpty { null }
             it.cardCode = document.CardCode
             it.setBPID(document.getBPL_IDAssignedToInvoice())
             it.paymentInvoices = listOf(
@@ -64,7 +69,12 @@ class AccountsReceivableService(
         } catch (e: Exception) {
             throw traduzirErroBaixaPix(e, installment, transaction)
         }
-        cancelBoletos(document, installment)
+        try {
+            cancelBoletos(document, installment)
+        } catch (e: Exception) {
+            logger.warn("Não foi possível cancelar o boleto da nota {}, parcela {} após a baixa PIX: {}",
+                document.docEntry, installment.InstallmentId, detalheFalhaPix(e))
+        }
         return transaction
     }
 
@@ -119,5 +129,10 @@ class AccountsReceivableService(
         boletos
             ?.filter { installment.getBy(it) }
             ?.forEach { bankPlusService.cancelarBoleto(it) }
+    }
+
+    companion object {
+        /** Gravada junto com o recebimento: o BoletoAposPixSchedule só cuida dos boletos de recebimentos com ela. */
+        const val MARCA_BOLETO = "[PIX-BOLETO] Boleto da parcela em acompanhamento."
     }
 }

@@ -16,8 +16,8 @@ class RequestQrCodeTests {
 
     val player = Payer(
         "123545546",
-        "Andrew",
-        "windson@gmail.com",
+        "Cliente Teste",
+        "exemplo@example.com",
         "Rua dos Bobos",
         "São Paulo",
         "SP",

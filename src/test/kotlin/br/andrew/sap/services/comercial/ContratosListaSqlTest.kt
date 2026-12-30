@@ -1,50 +1,32 @@
 package br.andrew.sap.services.comercial
 
+import br.andrew.sap.services.odbc.SqlResource
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
 
-/**
- * A tela abre o contrato a partir da LINHA da listagem, nao do GET /{id}. Coluna que o contrato
- * precisa e nao esta aqui chega nula: foi assim que U_condicaoPagamento faltando fazia todo
- * contrato parecer legado e pedir sanitizacao a cada troca.
- *
- * O nome da condicao vem por LEFT JOIN: contrato sem condicao (legado) ou a vista (-1, que pode
- * nao ter linha no OCTG) nao pode sumir da listagem.
- */
+/** Quem ve o que, valores, filtros e paginas sao testados rodando o SQL: src/test/python/test_contratos_lista_sql.py. */
 class ContratosListaSqlTest {
-
-    private val sql = Files.readString(Path.of("src/main/resources/views/contrato-vf/contratos-vendafutura.sql"))
+    private val visiveis = SqlResource.carregar("odbc/trecho/contratos-visiveis.sql").replace("{j}", "c")
 
     @Test
-    fun `traz a condicao de pagamento do contrato e o nome dela`() {
-        assertTrue(sql.contains("\"@AR_CONTRATO_FUTURO\".\"U_condicaoPagamento\","))
-        assertTrue(sql.contains("\"OCTG\".\"PymntGroup\" as \"CondicaoPagamentoNome\""))
-        assertTrue(sql.contains("LEFT JOIN \"OCTG\""))
+    fun `toda consulta da lista parte da mesma regra de acesso`() {
+        assertTrue("(:todos = 1 OR c.\"U_vendedor\" = :vendedor OR c.\"U_filial\" IN (:filiais))" in visiveis)
+        listOf("contratos-lista", "contratos-lista-ids", "contratos-lista-vendedores").forEach {
+            val sql = SqlResource.carregar("odbc/$it.sql")
+            assertTrue(visiveis in sql, it)
+            assertFalse("{{" in sql || "--" in sql || "/*" in sql, it)
+        }
     }
 
+    /** A view e global no SAP e a API em producao ainda chama a v1. */
     @Test
-    fun `colunas novas tambem no group by`() {
-        val groupBy = sql.substringAfter("group by")
-        assertTrue(groupBy.contains("\"@AR_CONTRATO_FUTURO\".\"U_condicaoPagamento\""))
-        assertTrue(groupBy.contains("\"OCTG\".\"PymntGroup\""))
-    }
-
-    @Test
-    fun `sem comentario SQL`() {
-        assertFalse(sql.contains("--"))
-        assertFalse(sql.contains("/*"))
-    }
-
-    @Test
-    fun `busca por ID nao fica presa ao status selecionado`() {
-        assertTrue(sql.contains("\"U_status\" = :status OR \"@AR_CONTRATO_FUTURO\".\"U_status\" < :statusIsFilter"))
-    }
-
-    @Test
-    fun `ordem estavel entre paginas - data desc e depois DocEntry desc`() {
-        assertTrue(sql.contains("ORDER BY \"@AR_CONTRATO_FUTURO\".\"U_dataCriacao\" DESC, \"@AR_CONTRATO_FUTURO\".\"DocEntry\" DESC"))
+    fun `v1 continua com os parametros da API antiga`() {
+        val v1 = Files.readString(Path.of("src/main/resources/views/contrato-vf/contratos-vendafutura.sql"))
+        assertEquals(setOf(":vendedor", ":superVendedor", ":idContrato", ":idContratoIsFilter", ":filial", ":filialIsFilter",
+            ":cliente", ":clienteIsFilter", ":status"), Regex(":\\w+").findAll(v1).map { it.value }.toSet())
     }
 }

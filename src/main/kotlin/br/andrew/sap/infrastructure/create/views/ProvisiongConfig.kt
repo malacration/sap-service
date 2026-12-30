@@ -27,13 +27,17 @@ class ProvisioningConfiguration(val queryService: QuerysServices) {
         val resolver = PathMatchingResourcePatternResolver()
         val resources = resolver.getResources("classpath:/views/**/*.sql") // Ajuste o caminho conforme necessário
 
+        val recusadas = mutableListOf<String>()
         resources.forEach { resource ->
             logger.info("Atualizando view {${resource.filename}}")
             val inputStream = resource.inputStream
             val content = BufferedReader(InputStreamReader(inputStream)).use { it.readText() }
-            if(resource.filename != null)
-                queryService.replace(Query(resource.filename!!, resource.filename!!, content))
+            if(resource.filename != null && !queryService.replace(Query(resource.filename!!, resource.filename!!, content)))
+                recusadas += resource.filename!!
         }
+        // uma linha so no fim: o erro de cada view some no meio do log do boot e a tela so falha no uso (404)
+        if (recusadas.isNotEmpty())
+            logger.error("VIEWS NAO GRAVADAS NO SAP ({} de {}): {}", recusadas.size, resources.size, recusadas.joinToString())
         return "true"
     }
 }

@@ -45,12 +45,12 @@ class VinculoAdiantamentoServiceTest {
     private val batch = mock<BatchService>()
     private val sql = mock<SqlQueriesService>()
     private val factory = VinculoAdiantamentoBatchFactory(downPayments, creditNotes, logs)
-    private val trava = TravaContratoVendaFutura(mock<ObjectProvider<StringRedisTemplate>>())
+    private val trava = TravaContratoVendaFutura(mock<ObjectProvider<StringRedisTemplate>>(), true)
     private val solicitante = Solicitante("7", "Financeiro")
     private val pixBanco = mock<PixPaymentVerificationService>()
 
     private fun service(fallback: Boolean = true) = VinculoAdiantamentoService(contratos, classificacao, candidatos, boletos,
-        downPayments, creditNotes, factory, logs, batch, sql, trava, ConferenciaPixAdiantamento(pixBanco), "CONTA", BigDecimal("0.10"),
+        downPayments, creditNotes, factory, logs, batch, sql, trava, ConferenciaPixAdiantamento(pixBanco), BigDecimal("0.10"),
         BigDecimal("1.00"), fallback)
 
     private fun contrato(status: Status = Status.aberto) {
@@ -62,8 +62,8 @@ class VinculoAdiantamentoServiceTest {
     private fun snapshot(entry: Int, total: String, contrato: Int? = null, pago: String = total, aberto: Boolean = false,
                          transId: Int? = 50, lancamento: Boolean = true) =
         SnapshotCandidatoVinculo(entry, entry * 10, "2026-12-0$entry", "C1", 1, BigDecimal(total), BigDecimal(pago), BigDecimal(pago),
-            false, aberto, "CONTA", contrato, false, BigDecimal.ZERO, 1, if (BigDecimal(pago) >= BigDecimal(total)) 0 else 1, 0,
-            BigDecimal(pago), 0, 0, false, transId, lancamento)
+            false, aberto, "1.1.2.001.00001", contrato, false, BigDecimal.ZERO, 1, if (BigDecimal(pago) >= BigDecimal(total)) 0 else 1, 0,
+            BigDecimal(pago), 0, 0, false, transId, lancamento, "1.1.2.001.00001")
 
     private fun odpi(entry: Int, total: String, tipo: String? = "dptInvoice", pix: String = "", contrato: Int? = null) =
         whenever(downPayments.getById(entry)).thenReturn(odpiOData(entry, total, tipo, pix, contrato))
@@ -106,6 +106,24 @@ class VinculoAdiantamentoServiceTest {
         assertFalse(porEntry[8]!!.elegivel)
         assertTrue(porEntry[8]!!.motivos.single().contains("Solicite ao financeiro o cancelamento"))
         verify(downPayments, never()).getById(8)
+    }
+
+    @Test
+    fun `so o adiantamento pago, nao devolvido e nao usado em nota orienta a reaproveitar o pagamento`() {
+        contrato()
+        whenever(classificacao.classificar(1)).thenReturn(listOf())
+        whenever(candidatos.consultar(1)).thenReturn(listOf(snapshot(7, "1500.00"), snapshot(8, "1500.00", pago = "0"),
+            snapshot(9, "400.00").copy(devolvido = true), snapshot(10, "400.00", pago = "399.00"),
+            snapshot(11, "1500.00").copy(apropriado = BigDecimal("1500.00"))))
+
+        val motivos = service().previa(1, emptyList()).candidatos.associate { c -> c.docEntry to c.motivos.single { "que o necessário" in it } }
+
+        assertEquals("O valor (R$ 1.500,00) é R$ 500,00 maior que o necessário. Solicite ao financeiro o cancelamento desse " +
+            "adiantamento para reaproveitar o pagamento neste contrato.", motivos[7])
+        assertEquals("O valor (R$ 1.500,00) é R$ 500,00 maior que o necessário.", motivos[8])
+        assertEquals("O valor (R$ 400,00) é R$ 600,00 menor que o necessário.", motivos[9])
+        assertEquals("O valor (R$ 400,00) é R$ 600,00 menor que o necessário.", motivos[10])
+        assertEquals("O valor (R$ 1.500,00) é R$ 500,00 maior que o necessário.", motivos[11])
     }
 
     @Test
@@ -164,7 +182,7 @@ class VinculoAdiantamentoServiceTest {
         val e = assertThrows<IllegalStateException> {
             service().executar(1, PedidoVinculoAdiantamento(7, listOf(3), BigDecimal("999.00")), solicitante)
         }
-        assertTrue(e.message!!.contains("atualize a previa"))
+        assertTrue(e.message!!.contains("atualize a prévia"))
         verify(batch, never()).run(any<BatchList>())
     }
 
@@ -180,7 +198,7 @@ class VinculoAdiantamentoServiceTest {
     }
 
     @Test
-    fun `antigo com boleto ativo, banco fora do ar ou pix valido nao pode ser substituido`() {
+    fun `antigo com boleto ativo, ou banco fora do ar nao pode ser substituido, com pix valido pode`() {
         cenarioSubstituicao()
         whenever(boletos.consultar(3, 1)).thenReturn(listOf(StatusBoletoAdiantamento("123", "Confirmado")))
         val ativo = service().previa(1, listOf(3))
@@ -194,7 +212,8 @@ class VinculoAdiantamentoServiceTest {
         doReturn(emptyList<StatusBoletoAdiantamento>()).whenever(boletos).consultar(3, 1)
         odpi(3, "1000.00", contrato = 1, pix = ",\"U_pix_reference\":\"abc\",\"U_pix_consultar_ate\":\"2999-01-01T00:00:00-03:00\"")
         val pix = service().previa(1, listOf(3))
-        assertTrue(pix.adiantamentos.single().motivos.any { it.contains("PIX ainda valido") })
+        val comPix = pix.adiantamentos.single()
+        assertTrue(comPix.substituivel && comPix.aviso!!.startsWith("O PIX do adiantamento Nº"), comPix.toString())
     }
 
     @Test
@@ -221,10 +240,19 @@ class VinculoAdiantamentoServiceTest {
     }
 
     @Test
+    fun `adiantamento em outra conta e recusado com as duas contas na mensagem`() {
+        contrato()
+        whenever(classificacao.classificar(1)).thenReturn(emptyList())
+        whenever(candidatos.consultar(1)).thenReturn(listOf(snapshot(7, "1000.00").copy(contaControle = "1.1.2.004.00001")))
+        assertEquals(listOf("Lançado na conta 1.1.2.004.00001, e a conta do cliente é 1.1.2.001.00001. Procure o financeiro."),
+            service().previa(1, emptyList()).candidatos.single().motivos)
+    }
+
+    @Test
     fun `tolerancia acima do spread maximo e recusada no boot`() {
         assertThrows<IllegalArgumentException> {
             VinculoAdiantamentoService(contratos, classificacao, candidatos, boletos, downPayments, creditNotes, factory, logs,
-                batch, sql, trava, ConferenciaPixAdiantamento(pixBanco), "CONTA", BigDecimal("1.50"), BigDecimal("1.00"), true)
+                batch, sql, trava, ConferenciaPixAdiantamento(pixBanco), BigDecimal("1.50"), BigDecimal("1.00"), true)
         }
     }
 

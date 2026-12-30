@@ -1,5 +1,5 @@
 WITH "Origens" AS (
-    SELECT j."TransId", j."TransCode", j."RefDate" AS "DataLancamento", i."DocEntry", i."DocNum", i."U_venda_futura" AS "Contrato",
+    SELECT j."TransId", {{codigo-reclassificacao:j}} AS "TransCode", j."RefDate" AS "DataLancamento", i."DocEntry", i."DocNum", i."U_venda_futura" AS "Contrato",
            i."BPLId", i."CardCode", i."CardName", i."DocTotal", i."CANCELED"
     FROM "OJDT" j
     JOIN "OINV" i ON TO_NVARCHAR(i."DocNum") = j."Ref1"

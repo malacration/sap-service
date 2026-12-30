@@ -4,9 +4,9 @@ import br.andrew.sap.infrastructure.configurations.uzzipay.UzziPayEnvrioment
 import br.andrew.sap.model.uzzipay.DataRetonroPixQrCode
 import br.andrew.sap.model.uzzipay.RequestPixDueDate
 import br.andrew.sap.model.uzzipay.RequestPixImmediate
+import org.springframework.http.HttpStatusCode
 import org.springframework.http.RequestEntity
 import org.springframework.stereotype.Service
-import org.springframework.web.client.RestClientException
 import org.springframework.web.client.RestTemplate
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
@@ -26,33 +26,33 @@ class DynamicPixQrCodeService(val restTemplate: RestTemplate,
     fun genereateFor(requestQrCode: RequestPixDueDate): DataRetonroPixQrCode {
         val conta = requestQrCode.getContaSelecioanda(envrioment.contas)
         val toSign = "post:${path()}?${requestQrCode.externalIdentifier},${requestQrCode.getAmount()}"
-        val request = RequestEntity
-            .post(url()+"/due-date")
-            .header("Authorization","Bearer ${authService.getToken()}")
-            .header("Transaction-hash",getHash(conta.privateKey,toSign))
-            .body(requestQrCode)
-        try {
-            return restTemplate.exchange(request, DataRetonroPixQrCode::class.java).body
-                ?: throw Exception("Nao retornou qr code")
-        } catch (ex: RestClientException) {
-            throw Exception("Falha de comunicação com a uzzipay", ex)
-        }
+        val token = tokenParaGerarPix()
+        val hash = getHash(conta.privateKey, toSign)
+        return UzziPayClient.exchange(restTemplate, DataRetonroPixQrCode::class.java) {
+            RequestEntity.post(url()+"/due-date")
+                .header("Authorization", "Bearer $token")
+                .header("Transaction-hash", hash)
+                .body(requestQrCode)
+        } ?: throw Exception("Nao retornou qr code")
     }
 
     fun genereateFor(requestQrCode: RequestPixImmediate): DataRetonroPixQrCode {
         val conta = requestQrCode.getContaSelecioanda(envrioment.contas)
         val toSign = "post:${path()}?${requestQrCode.externalIdentifier},${requestQrCode.getAmount()}"
-        val request = RequestEntity
-            .post(url()+"/immediate")
-            .header("Authorization","Bearer ${authService.getToken()}")
-            .header("Transaction-hash",getHash(conta.privateKey,toSign))
-            .body(requestQrCode)
-        try {
-            return restTemplate.exchange(request, DataRetonroPixQrCode::class.java).body
-                ?: throw Exception("Nao retornou qr code")
-        } catch (ex: RestClientException) {
-            throw Exception("Falha de comunicação com a uzzipay", ex)
-        }
+        val token = tokenParaGerarPix()
+        val hash = getHash(conta.privateKey, toSign)
+        return UzziPayClient.exchange(restTemplate, DataRetonroPixQrCode::class.java) {
+            RequestEntity.post(url()+"/immediate")
+                .header("Authorization", "Bearer $token")
+                .header("Transaction-hash", hash)
+                .body(requestQrCode)
+        } ?: throw Exception("Nao retornou qr code")
+    }
+
+    private fun tokenParaGerarPix(): String = try {
+        authService.getToken()
+    } catch (e: UzziPayTokenException) {
+        throw UzziPayPixTokenException(e.status)
     }
 
     private fun getHash(privateKey : String, toSign  : String): String {
@@ -63,3 +63,8 @@ class DynamicPixQrCodeService(val restTemplate: RestTemplate,
         return sb.toString()
     }
 }
+
+class UzziPayPixTokenException(
+    val status: HttpStatusCode?,
+    val verificandoPixAnterior: Boolean = false,
+) : RuntimeException("Falha na autenticação da UzziPay para gerar PIX")

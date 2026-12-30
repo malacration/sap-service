@@ -11,7 +11,7 @@ import java.time.LocalDate
 class VencimentosOriginaisService(private val odbc: OdbcClient, private val env: SapEnvrioment) {
     private val sql by lazy {
         val schema = env.companyDB.replace("\"", "\"\"")
-        require(schema.isNotBlank()) { "CompanyDB do Service Layer nao configurado" }
+        require(schema.isNotBlank()) { "CompanyDB do Service Layer não configurado" }
         SqlResource.carregar("odbc/troca-vencimento-original.sql").replace("{{companyDb}}", "\"$schema\"")
     }
 
@@ -20,7 +20,7 @@ class VencimentosOriginaisService(private val odbc: OdbcClient, private val env:
 
     fun consultar(docEntries: List<Int>): Map<Int, DocumentoHana> = docEntries.associateWith { id ->
         val row = odbc.consultar(sql, mapOf("docEntry" to id), 2).rows.singleOrNull()
-            ?: throw IllegalStateException("Adiantamento $id nao encontrado no HANA")
+            ?: throw IllegalStateException("Adiantamento $id não encontrado no HANA")
         fun obrigatorio(nome: String) = row[nome]?.toString() ?: throw IllegalStateException("Coluna $nome ausente para ODPI $id")
         val schemaAtual = obrigatorio("currentSchema")
         check(schemaAtual.equals(env.companyDB, ignoreCase = true)) {

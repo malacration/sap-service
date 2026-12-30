@@ -34,12 +34,4 @@ class FreteResidualContratoTest {
         assertEquals(BigDecimal("7.2000"), s.porUnidade())
         assertEquals(BigDecimal("115.20"), s.freteDe(BigDecimal("16")))
     }
-
-    @Test
-    fun `entregue por item e liquido de devolucoes`() {
-        val entregue = FreteResidualContrato.entreguePorItem(listOf(
-            nota("A", 20.0, 0.0), nota("B", 5.0, 0.0), nota("A", 3.0, 0.0, DocumentTypes.oCreditNotes)))
-        assertEquals(0, BigDecimal("17").compareTo(entregue["A"]))
-        assertEquals(0, BigDecimal("5").compareTo(entregue["B"]))
-    }
 }

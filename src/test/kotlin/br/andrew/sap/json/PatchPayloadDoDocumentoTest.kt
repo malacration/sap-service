@@ -37,7 +37,7 @@ class PatchPayloadDoDocumentoTest {
                     j.TaxAmount = 15.25; j.TaxRate = 19.5
                 })
         }
-        return Document("CLI0003130", "2026-08-25T00:00:00Z", listOf(linha), "2").also {
+        return Document("CLI9000011", "2026-08-25T00:00:00Z", listOf(linha), "2").also {
             it.docEntry = 118927
             it.docNum = "65581"
             it.u_pedido_update = "0"

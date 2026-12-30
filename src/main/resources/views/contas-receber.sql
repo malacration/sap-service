@@ -24,6 +24,7 @@ WHERE
     C."LocManTran" = 'Y'
     AND LCM."ShortName" = :cardCode
     AND (LCM."TransCode" <> 'VFET' OR LCM."TransCode" IS NULL)
+    AND (LCM."TransCode" <> 'VFEC' OR LCM."TransCode" IS NULL OR LCM."Debit" = 0)
     AND LCM."InitRef3Ln" IS NOT NULL
     AND NOT EXISTS (
         SELECT 1

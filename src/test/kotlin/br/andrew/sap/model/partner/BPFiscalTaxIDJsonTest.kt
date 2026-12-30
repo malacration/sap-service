@@ -16,10 +16,10 @@ class BPFiscalTaxIDJsonTest {
 
     @Test
     fun `cliente novo manda so o documento, sem BPCode nulo`() {
-        val json = mapper.readTree(mapper.writeValueAsString(BPFiscalTaxID(CpfCnpj("03998928260"))))
+        val json = mapper.readTree(mapper.writeValueAsString(BPFiscalTaxID(CpfCnpj("12345678909"))))
 
         assertEquals(setOf("TaxId4"), json.propertyNames().toSet())
-        assertEquals("039.989.282-60", json.get("TaxId4").asText())
+        assertEquals("123.456.789-09", json.get("TaxId4").asText())
     }
 
     @Test
@@ -34,8 +34,8 @@ class BPFiscalTaxIDJsonTest {
         val fiscal = BPFiscalTaxID().also { it.BPCode = "CLI0001" }
         assertEquals(setOf("BPCode"), mapper.readTree(mapper.writeValueAsString(fiscal)).propertyNames().toSet())
 
-        val lido = mapper.readValue("""{"BPCode":"CLI0002","TaxId4":"039.989.282-60"}""", BPFiscalTaxID::class.java)
+        val lido = mapper.readValue("""{"BPCode":"CLI0002","TaxId4":"123.456.789-09"}""", BPFiscalTaxID::class.java)
         assertEquals("CLI0002", lido.BPCode)
-        assertEquals("039.989.282-60", lido.TaxId4)
+        assertEquals("123.456.789-09", lido.TaxId4)
     }
 }

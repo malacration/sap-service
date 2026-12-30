@@ -92,7 +92,10 @@ class InadimplenciaRetiradaVendaFuturaTest {
         val v2 = Files.readString(Path.of("src/main/resources/views/cliente-em-atraso-venda-futura-v2.sql"))
         val parametros = Regex(":[a-zA-Z]+")
         assertTrue(parametros.findAll(v1).map { it.value }.toSet() == parametros.findAll(v2).map { it.value }.toSet())
-        assertTrue(v2.contains("IFNULL(dp.\"U_vencimento_original\", p.\"DueDate\") <= :dataLimite"))
+        val where = v2.substringAfter("WHERE").replace(Regex("\\s+"), " ")
+        assertTrue(where.contains("(dp.\"U_vencimento_original\" IS NOT NULL AND dp.\"U_vencimento_original\" <= :dataLimite) " +
+            "OR (dp.\"U_vencimento_original\" IS NULL AND p.\"DueDate\" <= :dataLimite)"), where)
+        assertTrue(Regex("AND \\( \\(dp.+:dataLimite\\) \\)").containsMatchIn(where), "o OR precisa ficar entre parenteses")
         assertTrue(v2.contains("dp.\"U_venda_futura\" = :idContrato"))
         assertFalse(v2.contains("--"))
         assertFalse(v2.contains("/*"))
@@ -101,4 +104,15 @@ class InadimplenciaRetiradaVendaFuturaTest {
     private fun odataComTitulo() = OData(linkedMapOf(
         "value" to """[{"TransId":123,"ShortName":"CLI001","DueDate":"20260901"}]"""
     ))
+}
+
+/** O Service Layer recusa (400) parametro comparado com funcao; a view nao sobe e a tela so descobre no uso (404). */
+class ViewsParametroSqlTest {
+    @Test
+    fun `nenhuma view compara parametro com o resultado de uma funcao`() {
+        val funcaoComparada = Regex("""\)\s*(<=|>=|<>|=|<|>)\s*:\w+""")
+        val views = Files.walk(Path.of("src/main/resources/views")).use { p -> p.filter { it.toString().endsWith(".sql") }.toList() }
+        assertTrue(views.size > 90)
+        assertEquals(emptyList<String>(), views.filter { funcaoComparada.containsMatchIn(Files.readString(it)) }.map { it.fileName.toString() })
+    }
 }

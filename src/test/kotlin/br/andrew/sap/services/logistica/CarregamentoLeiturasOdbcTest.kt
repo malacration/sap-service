@@ -40,7 +40,7 @@ class CarregamentoLeiturasOdbcTest {
     private val entrega = mapOf("Tipo" to 15, "DocEntry" to 600, "U_faturadoOrdemCarregamento" to 7.0, "LinhaNota" to 0,
         "OrdemPedidoDocEntry" to null, "OrdemPedidoLinha" to null, "Quantidade" to 2)
     private val linha = mapOf("DocEntry" to 10, "DocNum" to "1001", "CardCode" to "C1", "CardName" to "Cli", "LineNum" to 1.0,
-        "ItemCode" to "I", "WhsCode" to "01", "Quantity" to "5", "LineStatus" to "O")
+        "ItemCode" to "I", "WhsCode" to "01", "Quantity" to "5", "LineStatus" to "O", "DocStatus" to "O")
 
     @Test
     fun `linhas do odbc viram os mesmos objetos que o SQLQueries entregava`() {
@@ -52,6 +52,17 @@ class CarregamentoLeiturasOdbcTest {
         val l = CarregamentoService.linhaPedido(linha)
         assertEquals(listOf(10, 1, 1001, "O", "01", "Cli"), listOf(l.DocEntry, l.LineNum, l.DocNum, l.LineStatus, l.WhsCode, l.CardName))
         assertEquals(5.0, l.Quantity)
+    }
+
+    @Test
+    fun `status do pedido lido no odbc impede planejar a geracao de uma linha ainda aberta`() {
+        val aberto = CarregamentoService.linhaPedido(linha)
+        val fechado = CarregamentoService.linhaPedido(linha + mapOf("DocEntry" to 11, "DocNum" to 1002, "DocStatus" to "C"))
+        val plano = CarregamentoService.planoDeGeracao(7, listOf(aberto, fechado), emptyList())
+
+        assertEquals(setOf(10 to 1), plano.aGerar)
+        assertEquals(listOf(10), plano.linhasAGerar.map { it.DocEntry })
+        assertEquals(listOf("1002"), plano.bloqueados)
     }
 
     private fun responder(sql: String) = when {
@@ -97,7 +108,7 @@ class CarregamentoLeiturasOdbcTest {
         val select = "DocEntry,U_faturadoOrdemCarregamento"
         whenever(inv.getByIdComEtag(500, select)).thenReturn(OData(linkedMapOf("DocEntry" to 500, "U_faturadoOrdemCarregamento" to 0)) to "W/\"9\"")
         whenever(inv.updateIfMatch(any(), eq("500"), eq("W/\"9\""))).thenReturn(true)
-        val c = CarregamentoController(carregamento, mock(), inv, mock(DeliveryService::class.java), mock(), mock(), mock(), mock(), mock(), mock(), mock(), true)
+        val c = CarregamentoController(carregamento, mock(), inv, mock(DeliveryService::class.java), mock(), mock(), mock(), mock(), mock(), mock(), mock(), true).also { it.travaCarregamento = br.andrew.sap.services.comercial.travaLocal() }
 
         val r = c.sincronizarNotas(39, null)
 
@@ -172,7 +183,7 @@ class CarregamentoLeiturasOdbcTest {
         val carregamento = mock(CarregamentoService::class.java)
         whenever(carregamento.getById("39")).thenThrow(RuntimeException("falha de leitura"))
         val r = CarregamentoController(carregamento, mock(), mock(InvoiceService::class.java), mock(DeliveryService::class.java),
-            mock(), mock(), mock(), mock(), mock(), mock(), mock(), true).sincronizarNotas(39, null)
+            mock(), mock(), mock(), mock(), mock(), mock(), mock(), true).also { it.travaCarregamento = br.andrew.sap.services.comercial.travaLocal() }.sincronizarNotas(39, null)
         assertEquals(400, r.statusCode.value())
         assertEquals(mapOf("mensagem" to "falha de leitura"), r.body)
     }
@@ -182,7 +193,7 @@ class CarregamentoLeiturasOdbcTest {
     private fun controllerComNota(inv: InvoiceService, carregamento: CarregamentoService = mock(CarregamentoService::class.java)): CarregamentoController {
         whenever(carregamento.getById("39")).thenReturn(OData(linkedMapOf("DocEntry" to 39, "U_Status" to "Aberto")))
         whenever(carregamento.linhasENotas(39)).thenReturn(listOf(CarregamentoService.linhaPedido(linha)) to listOf(CarregamentoService.notaPedido(nota)))
-        return CarregamentoController(carregamento, mock(), inv, mock(DeliveryService::class.java), mock(), mock(), mock(), mock(), mock(), mock(), mock(), true)
+        return CarregamentoController(carregamento, mock(), inv, mock(DeliveryService::class.java), mock(), mock(), mock(), mock(), mock(), mock(), mock(), true).also { it.travaCarregamento = br.andrew.sap.services.comercial.travaLocal() }
     }
 
     private fun lido(vinculo: Int) = OData(linkedMapOf("DocEntry" to 500, "U_faturadoOrdemCarregamento" to vinculo))
@@ -212,7 +223,7 @@ class CarregamentoLeiturasOdbcTest {
         whenever(carregamento.getById("39")).thenReturn(OData(linkedMapOf("DocEntry" to 39, "U_Status" to "Aberto",
             "ORD_CRG_LINHACollection" to listOf(linkedMapOf("DocEntry" to 39, "LineId" to 1, "U_baseType" to 13, "U_docEntryFatura" to 100, "U_baseLine" to 0, "U_qtdRetirada" to 2.0)))))
         whenever(carregamento.linhasENotas(39)).thenThrow(RuntimeException("Nao foi possivel ler as notas da ordem 39 no SAP (sap-odbc): timeout"))
-        val c = CarregamentoController(carregamento, mock(), inv, entregas, mock(), mock(), mock(), mock(), mock(), mock(), mock(), true)
+        val c = CarregamentoController(carregamento, mock(), inv, entregas, mock(), mock(), mock(), mock(), mock(), mock(), mock(), true).also { it.travaCarregamento = br.andrew.sap.services.comercial.travaLocal() }
 
         val r = c.sincronizarNotas(39, null)
 

@@ -1,7 +1,6 @@
 package br.andrew.sap.services.journal.importacao
 
 import br.andrew.sap.infrastructure.json.asIntJackson2
-import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.services.batch.BatchList
 import br.andrew.sap.services.batch.BatchMethod
 import br.andrew.sap.services.batch.BatchRecusadoException
@@ -37,7 +36,6 @@ class ImportacaoLancamentoService(
     @Value("\${journal.importacao.max-linhas:500}") private val maximoLinhas: Int,
 ) {
     private val logger = LoggerFactory.getLogger(javaClass)
-    private val mapper = JacksonMappers.plain()
     //uma importacao por vez na instancia (o sap-prd-v7 roda com uma replica): duplo clique, ou
     //dois usuarios com o mesmo arquivo, nao passam os dois pela checagem de "ja importado"
     private val trava = Any()
@@ -288,20 +286,11 @@ class ImportacaoLancamentoService(
         }
     }
 
-    /**
-     * (JdtNum, Number) do lancamento criado. JdtNum e o "No transacao" da tela do SAP, Number e o
-     * "Numero". O corpo de cada resposta do batch e o trecho cru do multipart, cabecalhos inclusive.
-     */
+    /** JdtNum é o número da transação no SAP. Number é o número do lançamento. */
     private fun criado(resposta: BatchResponse): Pair<Int, Int?>? {
-        val corpo = resposta.body ?: return null
-        val inicio = corpo.indexOf('{').takeIf { it >= 0 } ?: return null
-        return try {
-            val json = mapper.readTree(corpo.substring(inicio))
-            val transacao = json.get("JdtNum")?.takeIf { it.isNumber }?.asIntJackson2() ?: return null
-            transacao to json.get("Number")?.takeIf { it.isNumber }?.asIntJackson2()
-        } catch (e: Exception) {
-            null
-        }
+        val json = resposta.corpoJson() ?: return null
+        val transacao = json.get("JdtNum")?.takeIf { it.isNumber }?.asIntJackson2() ?: return null
+        return transacao to json.get("Number")?.takeIf { it.isNumber }?.asIntJackson2()
     }
 
     private fun sha256(conteudo: ByteArray): String =

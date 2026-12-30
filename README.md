@@ -76,3 +76,10 @@ Spring Boot permanece em 3.5.16 para preservar os contratos Jackson 2. A migraç
 A integração SOAP com o SoftExpert (`newWorkflowEditData`, `newAssocDocument`, `newDocument2`) não usa mais Apache Axis 1.4: é um cliente próprio em `services/softexpert/soap` (`RestClient` + envelope via StAX + parser XML com DOCTYPE desabilitado). Os WSDLs em `src/main/resources/wsdl` ficam só como referência do contrato; nada é gerado no build.
 
 A validação local da atualização executou 1.354 testes sem falhas e gerou o JAR com Java 25. Operações em SAP e SoftExpert reais precisam de homologação com esses serviços.
+
+### Trava de venda futura
+
+As operações financeiras exigem Redis para coordenação entre instâncias. Para testes ou implantação
+com uma única instância comprovada, `venda-futura.trava-local-permitida=true` permite a trava local
+quando não existe bean Redis. O padrão é `false`, inclusive no profile de produção. Não habilite
+esta opção em implantação com múltiplas instâncias.

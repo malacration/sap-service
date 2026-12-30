@@ -29,12 +29,12 @@ class CessionariasJsonTest {
 
     @Test
     fun `GET e PATCH devolvem nomePdf e nunca o telefone`() {
-        whenever(lote.cessionarias()).doReturn(listOf(CessionariaLote("00000000000191", "X", "(65) 3000-0000", "X Ltda")))
+        whenever(lote.cessionarias()).doReturn(listOf(CessionariaLote("00000123000122", "X", "(65) 3000-0000", "X Ltda")))
         mvc.perform(get("/nota-fiscal-lote/cessionarias"))
             .andExpect(jsonPath("$[0].nomePdf").value("X Ltda"))
             .andExpect(jsonPath("$[0].telefone").doesNotExist())
-        whenever(cessionarias.editar(any(), any())).doReturn(CessionariaLote("00000000000191", "X", "(65) 3000-0000", "X Ltda"))
-        mvc.perform(patch("/nota-fiscal-lote/cessionarias/00000000000191").contentType(MediaType.APPLICATION_JSON).content("""{"nome":"X","nomePdf":"X Ltda"}"""))
+        whenever(cessionarias.editar(any(), any())).doReturn(CessionariaLote("00000123000122", "X", "(65) 3000-0000", "X Ltda"))
+        mvc.perform(patch("/nota-fiscal-lote/cessionarias/00000123000122").contentType(MediaType.APPLICATION_JSON).content("""{"nome":"X","nomePdf":"X Ltda"}"""))
             .andExpect(jsonPath("$.nomePdf").value("X Ltda"))
             .andExpect(jsonPath("$.telefone").doesNotExist())
     }

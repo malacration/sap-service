@@ -1,8 +1,6 @@
 SELECT
-	sum(linha."DrawnSum") AS soma
+	adiantamento."DpmAppl" AS soma
 FROM
-	INV9 as linha
-	INNER JOIN OINV nota ON (linha."DocEntry" = nota."DocEntry")
+	ODPI adiantamento
 WHERE
-	linha."BaseAbs" = :docEntry
-	AND nota."CANCELED" = 'N'
+	adiantamento."DocEntry" = :docEntry

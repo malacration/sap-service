@@ -67,7 +67,7 @@ class DesoneradoFreteTest {
             it.U_frete_negociado = freteNegociado
             it.LineNum = 0
         }
-        return Document("CLI0006186", null, listOf(), "4").also {
+        return Document("CLI9000016", null, listOf(), "4").also {
             it.docEntry = 176199
             it.docNum = "18555"
             it.docObjectCode = DocumentTypes.oQuotations

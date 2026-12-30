@@ -21,6 +21,9 @@ data class EmissaoOtp(
     val geradoPorChave: String? = null,
     /** Login only for checking the display name; never copied to history. */
     val geradoPorLogin: String? = null,
+    /** Colaborador (OHEM.empID) e vendedor (OSLP.SlpCode) de quem gerou: a mesma pessoa pode voltar com outra chave. */
+    val geradoPorEmpId: Int? = null,
+    val geradoPorSlpCode: Int? = null,
 )
 
 /** O que um nonce libera. Imutavel depois de emitido. */
@@ -100,4 +103,4 @@ interface LiberacaoStore {
 }
 
 class LiberacaoIndisponivelException(causa: Throwable? = null) : RuntimeException(
-    "Liberacao por codigo indisponivel no momento (armazenamento fora do ar). Tente novamente em instantes.", causa)
+    "Liberação por código indisponível no momento (armazenamento fora do ar). Tente novamente em instantes.", causa)

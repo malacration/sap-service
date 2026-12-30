@@ -1,12 +1,12 @@
 package br.andrew.sap.services.comercial
 
+import br.andrew.sap.services.rastreio.CarimboPortal
+import br.andrew.sap.model.self.vendafutura.descricao
+import br.andrew.sap.infrastructure.sha256Hex
 import br.andrew.sap.model.self.vendafutura.DocumentoEvento
 import br.andrew.sap.model.self.vendafutura.TipoEventoContrato
 import br.andrew.sap.services.rastreio.HistoricoContratoService
 import br.andrew.sap.infrastructure.odata.OData
-import br.andrew.sap.infrastructure.odata.Parameter
-import br.andrew.sap.model.sap.comercial.DocEntry
-import br.andrew.sap.model.sap.documents.CreditNotes
 import br.andrew.sap.model.sap.documents.DownPayment
 import br.andrew.sap.model.sap.documents.base.Document
 import br.andrew.sap.model.self.vendafutura.Contrato
@@ -23,7 +23,6 @@ import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Service
 import java.math.BigDecimal
 import java.math.RoundingMode
-import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 data class PedidoVinculoAdiantamento(
@@ -42,6 +41,8 @@ data class AdiantamentoDoContrato(
     val substituivel: Boolean,
     val motivos: List<String>,
     val boletos: List<StatusBoletoAdiantamento>,
+    /** Informativo, nao impede: o PIX que ainda pode ser pago. */
+    val aviso: String? = null,
 )
 
 data class CandidatoVinculoPrevia(
@@ -90,7 +91,6 @@ class VinculoAdiantamentoService(
     private val sql: SqlQueriesService,
     private val trava: TravaContratoVendaFutura,
     private val pix: ConferenciaPixAdiantamento,
-    @Value("\${venda-futura.conta-controle:}") private val contaControle: String,
     @Value("\${venda-futura.vinculo-adiantamento.tolerancia:0.10}") private val tolerancia: BigDecimal,
     @Value("\${venda-futura.spread-maximo:1.00}") private val spreadMaximo: BigDecimal,
     @Value("\${venda-futura.vinculo-adiantamento.tipo-fallback-lancamento:true}") private val fallbackLancamento: Boolean,
@@ -99,6 +99,10 @@ class VinculoAdiantamentoService(
     /** Historico do contrato (rastreio). Opcional so para os testes que montam o servico na mao. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     var historico: HistoricoContratoService? = null
+
+    /** Cancelado e concluido sem saldo sao so leitura. Nulo so nos testes que montam o servico na mao. */
+    @org.springframework.beans.factory.annotation.Autowired
+    var saldo: SaldoContratoVendaFuturaService? = null
 
     init {
         require(tolerancia >= BigDecimal.ZERO && tolerancia <= spreadMaximo) {
@@ -129,15 +133,15 @@ class VinculoAdiantamentoService(
         val novo = requireNotNull(pedido.novoDocEntry) { "Informe o adiantamento novo" }
         val selecionados = pedido.substituirDocEntries
         require(selecionados.toSet().size == selecionados.size) { "Adiantamento a substituir repetido" }
-        require(novo !in selecionados) { "O adiantamento novo nao pode ser substituido por ele mesmo" }
+        require(novo !in selecionados) { "O adiantamento novo não pode ser substituído por ele mesmo" }
         // The contract lock alone is not enough: two contracts of the same customer can both see the same
         // free advance. The advance locks (new + replaced) serialize them; SAP is re-read under both.
         return trava.executar(idContrato) { verificarContrato -> trava.executarAdiantamentos(listOf(novo) + selecionados) { verificarAdiantamentos ->
             val snapshots = candidatos.consultar(idContrato).associateBy { it.docEntry }
             val novoSnapshot = snapshots[novo]
-                ?: throw IllegalStateException("O adiantamento DocEntry $novo nao e do cliente e da filial do contrato")
+                ?: throw IllegalStateException("O adiantamento DocEntry $novo não é do cliente e da filial do contrato")
             val anteriores = selecionados.map { entry ->
-                val s = snapshots[entry] ?: throw IllegalStateException("O adiantamento DocEntry $entry nao e do cliente e da filial do contrato")
+                val s = snapshots[entry] ?: throw IllegalStateException("O adiantamento DocEntry $entry não é do cliente e da filial do contrato")
                 EstadoAdiantamentoAnterior(entry, s.contratoAtual, s.devolvido)
             }
             val estado = estadoVinculoAdiantamento(idContrato, novoSnapshot.contratoAtual, selecionados.toSet(), anteriores)
@@ -150,17 +154,17 @@ class VinculoAdiantamentoService(
             val avaliacao = avaliar(idContrato, selecionados, novo, snapshots)
             val previa = avaliacao.previa
             val candidato = previa.candidatos.firstOrNull { it.docEntry == novo }
-                ?: throw IllegalStateException("O adiantamento DocEntry $novo nao pode ser vinculado a este contrato")
+                ?: throw IllegalStateException("O adiantamento DocEntry $novo não pode ser vinculado a este contrato")
             val erros = previa.erros + if (candidato.elegivel) emptyList() else candidato.motivos
             if (erros.isNotEmpty()) throw IllegalStateException(erros.joinToString("; "))
             if (estado != EstadoVinculoAdiantamento.NAO_INICIADO)
-                throw IllegalStateException("Os adiantamentos estao num estado parcial (alterados fora do portal); confira no SAP antes de continuar")
-            val conferido = requireNotNull(pedido.valorConferido) { "Informe o valor conferido na previa" }
+                throw IllegalStateException("Os adiantamentos estão num estado parcial (alterados fora do portal); confira no SAP antes de continuar")
+            val conferido = requireNotNull(pedido.valorConferido) { "Informe o valor conferido na prévia" }
             if (conferido.compareTo(previa.saldoNecessario) != 0)
-                throw IllegalStateException("O saldo do contrato mudou desde a previa (R$ ${previa.saldoNecessario}); atualize a previa e confirme de novo")
-            val novoDocumento = requireNotNull(avaliacao.documentoNovo) { "Adiantamento novo nao lido" }
-            val antigos = selecionados.map { avaliacao.documentosAntigos[it] ?: error("Adiantamento $it nao lido") }
-            val agora = LocalDateTime.now()
+                throw IllegalStateException("O saldo do contrato mudou desde a prévia: agora são ${previa.saldoNecessario.emReais()} a cobrir; atualize a prévia e confirme de novo")
+            val novoDocumento = requireNotNull(avaliacao.documentoNovo) { "Adiantamento novo não lido" }
+            val antigos = selecionados.map { avaliacao.documentosAntigos[it] ?: error("Adiantamento $it não lido") }
+            val agora = CarimboPortal.agora()
             val log = VinculoAdiantamentoLog(
                 Code = codigoAuditoriaAdiantamento("VA", idContrato, novo, agora), U_Contrato = idContrato,
                 U_Tipo = if (antigos.isEmpty()) "VINCULO" else "SUBSTITUICAO",
@@ -175,6 +179,7 @@ class VinculoAdiantamentoService(
             selecionados.forEach { conferirVinculoAtual(it, idContrato) }
             verificarContrato()
             verificarAdiantamentos()
+            saldo?.exigirAtivo(contratos.getById(idContrato).tryGetValue<Contrato>(), verificarContrato)
             batch.run(lote)
             val documentos = documentosGerados(novoSnapshot, selecionados)
             registrarDevolucoes(log.Code, documentos)
@@ -188,8 +193,8 @@ class VinculoAdiantamentoService(
         val devolucoes = documentos.filter { it.tipo == "DEVOLUCAO" }.map { it.docNum ?: it.docEntry }
         val detalhe = listOfNotNull(
             substituidos.takeIf { it.isNotEmpty() }?.let { "Substitui os adiantamentos (DocEntry) ${it.joinToString()}" },
-            devolucoes.takeIf { it.isNotEmpty() }?.let { "devolucoes ${it.joinToString()}" },
-            saldo?.let { "saldo necessario R$ $it" },
+            devolucoes.takeIf { it.isNotEmpty() }?.let { "devoluções ${it.joinToString()}" },
+            saldo?.let { "saldo necessário ${it.emReais()}" },
         ).joinToString("; ")
         historico?.registrar(idContrato,
             if (substituidos.isEmpty()) TipoEventoContrato.ADIANTAMENTO_VINCULADO else TipoEventoContrato.ADIANTAMENTO_SUBSTITUIDO,
@@ -197,12 +202,17 @@ class VinculoAdiantamentoService(
     }
 
     /** Last read of U_venda_futura, under the locks and right before the changeset. */
+    /** O adiantamento continua vinculado ao contrato no SAP? Falha na leitura = nao (refaz, o executar revalida). */
+    fun vinculado(contrato: Int, docEntry: Int): Boolean = try {
+        downPayments.getById(docEntry).tryGetValue<DownPayment>().U_venda_futura == contrato
+    } catch (e: Exception) { false }
+
     private fun conferirVinculoAtual(docEntry: Int, esperado: Int?) {
         val documento = downPayments.getById(docEntry).tryGetValue<DownPayment>()
         val atual = documento.U_venda_futura
         if (atual != esperado)
-            throw IllegalStateException(if (atual == null) "O adiantamento Nº ${documento.docNum} nao esta mais vinculado ao contrato $esperado"
-                else "O adiantamento Nº ${documento.docNum} foi vinculado ao contrato $atual por outra operacao; atualize a previa")
+            throw IllegalStateException(if (atual == null) "O adiantamento Nº ${documento.docNum} não está mais vinculado ao contrato $esperado"
+                else "O adiantamento Nº ${documento.docNum} foi vinculado ao contrato $atual por outra operação; atualize a prévia")
     }
 
     private class Avaliacao(
@@ -217,13 +227,13 @@ class VinculoAdiantamentoService(
         novo: Int?,
         snapshotsLidos: Map<Int, SnapshotCandidatoVinculo>? = null,
     ): Avaliacao {
-        if (contaControle.isBlank()) throw IllegalStateException("Configuracao venda-futura.conta-controle ausente neste ambiente")
         val contrato = contratos.getById(idContrato).tryGetValue<Contrato>()
         val linhas = classificacao.classificar(idContrato)
         val snapshots = snapshotsLidos ?: candidatos.consultar(idContrato).associateBy { it.docEntry }
         val erros = mutableListOf<String>()
-        val contratoPermitido = contrato.U_status == Status.aberto || contrato.U_status == Status.entregue
-        if (!contratoPermitido) erros += "Contrato ${contrato.U_status}: vinculo permitido apenas em contrato aberto ou entregue"
+        val contratoPermitido = contrato.U_status == Status.aberto || contrato.U_status == Status.entregue ||
+            (contrato.U_status == Status.concluido && saldo?.temSaldo(idContrato) == true)
+        if (!contratoPermitido) erros += "O contrato está ${contrato.U_status.descricao()}: o vínculo só é permitido em contrato aberto, entregue ou com saldo a entregar"
 
         val documentosAntigos = mutableMapOf<Int, DownPayment>()
         val adiantamentos = linhas.map { linha ->
@@ -232,42 +242,34 @@ class VinculoAdiantamentoService(
             if (linha.classe() != ClasseAdiantamento.ABERTO) motivos += motivoClasse(linha)
             else {
                 val snapshot = snapshots[linha.DocEntry]
-                if (snapshot == null) motivos += "Adiantamento nao encontrado no cliente e filial do contrato"
+                if (snapshot == null) motivos += "Adiantamento não encontrado no cliente e filial do contrato"
                 else {
-                    val (verificado, lidos) = try { true to boletos.consultar(linha.DocEntry, snapshot.filial) } catch (e: Exception) {
-                        logger.warn("BankPlus indisponivel para o adiantamento {}", linha.DocEntry, e)
-                        false to emptyList()
-                    }
-                    status = lidos
+                    val lidos = boletos.consultarOuNulo(linha.DocEntry, snapshot.filial, logger)
+                    status = lidos.orEmpty()
                     val documento = try { downPayments.getById(linha.DocEntry).tryGetValue<DownPayment>() } catch (e: Exception) { null }
                     if (documento != null) documentosAntigos[linha.DocEntry] = documento
-                    motivos += avaliarAdiantamentoParaSubstituir(AdiantamentoParaSubstituir(
-                        cancelado = snapshot.cancelado, devolvido = snapshot.devolvido, aberto = snapshot.aberto,
-                        pago = snapshot.pago, pagoCabecalho = snapshot.pagoCabecalho, pagoParcelas = snapshot.pagoParcelas,
-                        parcelasVerificadas = snapshot.parcelas > 0 && snapshot.parcelasInvalidas == 0,
-                        apropriado = snapshot.apropriado, conciliado = snapshot.conciliacoes > 0,
-                        bankplusVerificado = verificado, boletosStatus = lidos.map { it.status },
-                        pixValido = documento == null || temPixPotencialmenteValido(documento.documentInstallments.orEmpty()),
-                    )).map { traduzirMotivoSubstituicao(it, lidos) }
-                    if (documento == null) motivos += "Nao foi possivel ler o adiantamento no SAP"
+                    motivos += motivosParaNaoDevolver(snapshot, lidos)
+                    if (documento == null) motivos += "Não foi possível ler o adiantamento no SAP"
                 }
             }
             AdiantamentoDoContrato(linha.DocEntry, linha.DocNum, linha.vencimento().toString(), linha.DocTotal, linha.classe(),
-                linha.valorConsiderado(), motivos.isEmpty(), motivos.distinct(), status)
+                linha.valorConsiderado(), motivos.isEmpty(), motivos.distinct(), status,
+                avisoPixValido(linha.DocNum).takeIf { motivos.isEmpty() &&
+                    temPixPotencialmenteValido(documentosAntigos[linha.DocEntry]?.documentInstallments.orEmpty()) })
         }
         val porEntry = adiantamentos.associateBy { it.docEntry }
         substituir.forEach { entry ->
             val a = porEntry[entry]
             when {
-                a == null -> erros += "O adiantamento DocEntry $entry nao pertence a este contrato"
-                !a.substituivel -> erros += "O adiantamento Nº ${a.docNum} (DocEntry $entry) nao pode ser substituido: ${a.motivos.joinToString("; ")}"
+                a == null -> erros += "O adiantamento DocEntry $entry não pertence a este contrato"
+                !a.substituivel -> erros += "O adiantamento Nº ${a.docNum} não pode ser substituído: ${a.motivos.joinToString("; ")}"
             }
         }
         val saldoAtual = contrato.total() - linhas.sumOf { it.valorConsiderado() }
         val saldoNecessario = contrato.total() - linhas.filter { it.DocEntry !in substituir }.sumOf { it.valorConsiderado() }
-        if (saldoNecessario <= BigDecimal("0.01")) erros += "O contrato nao possui saldo a cobrir"
+        if (saldoNecessario <= BigDecimal("0.01")) erros += "O contrato não possui saldo a cobrir"
 
-        val contexto = ContextoVinculo(idContrato, contrato.U_cardCode, contrato.U_filial, contaControle,
+        val contexto = ContextoVinculo(idContrato, contrato.U_cardCode, contrato.U_filial,
             saldoNecessario, contratoPermitido, tolerancia, spreadMaximo)
         var documentoNovo: Document? = null
         val lista = snapshots.values
@@ -292,51 +294,37 @@ class VinculoAdiantamentoService(
         val motivos = e.motivos.map {
             when (it) {
                 "Valor diferente do saldo permitido" ->
-                    "O adiantamento Nº ${s.docNum} (DocEntry ${s.docEntry}) tem valor diferente do necessario " +
-                        "(diferenca R$ ${e.diferenca.setScale(2, RoundingMode.HALF_UP)}). Solicite ao financeiro o cancelamento " +
-                        "desse adiantamento para reaproveitar o pagamento neste contrato."
-                "Adiantamento vinculado a outro contrato" -> "Vinculado ao contrato DocEntry ${s.contratoAtual}"
-                "Tipo ou situacao invalida" -> "Nao e uma fatura de adiantamento valida (cancelada ou sem lancamento contabil)"
-                "Adiantamento nao quitado" -> "Nao pago (R$ ${s.pago} de R$ ${s.total})"
-                "Adiantamento ja utilizado" -> if (s.apropriado > BigDecimal.ZERO) "Ja apropriado em nota (R$ ${s.apropriado})" else "Ja conciliado com outro documento"
+                    "O valor (${s.total.emReais()}) é ${e.diferenca.abs().emReais()} ${if (e.diferenca.signum() < 0) "maior" else "menor"} que o necessário." +
+                        // so ha pagamento a reaproveitar no adiantamento pago, nao devolvido e ainda nao usado em nota
+                        if (s.quitado() && !s.devolvido && s.apropriado.signum() == 0) " Solicite ao financeiro o cancelamento desse adiantamento para reaproveitar o pagamento neste contrato."
+                        else ""
+                "Adiantamento vinculado a outro contrato" -> "Vinculado ao contrato ${s.contratoAtual}"
+                "Tipo ou situação inválida" -> "Não é uma fatura de adiantamento válida (cancelada ou sem lançamento contábil)"
+                "Adiantamento não quitado" -> "Não pago (${s.pago.emReais()} de ${s.total.emReais()})"
+                "Adiantamento já utilizado" -> if (s.apropriado > BigDecimal.ZERO) "Já apropriado em nota (${s.apropriado.emReais()})" else "Já conciliado com outro documento"
+                "Conta de controle diferente" -> "Lançado na conta ${s.contaControle.ifBlank { "não informada" }}, e a conta do cliente é ${s.contaCliente.ifBlank { "não informada" }}. Procure o financeiro."
                 else -> it
             }
         }
         val aviso = if (e.elegivel && e.diferenca > BigDecimal.ZERO)
-            "Faltam R$ ${e.diferenca.setScale(2, RoundingMode.HALF_UP)}; a diferenca sera fechada na baixa com spread da ultima entrega"
+            "Faltam ${e.diferenca.emReais()}; a diferença será fechada na baixa com spread da última entrega"
         else null
         return CandidatoVinculoPrevia(s.docEntry, s.docNum, s.data, s.total, s.contratoAtual, e.elegivel, motivos, e.diferenca, aviso)
     }
 
     private fun motivoClasse(linha: AdiantamentoContrato): String = when (linha.classe()) {
-        ClasseAdiantamento.CANCELADO -> "Cancelado: ja nao conta no saldo"
-        ClasseAdiantamento.DEVOLVIDO -> "Devolvido: conta so o que foi pago"
-        ClasseAdiantamento.PAGO -> "Ja recebeu R$ ${linha.Pago}"
-        ClasseAdiantamento.PARCIAL -> "Ja recebeu R$ ${linha.Pago}"
-        ClasseAdiantamento.APROPRIADO -> "Usado em nota (R$ ${linha.Apropriado})"
+        ClasseAdiantamento.CANCELADO -> "Cancelado: já não conta no saldo"
+        ClasseAdiantamento.DEVOLVIDO -> "Devolvido: conta só o que foi pago"
+        ClasseAdiantamento.PAGO -> "Já recebeu ${linha.Pago.emReais()}"
+        ClasseAdiantamento.PARCIAL -> "Já recebeu ${linha.Pago.emReais()}"
+        ClasseAdiantamento.APROPRIADO -> "Usado em nota (${linha.Apropriado.emReais()})"
         ClasseAdiantamento.ABERTO -> "Aberto"
     }
 
-    private fun traduzirMotivoSubstituicao(motivo: String, lidos: List<StatusBoletoAdiantamento>): String =
-        if (motivo.startsWith("Boleto bancario")) {
-            val ativos = lidos.filter { it.status?.trim()?.equals("Cancelado", true) != true }
-            if (ativos.isEmpty()) "Nao foi possivel consultar o boleto no banco"
-            else "Boleto ativo no banco (" + ativos.joinToString { "${it.status ?: "status desconhecido"}, nosso numero ${it.nossoNumero ?: "-"}" } +
-                "). Peca o cancelamento na cobranca e tente de novo."
-        } else if (motivo == "PIX ainda valido") "PIX ainda valido; aguarde expirar"
-        else motivo
-
     private fun documentosGerados(novo: SnapshotCandidatoVinculo, antigos: List<Int>): List<DocumentoGerado> =
         listOf(DocumentoGerado("ADIANTAMENTO_VINCULADO", novo.docEntry, novo.docNum)) + antigos.flatMap { antigo ->
-            devolucoes(antigo).map { orin ->
-                val docNum = try { creditNotes.getById(orin).tryGetValue<CreditNotes>().docNum?.toIntOrNull() } catch (e: Exception) { null }
-                DocumentoGerado("DEVOLUCAO", orin, docNum)
-            }
+            sql.devolucoesDoAdiantamento(antigo).map { creditNotes.documentoDevolucao(it) }
         }
-
-    private fun devolucoes(adiantamento: Int): List<Int> =
-        sql.execute("devolucao-adiantamento.sql", Parameter("docEntry", adiantamento))
-            ?.tryGetValues<DocEntry>()?.mapNotNull { it.DocEntry } ?: emptyList()
 
     /** The changeset already holds the audit row; failing to add the ORIN numbers here undoes nothing. */
     private fun registrarDevolucoes(code: String, documentos: List<DocumentoGerado>) {
@@ -351,6 +339,13 @@ class VinculoAdiantamentoService(
 
     companion object {
         private const val LIMITE_PROXY_MS = 1_500L
-        fun operacao(contrato: Int, novo: Int) = "vinculo-$contrato-$novo"
+        /**
+         * Id da operacao ligado ao pedido inteiro: o mesmo par contrato/adiantamento novo com outra lista
+         * de substituidos ou outro valor conferido e outra operacao, nao o resultado da anterior.
+         */
+        fun operacao(contrato: Int, novo: Int, substituir: Collection<Int> = emptyList(), valorConferido: java.math.BigDecimal? = null): String {
+            val canonico = "s=" + substituir.toSortedSet().joinToString(",") + ";v=" + (valorConferido?.stripTrailingZeros()?.toPlainString() ?: "")
+            return "vinculo-$contrato-$novo-${sha256Hex(canonico).take(12)}"
+        }
     }
 }

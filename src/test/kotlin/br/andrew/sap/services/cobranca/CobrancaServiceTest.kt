@@ -64,7 +64,7 @@ class CobrancaServiceTest {
         whenever(restTemplate.postForEntity(any<URI>(), any(), eq(Session::class.java)))
             .thenReturn(ResponseEntity.ok(Session("sessao-1", "10.0", 30)))
         whenever(consultaService.buscarTituloParaEscopo(any(), any(), any()))
-            .thenReturn(CobrancaTituloVendedorSap(SlpCode = null, CardCode = "CLI0007196"))
+            .thenReturn(CobrancaTituloVendedorSap(SlpCode = null, CardCode = "CLI9000019"))
     }
 
     @Test
@@ -114,7 +114,7 @@ class CobrancaServiceTest {
         val corpoCriado = captor.allValues.first { it.method == HttpMethod.POST }.body as CobrancaRegistro
 
         assertEquals("Fulano de Tal", corpoCriado.U_Cobrador)
-        assertEquals("CLI0007196", corpoCriado.U_CardCode)
+        assertEquals("CLI9000019", corpoCriado.U_CardCode)
         assertEquals(1, corpoCriado.historico.size)
         assertEquals("Fulano de Tal", corpoCriado.historico.first().U_Usuario)
         assertEquals("60", corpoCriado.historico.first().U_UsuarioId, "sem o id a autoria volta a depender do nome")
@@ -126,7 +126,7 @@ class CobrancaServiceTest {
         // BusinessPartners) mas nunca era preenchido aqui - achado investigando um caso real
         // onde a linha ficava com Status/Acao certos no historico mas o cabecalho incompleto.
         whenever(consultaService.buscarTituloParaEscopo("NF", 500, 1))
-            .thenReturn(CobrancaTituloVendedorSap(SlpCode = 60, CardCode = "CLI0009999"))
+            .thenReturn(CobrancaTituloVendedorSap(SlpCode = 60, CardCode = "CLI9000022"))
         whenever(restTemplate.exchange(any<RequestEntity<*>>(), eq(OData::class.java)))
             .thenAnswer { invocation ->
                 val request = invocation.getArgument<RequestEntity<*>>(0)
@@ -144,7 +144,7 @@ class CobrancaServiceTest {
         verify(restTemplate, org.mockito.Mockito.times(2)).exchange(captor.capture(), eq(OData::class.java))
         val corpoCriado = captor.allValues.first { it.method == HttpMethod.POST }.body as CobrancaRegistro
 
-        assertEquals("CLI0009999", corpoCriado.U_CardCode)
+        assertEquals("CLI9000022", corpoCriado.U_CardCode)
     }
 
     @Test
@@ -172,7 +172,7 @@ class CobrancaServiceTest {
     @Test
     fun `atualiza o registro existente sem apagar o historico anterior e ignora cobrador que o cliente nao pode enviar`() {
         val linhaAntiga = CobrancaHistorico(
-            U_Data = "2026-07-01", U_Usuario = "Nilvia", U_Cobrador = "Nilvia", U_Status = "3 - SEM CONTATO"
+            U_Data = "2026-07-01", U_Usuario = "Fulana", U_Cobrador = "Fulana", U_Status = "3 - SEM CONTATO"
         ).also { it.LineId = 1 }
         val existente = CobrancaRegistro(
             Code = "NF-500-1", U_Tipo = "NF", U_DocEntry = 500, U_InstlmntID = 1, U_Status = "3 - SEM CONTATO",
@@ -227,7 +227,7 @@ class CobrancaServiceTest {
             U_CardCode = null, U_Status = "8 - EM NEGOCIAÇÃO", historico = mutableListOf(),
         )
         whenever(consultaService.buscarTituloParaEscopo("NF", 141597, 1))
-            .thenReturn(CobrancaTituloVendedorSap(SlpCode = 60, CardCode = "CLI0007777"))
+            .thenReturn(CobrancaTituloVendedorSap(SlpCode = 60, CardCode = "CLI9000021"))
 
         var corpoPatch: Map<*, *>? = null
         whenever(restTemplate.exchange(any<RequestEntity<*>>(), eq(OData::class.java)))
@@ -246,14 +246,14 @@ class CobrancaServiceTest {
         service.registrarAcao("NF", 141597, 1, CobrancaAcaoRequest(observacao = "novo contato"), cobradora)
 
         assertEquals(141597, corpoPatch!!["U_DocEntry"])
-        assertEquals("CLI0007777", corpoPatch!!["U_CardCode"])
+        assertEquals("CLI9000021", corpoPatch!!["U_CardCode"])
     }
 
     @Test
     fun `registro integro nao paga consulta extra ao SAP so pra conferir campo`() {
         val existente = CobrancaRegistro(
             Code = "NF-500-1", U_Tipo = "NF", U_DocEntry = 500, U_InstlmntID = 1,
-            U_CardCode = "CLI0007196", historico = mutableListOf(),
+            U_CardCode = "CLI9000019", historico = mutableListOf(),
         )
         var corpoPatch: Map<*, *>? = null
         whenever(restTemplate.exchange(any<RequestEntity<*>>(), eq(OData::class.java)))
@@ -497,7 +497,7 @@ class CobrancaServiceTest {
 
     private fun escopoDoProprioVendedor() {
         whenever(consultaService.buscarTituloParaEscopo("NF", 500, 1))
-            .thenReturn(CobrancaTituloVendedorSap(SlpCode = 60, CardCode = "CLI0007196"))
+            .thenReturn(CobrancaTituloVendedorSap(SlpCode = 60, CardCode = "CLI9000019"))
     }
 
     @Test
@@ -505,9 +505,9 @@ class CobrancaServiceTest {
         // Em chamadas separadas existia a janela em que a auditoria gravava "linha removida" e a
         // remocao falhava depois, deixando registro afirmando remocao que nao houve.
         escopoDoProprioVendedor()
-        val daNilvia = linha(1, "2026-07-01", usuarioId = "45", usuario = "Nilvia", status = "3 - SEM CONTATO")
+        val daFulana = linha(1, "2026-07-01", usuarioId = "45", usuario = "Fulana", status = "3 - SEM CONTATO")
         val minha = linha(2, "2026-07-27", status = "9 - ACORDO ENVIADO", observacao = "linha errada")
-        val existente = registro(daNilvia, minha)
+        val existente = registro(daFulana, minha)
         soLeituraDoRegistro(existente)
         val enviados = changesetAplicando(existente)
 
@@ -602,7 +602,7 @@ class CobrancaServiceTest {
     @Test
     fun `cobrador nao remove linha de outro cobrador`() {
         escopoDoProprioVendedor()
-        val deOutro = linha(1, "2026-07-01", usuarioId = "45", usuario = "Nilvia", status = "3 - SEM CONTATO")
+        val deOutro = linha(1, "2026-07-01", usuarioId = "45", usuario = "Fulana", status = "3 - SEM CONTATO")
         soLeituraDoRegistro(registro(deOutro))
 
         assertThrows(ResponseStatusException::class.java) {
@@ -615,7 +615,7 @@ class CobrancaServiceTest {
     fun `acesso total nao autoriza apagar o historico de outro cobrador`() {
         // Escopo (quem ve o titulo) e autoria (quem registrou a acao) sao coisas diferentes: o
         // historico e a prova do que foi combinado com o cliente, so o autor pode remover.
-        soLeituraDoRegistro(registro(linha(1, "2026-07-01", usuarioId = "45", usuario = "Nilvia")))
+        soLeituraDoRegistro(registro(linha(1, "2026-07-01", usuarioId = "45", usuario = "Fulana")))
 
         assertThrows(ResponseStatusException::class.java) {
             service.removerHistorico(admin, "NF", 500, 1, 1)
@@ -689,7 +689,7 @@ class CobrancaServiceTest {
         // nao carrega o User.id do SAP.
         escopoDoProprioVendedor()
         val minha = linha(2, "2026-07-27", status = "9 - ACORDO ENVIADO")
-        val deOutro = linha(1, "2026-07-01", usuarioId = "45", usuario = "Nilvia", status = "3 - SEM CONTATO")
+        val deOutro = linha(1, "2026-07-01", usuarioId = "45", usuario = "Fulana", status = "3 - SEM CONTATO")
         soLeituraDoRegistro(registro(deOutro, minha))
 
         val linhas = service.historico(cobradora, "NF", 500, 1)
@@ -868,7 +868,7 @@ class CobrancaServiceTest {
     @Test
     fun `o Code da auditoria identifica registro, linha e instante`() {
         val linha = CobrancaHistorico(
-            U_Data = "2026-07-27", U_Usuario = "Nilvia", U_Cobrador = "Nilvia", U_UsuarioId = "45",
+            U_Data = "2026-07-27", U_Usuario = "Fulana", U_Cobrador = "Fulana", U_UsuarioId = "45",
             U_Status = "3 - SEM CONTATO", U_Observacao = "ligou",
         ).also { it.LineId = 3 }
 
@@ -881,7 +881,7 @@ class CobrancaServiceTest {
         assertEquals("2026-08-19", log.U_RemovidoEm)
         assertEquals("13:40", log.U_RemovidoHora)
         // O conteudo apagado tem que estar todo aqui - e a unica copia que sobra.
-        assertEquals("Nilvia", log.U_Autor)
+        assertEquals("Fulana", log.U_Autor)
         assertEquals("45", log.U_AutorId)
         assertEquals("3 - SEM CONTATO", log.U_Status)
         assertEquals("ligou", log.U_Observacao)

@@ -82,4 +82,13 @@ class ConciliacaoRedutoraDevolucaoTest {
             ConciliacaoRedutoraDevolucao.montar(listOf(d("OUTRO", 1, "1")), BigDecimal("1"))
         }
     }
+
+    @Test
+    fun `centavos que faltam depois de devolver tudo vao para a perda, e a perda gravada fecha`() {
+        val abertas = listOf(d("VFET", 1, "5553.33", 1), c("VFDV", 2, "2776.66"), c("VFDV", 3, "2776.66"))
+        assertEquals(AcaoRedutora.Absorver(BigDecimal("0.01")), ConciliacaoRedutoraDevolucao.montar(abertas, BigDecimal("0.01")))
+        assertTrue(ConciliacaoRedutoraDevolucao.montar(listOf(d("VFET", 1, "100.11", 1), c("VFDV", 2, "100.00")), BigDecimal("0.11")) is AcaoRedutora.Reapropriar)
+        val fechar = ConciliacaoRedutoraDevolucao.montar(abertas + c("SPREAD", 9, "0.01"), BigDecimal("0.01")) as AcaoRedutora.Fechar
+        assertFalse(fechar.comApropriacao)
+    }
 }

@@ -70,7 +70,7 @@ class IdentidadePortalTest {
     fun `resolver completa o colaborador do vendedor e prefere o e-mail do cadastro`() {
         whenever(colaboradores.getEmployeeIdBySalesPersonCode(45)) doReturn 123
         whenever(colaboradores.getContatoByEmployeeId(123)) doReturn ContatoColaborador("Fulano de Tal", "fulano@empresa.com.br")
-        val login = User("45", "Fulano", UserOriginEnum.SalePerson, "12345678900", "outro@gmail.com", bussinesPlace = listOf())
+        val login = User("45", "Fulano", UserOriginEnum.SalePerson, "12345678900", "outro@example.com", bussinesPlace = listOf())
         val id = service.resolver(login)
         assertEquals(123, id.empId)
         assertEquals(45, id.slpCode)
@@ -80,7 +80,7 @@ class IdentidadePortalTest {
     @Test
     fun `sem e-mail no cadastro fica o do login e falha no SAP fica so com o login`() {
         whenever(colaboradores.getContatoByEmployeeId(123)) doReturn ContatoColaborador("Fulano", null)
-        assertEquals("fulano@gmail.com", service.resolver(sso(123, null, email = "fulano@gmail.com")).email)
+        assertEquals("fulano@example.com", service.resolver(sso(123, null, email = "fulano@example.com")).email)
 
         whenever(colaboradores.getEmployeeIdBySalesPersonCode(45)).thenThrow(RuntimeException("SAP fora"))
         val id = service.resolver(sso(123, 45).also { it.employeeId = null })

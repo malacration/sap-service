@@ -1,13 +1,16 @@
 package br.andrew.sap.services.security.liberacao
 
+import br.andrew.sap.infrastructure.sha256Hex
+import br.andrew.sap.model.authentication.IdentidadePortal
+import br.andrew.sap.model.authentication.User
 import br.andrew.sap.model.self.vendafutura.TipoEventoContrato
+import br.andrew.sap.services.cadastro.EmployeesInfoService
 import br.andrew.sap.services.rastreio.HistoricoContratoService
 import br.andrew.sap.services.integracao.TelegramRequestService
 import br.andrew.sap.services.security.TravaOtpService
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Service
-import java.security.MessageDigest
 import java.security.SecureRandom
 import java.time.Clock
 import java.time.Duration
@@ -16,12 +19,26 @@ import java.time.LocalDate
 import java.util.Base64
 import java.util.UUID
 
+/** Nao se sabe que pessoa esta por tras do login: sem isso nao da para garantir que ela nao usa o proprio codigo. */
+class PessoaNaoConfirmadaException(causa: Throwable? = null) :
+    IllegalStateException("Não foi possível confirmar o seu cadastro no SAP, e a liberação depende dele. Tente novamente em instantes.", causa)
+
 /**
  * Quem pede ou usa a liberacao. `chave` (origem + id) e o que amarra o nonce: colaborador (EmployeeID)
  * e vendedor (SalesPersonCode) dividem o mesmo espaco numerico de id. `nome` so vai para log e aviso.
+ * `empId` e `slpCode` dizem quem e a pessoa: ela pode entrar com uma chave ou com a outra. `vinculoFalhou` =
+ * o login nao conseguiu saber se ha um vendedor por tras do colaborador ([User.vinculoVendedorFalhou]).
  */
-data class Solicitante(val id: String, val nome: String, val origem: String? = null, val login: String? = null) {
+data class Solicitante(val id: String, val nome: String, val origem: String? = null, val login: String? = null,
+                       val empId: Int? = null, val slpCode: Int? = null, val vinculoFalhou: Boolean = false) {
     val chave: String get() = origem?.let { "$it:$id" } ?: id
+
+    companion object {
+        fun de(user: User): Solicitante {
+            val login = IdentidadePortal.doLogin(user)
+            return Solicitante(user.id, user._name, user.origin.name, user.userName, login.empId, login.slpCode, user.vinculoVendedorFalhou)
+        }
+    }
 }
 
 data class LiberacaoEmitida(
@@ -85,6 +102,24 @@ class LiberacaoContratoService(
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     var historico: HistoricoContratoService? = null
 
+    /** Colaborador por tras do login interno de vendedor. Opcional so para os testes que montam o servico na mao. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    var colaboradores: EmployeesInfoService? = null
+
+    private fun exigirVinculoConhecido(solicitante: Solicitante) {
+        if (solicitante.vinculoFalhou) throw PessoaNaoConfirmadaException()
+    }
+
+    /** Nao usa o IdentidadePortalService: la a consulta que falha vira "sem colaborador", e aqui ela tem que recusar. */
+    private fun colaborador(solicitante: Solicitante): Int? = solicitante.empId ?: solicitante.slpCode?.let { vendedor ->
+        try {
+            colaboradores?.getEmployeeIdBySalesPersonCode(vendedor)
+        } catch (e: Exception) {
+            log.warn("Liberacao: colaborador do vendedor {} nao lido no SAP: {}", vendedor, e.message)
+            throw PessoaNaoConfirmadaException(e)
+        }
+    }
+
     /** Chamado pelo GET /trava/otp. Sem esse registro o codigo nao pode ser trocado (falha fechada). */
     fun registrarEmissao(regra: RegraLiberacaoContrato, contrato: Int, janela: Long, liberador: Solicitante,
                          limite: Double? = null, vencimento: LocalDate? = null, frete: java.math.BigDecimal? = null) {
@@ -93,30 +128,35 @@ class LiberacaoContratoService(
         if (regra == RegraLiberacaoContrato.FRETE_TROCA && frete == null)
             throw IllegalArgumentException("Informe o frete por unidade aprovado")
         if (frete != null && regra != RegraLiberacaoContrato.FRETE_TROCA)
-            throw IllegalArgumentException("Frete aprovado so se aplica a regra ${RegraLiberacaoContrato.FRETE_TROCA}")
+            throw IllegalArgumentException("Frete aprovado só se aplica à regra ${RegraLiberacaoContrato.FRETE_TROCA}")
         if (frete != null && frete.signum() < 0)
-            throw IllegalArgumentException("O frete aprovado nao pode ser negativo")
+            throw IllegalArgumentException("O frete aprovado não pode ser negativo")
         if (limite != null && (limite < 0.0 || limite > 100.0))
             throw IllegalArgumentException("O teto de desconto deve estar entre 0 e 100%")
         if (limite != null && regra != RegraLiberacaoContrato.DESCONTO_CONTRATO)
-            throw IllegalArgumentException("Teto de desconto so se aplica a regra ${RegraLiberacaoContrato.DESCONTO_CONTRATO}")
+            throw IllegalArgumentException("Teto de desconto só se aplica à regra ${RegraLiberacaoContrato.DESCONTO_CONTRATO}")
         if (vencimento != null && regra != RegraLiberacaoContrato.INADIMPLENCIA_CONTRATO)
-            throw IllegalArgumentException("Novo vencimento so se aplica a regra ${RegraLiberacaoContrato.INADIMPLENCIA_CONTRATO}")
+            throw IllegalArgumentException("Novo vencimento só se aplica à regra ${RegraLiberacaoContrato.INADIMPLENCIA_CONTRATO}")
         if (vencimento != null && vencimento.isBefore(LocalDate.now(clock.withZone(zonaNegocio))))
-            throw IllegalArgumentException("O novo vencimento nao pode estar no passado")
+            throw IllegalArgumentException("O novo vencimento não pode estar no passado")
+        exigirVinculoConhecido(liberador)
         val emissao = EmissaoOtp(liberador.id, nomeSeguro(liberador.nome, liberador.login, liberador.chave)
             ?: nomeNeutro(liberador.chave), Instant.now(clock).toString(), limite, vencimento?.toString(),
-            frete?.setScale(4, java.math.RoundingMode.HALF_UP), liberador.chave, liberador.login)
+            frete?.setScale(4, java.math.RoundingMode.HALF_UP), liberador.chave, liberador.login,
+            colaborador(liberador), liberador.slpCode)
         // duas janelas: o codigo vale na janela em que nasceu e na seguinte
         store.registrarEmissao(regra.name, contrato, janela, emissao, Duration.ofSeconds(otpService.janelaSegundos * 2 + 30))
     }
 
     fun trocarCodigo(contrato: Int, regraCodigo: String, codigo: String?, solicitante: Solicitante): LiberacaoEmitida {
         val regra = RegraLiberacaoContrato.exigir(regraCodigo)
+        exigirVinculoConhecido(solicitante)
+        // antes de contar: se o SAP nao responder, a pessoa nao perde tentativa
+        val empId = colaborador(solicitante)
         // conta ANTES de validar (INCR atomico): rajada em paralelo nao ganha mais tentativas. Por
         // usuario, para um vendedor nao bloquear o contrato dos outros; e um teto maior por contrato.
         val bloqueio = Duration.ofMinutes(bloqueioMinutos)
-        val muitas = "Muitas tentativas de codigo invalido para este contrato. Aguarde $bloqueioMinutos minutos e peca um novo codigo."
+        val muitas = "Muitas tentativas de código inválido para este contrato. Aguarde $bloqueioMinutos minutos e peça um novo código."
         val doUsuario = store.registrarFalha(contrato, regra.name, solicitante.chave, bloqueio)
         if (doUsuario > maxFalhas) throw IllegalStateException(muitas)
         // o teto do contrato so conta tentativa de quem ainda esta dentro do proprio teto: um usuario
@@ -128,16 +168,18 @@ class LiberacaoContratoService(
         val janela = otpService.janelaDoCodigo(regra.name, codigo, contrato.toString(), epoch)
         if (janela == null) {
             log.warn("Codigo de liberacao invalido: contrato {} regra {} usuario {}", contrato, regra, solicitante.id)
-            throw IllegalArgumentException("Codigo de liberacao invalido ou expirado para este contrato.")
+            throw IllegalArgumentException("Código de liberação inválido ou expirado para este contrato.")
         }
         val emissao = store.emissao(regra.name, contrato, janela)
-            ?: throw IllegalArgumentException("Codigo de liberacao nao reconhecido. Peca ao liberador um novo codigo.")
-        // separacao de funcoes: quem gerou o codigo nao usa o proprio codigo (nem admin)
+            ?: throw IllegalArgumentException("Código de liberação não reconhecido. Peça ao liberador um novo código.")
+        // separacao de funcoes: quem gerou o codigo nao usa o proprio codigo (nem admin), mesmo entrando por outro login
         if ((emissao.geradoPorChave ?: emissao.geradoPorId) == solicitante.chave ||
-            (emissao.geradoPorChave == null && emissao.geradoPorId == solicitante.id)) {
+            (emissao.geradoPorChave == null && emissao.geradoPorId == solicitante.id) ||
+            (emissao.geradoPorSlpCode != null && emissao.geradoPorSlpCode == solicitante.slpCode) ||
+            (emissao.geradoPorEmpId != null && emissao.geradoPorEmpId == empId)) {
             log.warn("Tentativa de usar o proprio codigo de liberacao: contrato {} regra {} usuario {}", contrato, regra, solicitante.chave)
-            avisar("Liberacao ${regra.name} recusada no contrato $contrato: ${solicitante.nome} tentou usar um codigo gerado por ele mesmo")
-            throw IllegalArgumentException("O codigo foi gerado por voce: a liberacao precisa ser feita por outra pessoa.")
+            avisar("Liberação ${regra.name} recusada no contrato $contrato: ${solicitante.nome} tentou usar um código gerado por ele mesmo")
+            throw IllegalArgumentException("O código foi gerado por você: a liberação precisa ser feita por outra pessoa.")
         }
 
         val nonce = novoNonce()
@@ -164,12 +206,12 @@ class LiberacaoContratoService(
         val emitido = store.emitir(hash(nonce), liberacao, ttl, janela,
             Duration.ofSeconds(otpService.janelaSegundos * 2 + 30))
         if (!emitido)
-            throw IllegalStateException("Este codigo ja foi usado. Peca ao liberador o proximo codigo.")
+            throw IllegalStateException("Este código já foi usado. Peça ao liberador o próximo código.")
         runCatching { store.limparFalhas(contrato, regra.name, solicitante.chave) }
 
         log.info("Liberacao {} emitida: contrato {} usuario {} (codigo gerado por {})",
             regra, contrato, solicitante.chave, emissao.geradoPorId)
-        avisar("Liberacao ${regra.name} aceita no contrato $contrato: ${solicitante.nome} usou o codigo gerado por ${emissao.geradoPorNome}")
+        avisar("Liberação ${regra.name} aceita no contrato $contrato: ${solicitante.nome} usou o código gerado por ${emissao.geradoPorNome}")
         return LiberacaoEmitida(nonce, regra.name, contrato, liberacao.expiraEm, liberacao.limite, liberacao.vencimento, liberacao.frete)
     }
 
@@ -181,7 +223,7 @@ class LiberacaoContratoService(
         val regra = RegraLiberacaoContrato.exigir(regraCodigo)
         val nova = store.marcarSolicitacao(contrato, solicitante.chave, regra.name, Duration.ofSeconds(intervaloSolicitacao))
         if (!nova)
-            throw IllegalStateException("Ja existe uma solicitacao recente desta liberacao. Aguarde o liberador.")
+            throw IllegalStateException("Já existe uma solicitação recente desta liberação. Aguarde o liberador.")
         val texto = detalhe
             ?.replace(Regex("[\\r\\n<>]+"), " ")
             ?.trim()
@@ -189,31 +231,19 @@ class LiberacaoContratoService(
             ?.takeIf { it.isNotEmpty() }
         log.info("Solicitacao de liberacao {}: contrato {} usuario {}", regra, contrato, solicitante.chave)
         avisar(buildString {
-            append("Solicitacao de liberacao ${regra.name} (${regra.descricao}): ${solicitante.nome} pede codigo para o contrato $contrato")
+            append("Solicitação de liberação ${regra.name} (${regra.descricao}): ${solicitante.nome} pede código para o contrato $contrato")
             filial?.let { append(", filial $it") }
             texto?.let { append(". Detalhe: $it") }
-            append(". Gere em Aprovacoes > Liberacao de Trava.")
+            append(". Gere em Aprovações > Liberação de Trava.")
         })
     }
 
     /**
-     * Confere, sem reservar nem consumir, que existe nonce valido para cada regra exigida. Usado pela
-     * previa e antes de reservar. Nonce de outra regra, contrato ou usuario e ignorado.
+     * Liberacoes validas entre os nonces enviados, sem exigir nenhuma. Nao reserva nem consome. Nonce de outra
+     * regra, contrato ou usuario e ignorado.
      */
-    fun exigir(contrato: Int, usuario: String, nonces: List<String>?,
-               regras: Set<RegraLiberacaoContrato>): Map<RegraLiberacaoContrato, Liberacao> =
-        resolver(contrato, usuario, nonces, regras).mapValues { it.value.second }
-
-    /** Liberacoes validas entre os nonces enviados, sem exigir nenhuma. Nao reserva nem consome. */
     fun disponiveis(contrato: Int, usuario: String, nonces: List<String>?): Map<RegraLiberacaoContrato, Liberacao> =
         validas(contrato, usuario, nonces).mapValues { it.value.second }
-
-    fun faltantes(contrato: Int, usuario: String, nonces: List<String>?,
-                  regras: Set<RegraLiberacaoContrato>): Set<RegraLiberacaoContrato> {
-        if (regras.isEmpty()) return emptySet()
-        val validas = validas(contrato, usuario, nonces)
-        return regras.filterNot { validas.containsKey(it) }.toSet()
-    }
 
     fun reservar(contrato: Int, usuario: String, nonces: List<String>?,
                  regras: Set<RegraLiberacaoContrato>): ReservaLiberacao {
@@ -224,9 +254,9 @@ class LiberacaoContratoService(
         when (store.reservar(porHash.keys.toList(), token, Duration.ofMinutes(reservaMinutos))) {
             is ResultadoReserva.Ok -> Unit
             is ResultadoReserva.Inexistente ->
-                throw IllegalStateException("A liberacao expirou ou ja foi usada. Peca um novo codigo.")
+                throw IllegalStateException("A liberação expirou ou já foi usada. Peça um novo código.")
             is ResultadoReserva.JaReservado ->
-                throw IllegalStateException("Esta liberacao ja esta sendo usada em outra gravacao deste contrato. Aguarde e tente de novo.")
+                throw IllegalStateException("Esta liberação já está sendo usada em outra gravação deste contrato. Aguarde e tente novamente.")
         }
         return ReservaLiberacao(token, contrato, porHash)
     }
@@ -247,8 +277,8 @@ class LiberacaoContratoService(
             val detalhe = detalhes[liberacao.regraEnum()]
             log.info("Liberacao {} usada: contrato {} usuario {} gerado por {} detalhe {}",
                 liberacao.regra, reserva.contrato, liberacao.usuario, liberacao.geradoPorId, detalhe ?: "-")
-            avisar("Liberacao ${liberacao.regra} usada no contrato ${reserva.contrato} por $usuarioNome " +
-                "(codigo gerado por ${liberacao.geradoPorNome})" + (detalhe?.let { ": $it" } ?: ""))
+            avisar("Liberação ${liberacao.regra} usada no contrato ${reserva.contrato} por $usuarioNome " +
+                "(código gerado por ${liberacao.geradoPorNome})" + (detalhe?.let { ": $it" } ?: ""))
             val regra = liberacao.regraEnum()
             val nomeSolicitante = nomeSeguro(liberacao.usuarioNome, liberacao.usuarioLogin, liberacao.usuario)
                 ?: nomeNeutro(liberacao.usuario)
@@ -294,6 +324,7 @@ class LiberacaoContratoService(
                      regras: Set<RegraLiberacaoContrato>,
                      detalhes: (ReservaLiberacao) -> Map<RegraLiberacaoContrato, String> = { emptyMap() },
                      gravacao: (ReservaLiberacao) -> T): T {
+        if (regras.isNotEmpty()) exigirVinculoConhecido(solicitante)
         val reserva = reservar(contrato, solicitante.chave, nonces, regras)
         val resultado = try {
             gravacao(reserva)
@@ -361,18 +392,19 @@ class LiberacaoContratoService(
         const val ZONA_PADRAO = "America/Porto_Velho"
 
         internal fun resultadoIncerto(e: Throwable): Boolean =
-            generateSequence(e) { it.cause }.take(10).any {
-                it is org.springframework.web.client.ResourceAccessException || it is java.net.SocketTimeoutException
+            generateSequence(e) { it.cause }.take(10).toList().let { causas ->
+                causas.any { it is br.andrew.sap.services.comercial.troca.ResultadoTrocaIncertoException } ||
+                    (!br.andrew.sap.services.abstracts.nadaEnviado(e) && causas.any {
+                        it is org.springframework.web.client.ResourceAccessException || it is java.net.SocketTimeoutException
+                    })
             }
 
-        fun hash(nonce: String): String =
-            MessageDigest.getInstance("SHA-256").digest(nonce.toByteArray(Charsets.UTF_8))
-                .joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+        fun hash(nonce: String): String = sha256Hex(nonce)
     }
 }
 
 /** A acao precisa de liberacao que nao veio (ou expirou). A mensagem lista o que falta. */
 class LiberacaoNecessariaException(val regras: Set<RegraLiberacaoContrato>) : RuntimeException(
-    "Esta operacao precisa de liberacao: " + regras.joinToString("; ") { "${it.descricao} (${it.name})" } +
-        ". Solicite o codigo e informe-o antes de confirmar."
+    "Esta operação precisa de liberação: " + regras.joinToString("; ") { "${it.descricao} (${it.name})" } +
+        ". Solicite o código e informe-o antes de confirmar."
 )

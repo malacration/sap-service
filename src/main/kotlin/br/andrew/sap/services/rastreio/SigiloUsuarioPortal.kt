@@ -7,6 +7,7 @@ import br.andrew.sap.infrastructure.odata.OData
 import br.andrew.sap.model.self.vendafutura.Contrato
 import br.andrew.sap.model.sistema.Autorizacao
 import br.andrew.sap.services.batch.BatchResponse
+import br.andrew.sap.services.comercial.troca.ResultadoTroca
 import org.springframework.core.MethodParameter
 import org.springframework.data.domain.Page
 import org.springframework.data.domain.PageImpl
@@ -23,7 +24,7 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyAdvice
  * ali o campo passaria inteiro. O resto do rastreio (codigo SAP, e-mail corporativo, data) continua.
  *
  * Cobre o que carrega JSON do SAP sem model: texto, Map/OData, listas, BatchResponse, Page, NextLink, o
- * Contrato (unico model com os campos) e a Autorizacao (o U_payload guarda quem pediu). Outro model nao tem os
+ * ResultadoTroca, o Contrato (unico model com os campos) e a Autorizacao (o U_payload guarda quem pediu). Outro model nao tem os
  * campos e passa como esta.
  */
 object SigiloUsuarioPortal {
@@ -46,7 +47,11 @@ object SigiloUsuarioPortal {
         is Map<*, *> -> limparMapa(valor, identidade) ?: valor
         is Collection<*> -> limparLista(valor, identidade) ?: valor
         is Array<*> -> limparLista(valor.asList(), identidade)?.toTypedArray() ?: valor
-        is BatchResponse -> valor.body?.let { limparTexto(it) }?.takeIf { it != valor.body }?.let { valor.copy(body = it) } ?: valor
+        is BatchResponse -> limparBatch(valor)
+        is ResultadoTroca -> {
+            val respostas = valor.respostas.map(::limparBatch)
+            if (respostas == valor.respostas) valor else valor.copy(respostas = respostas)
+        }
         is Contrato -> valor.semUsuarioPortal()
         // a venda retida guarda quem pediu no U_payload (CarimboPortal.guardarCriador) para a aprovacao; o
         // registro e lido do SAP a cada pedido, entao limpar a resposta nao muda o que a aprovacao usa
@@ -54,6 +59,13 @@ object SigiloUsuarioPortal {
         is NextLink<*> -> limparLista(valor.content, identidade)?.let { NextLink(it, valor.nextLink) } ?: valor
         is Page<*> -> limparLista(valor.content, identidade)?.let { PageImpl<Any>(it.map { i -> i as Any }, valor.pageable, valor.totalElements) } ?: valor
         else -> valor
+    }
+
+    private fun limparBatch(resposta: BatchResponse): BatchResponse {
+        val corpo = resposta.body?.let(::limparTexto)
+        val mensagem = resposta.errorMessage?.let(::limparTexto)
+        return if (corpo == resposta.body && mensagem == resposta.errorMessage) resposta
+        else resposta.copy(body = corpo, errorMessage = mensagem)
     }
 
     private val leitor = JacksonMappers.kotlin()

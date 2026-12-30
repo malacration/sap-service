@@ -56,8 +56,8 @@ class VinculoAdiantamentoBatchFactory(
         val novoEntry = requireNotNull(novo.docEntry) { "Adiantamento novo sem DocEntry" }
         val entries = antigos.map { requireNotNull(it.docEntry) { "Adiantamento anterior sem DocEntry" } }
         require(novoEntry !in entries && entries.toSet().size == entries.size) { "Adiantamentos duplicados" }
-        require(log.U_Contrato == contrato && log.U_NovoEntry == novoEntry) { "Auditoria nao corresponde a operacao" }
-        require(log.Code.isNotBlank() && log.Code.length <= 50) { "Codigo de auditoria invalido" }
+        require(log.U_Contrato == contrato && log.U_NovoEntry == novoEntry) { "Auditoria não corresponde à operação" }
+        require(log.Code.isNotBlank() && log.Code.length <= 50) { "Código de auditoria inválido" }
         val novoNumero = requireNotNull(novo.docNum?.toIntOrNull()) { "Adiantamento novo sem DocNum" }
         val novoValor = BigDecimal(requireNotNull(novo.DocTotal) { "Adiantamento novo sem valor" })
         val historico = antigos.map { antigo ->

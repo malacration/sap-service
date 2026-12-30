@@ -47,20 +47,38 @@ class ExecutorOperacoesVendaFutura(
 ) {
     private val logger = LoggerFactory.getLogger(ExecutorOperacoesVendaFutura::class.java)
 
-    fun consultar(id: String): OperacaoVendaFutura? = store.buscar(id)
+    /** A operacao que morreu com a aplicacao fica PENDENTE ou EXECUTANDO: a tela esperaria para sempre em vez de oferecer a repeticao. */
+    fun consultar(id: String): OperacaoVendaFutura? = store.buscar(id)?.let {
+        if (!it.situacao.ativa || !abandonada(it)) it
+        else it.com(SituacaoOperacao.ERRO, "A operação foi interrompida antes de terminar. Tente novamente: a nova tentativa confere no SAP " +
+            "o que já foi gravado antes de escrever.").copy(codigo = RESULTADO_DESCONHECIDO)
+    }
 
     fun iniciar(id: String, tipo: String, contrato: Int, usuario: String, acao: () -> List<DocumentoGerado>): Submissao =
         iniciarComResultado(id, tipo, contrato, usuario) { ResultadoOperacao(acao()) }
 
+    /**
+     * Como [iniciar], mas a operacao CONCLUIDA so e devolvida se [concluidaValida] confirmar que o resultado ainda
+     * vale no SAP (ex.: o adiantamento continua vinculado). Senao roda de novo com o mesmo id.
+     */
+    fun iniciar(id: String, tipo: String, contrato: Int, usuario: String, concluidaValida: (OperacaoVendaFutura) -> Boolean,
+                acao: () -> List<DocumentoGerado>): Submissao =
+        iniciarComResultado(id, tipo, contrato, usuario, concluidaValida) { ResultadoOperacao(acao()) }
+
     /** Same as [iniciar], for actions that also report warnings ([ResultadoOperacao.avisos]). */
-    fun iniciarComResultado(id: String, tipo: String, contrato: Int, usuario: String, acao: () -> ResultadoOperacao): Submissao {
+    fun iniciarComResultado(id: String, tipo: String, contrato: Int, usuario: String, acao: () -> ResultadoOperacao): Submissao =
+        iniciarComResultado(id, tipo, contrato, usuario, { true }, acao)
+
+    fun iniciarComResultado(id: String, tipo: String, contrato: Int, usuario: String,
+                            concluidaValida: (OperacaoVendaFutura) -> Boolean,
+                            acao: () -> ResultadoOperacao): Submissao {
         val existente = store.buscar(id)
-        if (existente != null && (existente.situacao == SituacaoOperacao.CONCLUIDO ||
+        if (existente != null && ((existente.situacao == SituacaoOperacao.CONCLUIDO && concluidaValida(existente)) ||
                 (existente.situacao.ativa && !abandonada(existente))))
             return Submissao(existente, false)
         if (existente == null && trava.ocupado(contrato))
-            throw ContratoOcupadoException("Ja existe uma operacao em andamento para este contrato")
-        val operacao = OperacaoVendaFutura(id, tipo, contrato, SituacaoOperacao.PENDENTE, usuario, "Aguardando execucao",
+            throw ContratoOcupadoException("Já existe uma operação em andamento para este contrato")
+        val operacao = OperacaoVendaFutura(id, tipo, contrato, SituacaoOperacao.PENDENTE, usuario, "Aguardando execução",
             execucao = UUID.randomUUID().toString())
         // Two retries of the same failed operation (double click, two tabs): only one wins the
         // ERRO -> PENDENTE swap and is queued; the other just gets the current state.
@@ -70,7 +88,8 @@ class ExecutorOperacoesVendaFutura(
             // leva o usuario logado para a thread do job: o rastreio (U_portal_* e historico do contrato) le dele
             executor.execute(DelegatingSecurityContextRunnable { executar(operacao, acao) })
         } catch (e: Exception) {
-            val erro = operacao.com(SituacaoOperacao.ERRO, "Fila de operacoes cheia; tente novamente em instantes")
+            val erro = operacao.com(SituacaoOperacao.ERRO, "Fila de operações cheia; tente novamente em instantes")
+                .copy(codigo = FILA_CHEIA)
             store.substituir(operacao, erro)
             return Submissao(erro, true)
         }
@@ -83,27 +102,28 @@ class ExecutorOperacoesVendaFutura(
             !trava.ocupado(operacao.contrato)
 
     private fun executar(operacao: OperacaoVendaFutura, acao: () -> ResultadoOperacao) {
-        val executando = operacao.com(SituacaoOperacao.EXECUTANDO, "Em execucao")
+        val executando = operacao.com(SituacaoOperacao.EXECUTANDO, "Em execução")
         if (!store.substituir(operacao, executando)) {
             logger.info("Operacao {} foi assumida por outra execucao; esta nao roda", operacao.id)
             return
         }
         val final = try {
             val resultado = acao()
-            executando.com(SituacaoOperacao.CONCLUIDO, if (resultado.avisos.isEmpty()) "Concluido" else "Concluido com avisos",
+            executando.com(SituacaoOperacao.CONCLUIDO, if (resultado.avisos.isEmpty()) "Concluído" else "Concluído com avisos",
                 resultado.documentos, resultado.avisos)
         } catch (e: BatchRecusadoException) {
-            executando.com(SituacaoOperacao.ERRO, "O SAP recusou a operacao e nada foi gravado: ${e.message}")
+            executando.com(SituacaoOperacao.ERRO, "O SAP recusou a operação e nada foi gravado: ${e.message}")
         } catch (e: ContratoOcupadoException) {
             executando.com(SituacaoOperacao.ERRO, e.message)
         } catch (e: IllegalArgumentException) {
-            executando.com(SituacaoOperacao.ERRO, e.message)
+            comErro(executando, e)
         } catch (e: IllegalStateException) {
-            executando.com(SituacaoOperacao.ERRO, e.message).copy(codigo = (e as? ErroComCodigo)?.codigo)
+            comErro(executando, e)
         } catch (e: Exception) {
             logger.error("Operacao {} do contrato {} terminou sem resultado conhecido", operacao.id, operacao.contrato, e)
             executando.com(SituacaoOperacao.ERRO, "Resultado desconhecido (${e.message}). " +
-                "Tente novamente: a nova tentativa confere no SAP o que ja foi gravado antes de escrever.")
+                "Tente novamente: a nova tentativa confere no SAP o que já foi gravado antes de escrever.")
+                .copy(codigo = RESULTADO_DESCONHECIDO)
         }
         try {
             if (!store.substituir(executando, final))
@@ -113,7 +133,16 @@ class ExecutorOperacoesVendaFutura(
         }
     }
 
+    private fun comErro(executando: OperacaoVendaFutura, e: Exception): OperacaoVendaFutura {
+        val erro = e as? ErroComCodigo
+        return executando.com(SituacaoOperacao.ERRO, e.message, erro?.documentos.orEmpty()).copy(codigo = erro?.codigo)
+    }
+
     companion object {
         private val ABANDONO = Duration.ofMinutes(5)
+        /** Codigo do erro quando a operacao nem entrou na fila: nada rodou, pode repetir. */
+        const val FILA_CHEIA = "FILA_CHEIA"
+        /** Codigo da falha inesperada: nao se sabe se gravou. A tela decide por ele, nao pelo texto. */
+        const val RESULTADO_DESCONHECIDO = "RESULTADO_DESCONHECIDO"
     }
 }

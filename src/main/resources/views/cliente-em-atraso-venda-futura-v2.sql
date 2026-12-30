@@ -11,4 +11,7 @@ WHERE
     AND dp."CardCode" = :cardCode
     AND p."Status" = 'O'
     AND p."InsTotal" <> 0
-    AND IFNULL(dp."U_vencimento_original", p."DueDate") <= :dataLimite
+    AND (
+        (dp."U_vencimento_original" IS NOT NULL AND dp."U_vencimento_original" <= :dataLimite)
+        OR (dp."U_vencimento_original" IS NULL AND p."DueDate" <= :dataLimite)
+    )

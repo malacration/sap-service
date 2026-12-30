@@ -10,6 +10,7 @@ import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 import tools.jackson.module.kotlin.KotlinModule
 import java.time.Clock
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -62,6 +63,9 @@ object CarimboPortal {
     fun ativar(tipo: TipoCarimbo) { ativos += tipo }
     fun desativar(tipo: TipoCarimbo) { ativos -= tipo }
     fun ativo(tipo: TipoCarimbo) = tipo in ativos
+
+    /** Data de hoje da venda futura (venda-futura.zona-negocio): o servidor roda em UTC, onde depois das 20h ja e amanha. */
+    fun hoje(): LocalDate = agora().toLocalDate()
 
     fun agora(): LocalDateTime = LocalDateTime.now(clock.withZone(zona)).truncatedTo(ChronoUnit.SECONDS)
 

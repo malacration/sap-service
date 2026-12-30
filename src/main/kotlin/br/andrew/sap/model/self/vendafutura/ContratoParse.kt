@@ -16,12 +16,12 @@ class ContratoParse {
          */
         fun parse(doc : Document, localidade : Int? = null, regiaoCode : String? = null) : Contrato{
             return Contrato(
-                doc.docEntry ?: throw Exception("A propriedade docEntry nao pode ser null"),
+                doc.docEntry ?: throw Exception("A propriedade docEntry não pode ser null"),
                 doc.CardCode,
                 parseDocumentLines(doc.DocumentLines),
                 doc.salesPersonCode,
-                doc.cardName ?: throw Exception("Nome do cliente nao pode ser nulo"),
-                doc.getBPL_IDAssignedToInvoice().toIntOrNull() ?: throw Exception("Nao foi possivel obter o id da filial"),
+                doc.cardName ?: throw Exception("Nome do cliente não pode ser nulo"),
+                doc.getBPL_IDAssignedToInvoice().toIntOrNull() ?: throw Exception("Não foi possível obter o id da filial"),
                 //freteDespesaAdicional, nao totalDespesaAdicional: o segundo soma TODAS as
                 //despesas do pedido. Qualquer despesa que nao fosse frete nascia dentro do
                 //U_valorFrete e desalinhava o rateio das retiradas, dos dois lados (aqui e na
@@ -37,14 +37,14 @@ class ContratoParse {
 
         fun parse(line : DocumentLines) : Item{
             return Item(
-                line.ItemCode ?: throw Exception("A propriedade ItemCode nao pode ser null"),
-                line.ItemDescription ?: throw Exception("A propriedade ItemDescription nao pode ser null"),
-                line.U_preco_negociado ?: throw Exception("A propriedade U_preco_negociado nao pode ser null"),
-                line.Quantity.toDoubleOrNull() ?: throw Exception("A propriedade Quantity nao pode ser null"),
-                line.U_preco_base ?: throw Exception("A propriedade U_preco_base nao pode ser null"),
-                line.DiscountPercent  ?: throw Exception("A propriedade DiscountPercent nao pode ser null"),
-                line.CommisionPercent  ?: throw Exception("A propriedade CommisionPercent nao pode ser null"),
-                line.MeasureUnit  ?: throw Exception("A propriedade MeasureUnit nao pode ser null")
+                line.ItemCode ?: throw Exception("A propriedade ItemCode não pode ser null"),
+                line.ItemDescription ?: throw Exception("A propriedade ItemDescription não pode ser null"),
+                line.U_preco_negociado ?: throw Exception("A propriedade U_preco_negociado não pode ser null"),
+                line.Quantity.toDoubleOrNull() ?: throw Exception("A propriedade Quantity não pode ser null"),
+                line.U_preco_base ?: throw Exception("A propriedade U_preco_base não pode ser null"),
+                line.DiscountPercent  ?: throw Exception("A propriedade DiscountPercent não pode ser null"),
+                line.CommisionPercent  ?: throw Exception("A propriedade CommisionPercent não pode ser null"),
+                line.MeasureUnit  ?: throw Exception("A propriedade MeasureUnit não pode ser null")
             ).also { it.U_idTabela = line.U_idTabela ?: line.PriceList }
         }
 

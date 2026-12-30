@@ -8,6 +8,7 @@ import br.andrew.sap.services.security.interfaces.RuleService
 import io.jsonwebtoken.Claims
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Converte os claims de um token Keycloak no [User] usado pelo sistema.
@@ -15,9 +16,10 @@ import org.springframework.stereotype.Component
  * Regras (definidas pelo projeto):
  *  - As roles do app vem direto das roles do Keycloak (realm + client). Ex.:
  *    role `vendedor` no Keycloak casa com a role `vendedor` do rules.yml.
- *  - As filiais vem do cadastro do SAP, como no login interno (atribuicao de
- *    filial do colaborador ou filial do vendedor), somadas as roles no formato
- *    `filial-{id}-{nome}`: o `{id}` e o BPLId; `{nome}` e so para leitura.
+ *  - As filiais vem so do cadastro do SAP, como no login interno (atribuicao de
+ *    filial do colaborador ou filial do vendedor). As roles antigas
+ *    `filial-{id}-{nome}` podem continuar no Keycloak, mas nao dao acesso: so
+ *    geram um aviso no log quando o SAP nao confirma a filial.
  *  - Identidade: o EmployeeID (codigo de colaborador) vem do claim
  *    [KeycloakProperties.sapIdClaim] (ex.: `sap_code=10`). Por padrao o usuario
  *    opera como colaborador (EmployeesInfo, id = EmployeeID). Porem, se o
@@ -36,6 +38,8 @@ class KeycloakUserMapper(
 
     private val log = LoggerFactory.getLogger(KeycloakUserMapper::class.java)
     private val filialPrefix = "filial-"
+    /** Avisos de role de filial ja escritos: o mapper roda a cada requisicao. */
+    private val avisados = ConcurrentHashMap.newKeySet<Pair<Int, Set<Int>>>()
 
     fun toUser(claims: Claims): User {
         val todas = extractRoles(claims)
@@ -50,10 +54,6 @@ class KeycloakUserMapper(
         }
         // Fora disso o perfil de integracao nunca vale; demais perfis inalterados.
         val roles = todas.filterNot { it.equals(ROLE_INTEGRACAO_CONTAS_PAGAR, ignoreCase = true) }
-        val businessPlaces = roles
-            .filter { it.startsWith(filialPrefix, ignoreCase = true) }
-            .mapNotNull { parseFilialId(it) }
-            .distinct()
         // So conta como permissao a role que de fato existe no rules.yml; isso
         // descarta as roles tecnicas do Keycloak (default-roles-*, offline_access,
         // uma_authorization) e detecta usuario sem nenhuma permissao real.
@@ -84,14 +84,19 @@ class KeycloakUserMapper(
         }
 
         // Se o colaborador tem um vendedor vinculado no SAP, opera como vendedor.
-        // Falha na consulta nao e "sem vendedor": nesse caso as filiais do SAP
-        // ficam de fora, senao um vendedor herdaria as filiais de colaborador.
+        // Falha na consulta nao e "sem vendedor": nesse caso o login fica sem
+        // filial, senao um vendedor herdaria as filiais de colaborador.
         val vinculo = runCatching { employeesInfoService.getSalesPersonCodeByEmployeeId(employeeId!!) }
             .onFailure { log.warn("Falha ao buscar vendedor vinculado ao colaborador $employeeId", it) }
         val salesPersonCode = vinculo.getOrNull()
         val origin = if (salesPersonCode != null) UserOriginEnum.SalePerson else UserOriginEnum.EmployeesInfo
         val id = (salesPersonCode ?: employeeId).toString()
-        val filiaisSap = if (vinculo.isSuccess) filiaisDoSap(employeeId!!, salesPersonCode) else listOf()
+        val filiais = if (vinculo.isSuccess) filiaisDoSap(employeeId!!, salesPersonCode) else null
+        val filiaisColaborador = if (User.VIEWER in appRoles && (salesPersonCode != null || vinculo.isFailure))
+            filiaisDoSap(employeeId!!, null) else listOf()
+        // so as filiais em que o login age: a do cadastro de colaborador do viewer vinculado a vendedor serve apenas para leitura
+        if (filiais != null)
+            avisarFiliaisSoNoKeycloak(employeeId!!, roles, filiais)
 
         return User(
             id = id,
@@ -100,29 +105,43 @@ class KeycloakUserMapper(
             userName = preferredUsername ?: email ?: claims.subject,
             emailAddress = email ?: preferredUsername,
             _password = null,
-            bussinesPlace = (filiaisSap + businessPlaces).distinct(),
+            bussinesPlace = filiais.orEmpty().distinct(),
             roles = appRoles,
         ).also {
             it.employeeId = employeeId
             it.salesPersonCode = salesPersonCode
+            it.vinculoVendedorFalhou = vinculo.isFailure
+            it.filiaisNaoConsultadas = filiais == null
+            if (User.VIEWER in appRoles && (salesPersonCode != null || vinculo.isFailure))
+                it.filiaisColaborador = filiaisColaborador.orEmpty().distinct()
         }
     }
 
     /**
      * Filiais do cadastro do SAP, mesma fonte do login interno: vendedor usa a
      * filial do OSLP (@RO_FILIAL_LINHA), colaborador usa a atribuicao de filial
-     * (HEM10). As roles `filial-*` do Keycloak continuam somando por cima.
-     * Falha no SAP nao derruba o login: so deixa de somar as filiais de la.
+     * (HEM10). Falha no SAP nao derruba o login: devolve nulo, e ele fica sem filial.
      */
-    private fun filiaisDoSap(employeeId: Int, salesPersonCode: Int?): List<Int> {
+    private fun filiaisDoSap(employeeId: Int, salesPersonCode: Int?): List<Int>? {
         return try {
             (if (salesPersonCode != null) bussinessPlaceService.getFilialBySalesPerson(salesPersonCode)
             else bussinessPlaceService.getFilialByEmployee(employeeId))
                 .map { it.BPLId }
         } catch (e: Exception) {
             log.warn("Falha ao buscar filiais no SAP do colaborador $employeeId", e)
-            listOf()
+            null
         }
+    }
+
+    /**
+     * Quem ainda dependia das roles `filial-*`: uma linha por colaborador e filiais, so com os codigos (sem nome, login
+     * ou e-mail). Nao roda quando a consulta ao SAP falhou, que nao diz nada sobre o cadastro.
+     */
+    private fun avisarFiliaisSoNoKeycloak(employeeId: Int, roles: List<String>, noSap: List<Int>) {
+        val naoConfirmadas = roles.filter { it.startsWith(filialPrefix, ignoreCase = true) }
+            .mapNotNull { parseFilialId(it) }.toSortedSet() - noSap.toSet()
+        if (naoConfirmadas.isNotEmpty() && avisados.add(employeeId to naoConfirmadas))
+            log.warn("Role de filial do Keycloak fora das filiais do login no SAP, ignorada: colaborador={} filiais={}", employeeId, naoConfirmadas)
     }
 
     /**

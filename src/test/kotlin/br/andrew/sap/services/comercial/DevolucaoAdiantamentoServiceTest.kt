@@ -43,7 +43,7 @@ class DevolucaoAdiantamentoServiceTest {
     private val batch = mock<BatchService>()
     private val sql = mock<SqlQueriesService>()
     private val service = DevolucaoAdiantamentoService(downPayments, candidatos, boletos, ConferenciaPixAdiantamento(pix), creditNotes, logs, batch, sql,
-        TravaContratoVendaFutura(mock<ObjectProvider<StringRedisTemplate>>()))
+        TravaContratoVendaFutura(mock<ObjectProvider<StringRedisTemplate>>(), true))
     private val solicitante = Solicitante("7", "Financeiro")
 
     private fun snapshot(pago: String = "0") = SnapshotCandidatoVinculo(3, 30, "2026-12-01", "C1", 1, BigDecimal("500.00"),
@@ -99,6 +99,19 @@ class DevolucaoAdiantamentoServiceTest {
         assertEquals(500.0, linha.U_Valor)
     }
 
+    /** O encerramento e a equalizacao leem "sem conexao" como nada gravado: a leitura depois do changeset nao pode sair assim. */
+    @Test
+    fun `sem conexao ao ler a devolucao ja gravada e resultado incerto, nunca nada gravado`() {
+        cenarioOk()
+        whenever(batch.run(any<BatchList>())).thenAnswer {
+            whenever(sql.execute(eq("devolucao-adiantamento.sql"), any<Parameter>())).thenThrow(org.springframework.web.client.ResourceAccessException("I/O error", java.net.ConnectException("Connection refused")))
+            listOf<br.andrew.sap.services.batch.BatchResponse>()
+        }
+        val andamento = br.andrew.sap.services.comercial.operacao.AndamentoOperacao()
+        val erro = assertThrows<Exception> { andamento.gravar { service.executar(1, 3, solicitante) } }
+        assertEquals("RESULTADO_INCERTO", (andamento.falha(erro, "") as br.andrew.sap.services.comercial.operacao.ErroComCodigo).codigo)
+    }
+
     @Test
     fun `changeset recusado nao registra historico`() {
         val historico = br.andrew.sap.services.rastreio.HistoricoDeTeste()
@@ -147,7 +160,7 @@ class DevolucaoAdiantamentoServiceTest {
     fun `ja devolvido por outro contrato e recusado`() {
         jaDevolvido(comentarioOrin = "Adiantamento 30 devolvido no portal por F em 2026-12-16 10:00 (contrato 12)")
         val e = assertThrows<IllegalStateException> { service.executar(1, 3, solicitante) }
-        assertTrue(e.message!!.contains("nao por este contrato"))
+        assertTrue(e.message!!.contains("não por este contrato"))
         verify(batch, never()).run(any<BatchList>())
     }
 
@@ -179,19 +192,28 @@ class DevolucaoAdiantamentoServiceTest {
         whenever(boletos.consultar(3, 1)).thenReturn(listOf(StatusBoletoAdiantamento("123", "Aguardando Cancelamento")))
         assertTrue(assertThrows<IllegalStateException> { service.executar(1, 3, solicitante) }.message!!.contains("Aguardando Cancelamento"))
         doThrow(RuntimeException("odbc")).whenever(boletos).consultar(3, 1)
-        assertTrue(assertThrows<IllegalStateException> { service.executar(1, 3, solicitante) }.message!!.contains("Nao foi possivel consultar o boleto"))
+        assertTrue(assertThrows<IllegalStateException> { service.executar(1, 3, solicitante) }.message!!.contains("Não foi possível consultar o boleto"))
         verify(batch, never()).run(any<BatchList>())
     }
 
     @Test
-    fun `pix pago e baixado e o adiantamento nao e devolvido, pix valido nao pago bloqueia`() {
+    fun `pix pago e baixado e o adiantamento nao e devolvido, banco sem resposta recusa`() {
         cenarioOk()
         odpi(pix = ",\"U_pix_reference\":\"abc\",\"U_pix_consultar_ate\":\"2999-01-01T00:00:00-03:00\"")
         whenever(pix.verificaPixEhBaixa(any<Document>(), any())).thenReturn(Transaction("abc").also { it.paid = true })
         assertTrue(assertThrows<IllegalStateException> { service.executar(1, 3, solicitante) }.message!!.contains("foi pago"))
-        whenever(pix.verificaPixEhBaixa(any<Document>(), any())).thenReturn(Transaction("abc"))
-        assertTrue(assertThrows<IllegalStateException> { service.executar(1, 3, solicitante) }.message!!.contains("PIX ainda valido"))
+        whenever(pix.verificaPixEhBaixa(any<Document>(), any())).thenThrow(RuntimeException("banco"))
+        assertTrue(assertThrows<IllegalStateException> { service.executar(1, 3, solicitante) }.message!!.contains("Não foi possível consultar o PIX"))
         verify(batch, never()).run(any<BatchList>())
+    }
+
+    @Test
+    fun `pix valido e nao pago nao impede devolver`() {
+        cenarioOk()
+        odpi(pix = ",\"U_pix_reference\":\"abc\",\"U_pix_consultar_ate\":\"2999-01-01T00:00:00-03:00\"")
+        whenever(pix.verificaPixEhBaixa(any<Document>(), any())).thenReturn(Transaction("abc"))
+        service.executar(1, 3, solicitante)
+        verify(batch).run(any<BatchList>())
     }
 
     @Test
@@ -206,7 +228,7 @@ class DevolucaoAdiantamentoServiceTest {
     @Test
     fun `adiantamento travado por outra operacao ou desvinculado antes do changeset nao e devolvido`() {
         cenarioOk()
-        val trava = TravaContratoVendaFutura(mock<ObjectProvider<StringRedisTemplate>>())
+        val trava = TravaContratoVendaFutura(mock<ObjectProvider<StringRedisTemplate>>(), true)
         val comTrava = DevolucaoAdiantamentoService(downPayments, candidatos, boletos, ConferenciaPixAdiantamento(pix), creditNotes, logs,
             batch, sql, trava)
         trava.executarAdiantamentos(listOf(3)) {
@@ -220,5 +242,20 @@ class DevolucaoAdiantamentoServiceTest {
                "DocumentLines":[],"DocumentInstallments":[{"InstallmentId":1,"Total":500.0}]}""")))
         assertThrows<IllegalStateException> { service.executar(1, 3, solicitante) }
         verify(batch, never()).run(any<BatchList>())
+    }
+
+    @Test
+    fun `bloqueios do banco - um aviso por boleto ativo ou nao consultado, em uma consulta so`() {
+        fun aberto(n: Int) = AdiantamentoContrato(n, n, "2027-01-01", BigDecimal("500"), "N", "O", BigDecimal.ZERO, BigDecimal.ZERO, 0)
+        val lista = listOf(aberto(1), aberto(2), aberto(3))
+        whenever(boletos.consultarVarios(listOf(1, 2, 3), 1)).thenReturn(mapOf(
+            1 to Result.success(listOf(StatusBoletoAdiantamento("11", "Cancelado"))),
+            2 to Result.success(listOf(StatusBoletoAdiantamento("22", "Confirmado"))),
+            3 to Result.failure(BoletoNaoVerificadoException("fora do ar"))))
+        assertEquals(listOf(
+            "Adiantamento Nº 2: boleto ativo no banco (Confirmado, nosso número 22). Peça o cancelamento na cobrança e tente novamente.",
+            "Adiantamento Nº 3: não foi possível consultar o boleto no BankPlus (fora do ar)"), service.bloqueiosDoBanco(lista, 1))
+        whenever(boletos.consultarVarios(any(), any())).thenThrow(RuntimeException("odbc"))
+        assertEquals(3, service.bloqueiosDoBanco(lista, 1).size)
     }
 }

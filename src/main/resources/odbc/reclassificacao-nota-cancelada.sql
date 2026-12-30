@@ -13,7 +13,8 @@ SELECT
     nota."DocNum"         AS "DocNum",
     nota."U_venda_futura" AS "Contrato",
     lancamento."TransId"  AS "TransId",
-    lancamento."LocTotal" AS "Valor"
+    lancamento."LocTotal" AS "Valor",
+    TO_VARCHAR(lancamento."RefDate", 'YYYY-MM-DD') AS "Data"
 FROM OINV nota
 JOIN OJDT lancamento
     ON lancamento."Ref1" = CAST(nota."DocNum" AS NVARCHAR(20))

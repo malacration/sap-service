@@ -81,7 +81,11 @@ class JournalEntriesService(env: SapEnvrioment, restTemplate: RestTemplate, auth
 
     }
 
-    fun saveOrRecouverReference(entry: JournalEntry): JournalEntry {
+    /**
+     * [comMemo]: tambem exige o mesmo Memo. A Reference costuma ser um DocNum, que se repete entre series e
+     * filiais; sem o Memo, o lancamento de outro documento com o mesmo numero era devolvido e nada era gravado.
+     */
+    fun saveOrRecouverReference(entry: JournalEntry, comMemo: Boolean = false): JournalEntry {
         return if(entry.Reference != null){
             val filter = if(entry.TransactionCode == null)
                 Filter(
@@ -92,6 +96,7 @@ class JournalEntriesService(env: SapEnvrioment, restTemplate: RestTemplate, auth
                     Predicate("Reference", entry.Reference!!, Condicao.EQUAL),
                     Predicate("TransactionCode", entry.TransactionCode!!, Condicao.EQUAL),
                 )
+            if (comMemo) filter.propertie.add(Predicate("Memo", entry.memo, Condicao.EQUAL))
             get(filter).tryGetValues<JournalEntry>().firstOrNull() ?: save(entry).tryGetValue()
         }
         else

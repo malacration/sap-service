@@ -14,5 +14,9 @@ data class MeuUsuarioDto(
     val origin: String,
     val bussinesPlace: List<Int>,
     val roles: List<String>,
-    val vendedor: VendedorVinculadoDto?
+    val vendedor: VendedorVinculadoDto?,
+    /** User.salesPersonCode: so o login SSO preenche; no login antigo de vendedor o codigo e o proprio [id]. */
+    val salesPersonCode: Int? = null,
+    /** User.avisoFilial: o que falta no cadastro quando o login esta sem filial. */
+    val avisoFilial: String? = null
 )

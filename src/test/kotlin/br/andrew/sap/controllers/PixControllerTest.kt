@@ -4,6 +4,7 @@ import br.andrew.sap.infrastructure.configurations.uzzipay.UzziPayEnvrioment
 import br.andrew.sap.infrastructure.odata.Filter
 import br.andrew.sap.infrastructure.odata.OData
 import br.andrew.sap.model.comercial.PixRequestAdiantamento
+import br.andrew.sap.model.dto.PixGeradoResponse
 import br.andrew.sap.model.authentication.User
 import br.andrew.sap.model.authentication.UserOriginEnum
 import br.andrew.sap.model.sap.documents.DocumentTypes
@@ -29,7 +30,12 @@ import org.mockito.kotlin.any
 import org.mockito.kotlin.doThrow
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.whenever
+import br.andrew.sap.services.comercial.ContratoOcupadoException
+import br.andrew.sap.services.comercial.travaLocal
 import java.math.BigDecimal
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import br.andrew.sap.controllers.financeiro.PixController
 
 class PixControllerTest {
@@ -46,7 +52,7 @@ class PixControllerTest {
         "PIX-ITEM",
         66,
         0.0
-    )
+    ).also { it.travaPix = travaLocal(); it.saldoPixPedido = mock(br.andrew.sap.services.uzzipay.SaldoPixPedidoService::class.java); it.camposPix = mock(br.andrew.sap.services.uzzipay.PixCamposSap::class.java) }
 
     private val user = User(
         "1",
@@ -100,7 +106,7 @@ class PixControllerTest {
     }
 
     @Test
-    fun falhaAoGravarPixNaParcelaEstornaPorDevolucao() {
+    fun falhaAoGravarPixDePedidoPreservaReferenciaParaConciliacao() {
         whenever(pixDynamicService.genereateFor(any<RequestPixImmediate>())).thenReturn(retornoPix())
         whenever(adiantamentoService.save(any())).thenReturn(odataAdiantamentoSalvo())
         whenever(adiantamentoService.getById(321)).thenReturn(odataAdiantamentoComParcelas())
@@ -109,9 +115,12 @@ class PixControllerTest {
 
         val erro = assertThrows<RuntimeException> { controller.gerarChavePixByValor(request(), user) }
 
-        assertTrue((erro.message ?: "").contains("não persistiu"))
-        verify(adiantamentoService)
-            .estornarPorDevolucao(any(), eq("Estorno automatico por falha ao gravar dados do PIX."))
+        assertTrue((erro.message ?: "").contains("conciliação manual"))
+        verify(adiantamentoService, never()).estornarPorDevolucao(any(), any())
+        org.mockito.kotlin.argumentCaptor<br.andrew.sap.model.sap.documents.DownPayment>().apply {
+            verify(adiantamentoService).save(capture())
+            assertTrue(firstValue.comments.orEmpty().contains("[PIX-REF:ref-123]"))
+        }
     }
 
     @Test
@@ -124,10 +133,78 @@ class PixControllerTest {
         whenever(adiantamentoService.estornarPorDevolucao(any(), any()))
             .thenThrow(RuntimeException("sem permissao"))
 
-        val erro = assertThrows<Exception> { controller.gerarChavePixByValor(request(), user) }
+        val avulso = PixRequestAdiantamento("TEST", BigDecimal("82.00"), 3)
+        val erro = assertThrows<Exception> { controller.gerarChavePixByValor(avulso, user) }
 
         assertTrue((erro.message ?: "").contains("654"))
         assertTrue((erro.message ?: "").contains("devolucao manual"))
+    }
+
+    @Test
+    fun doisCliquesNoMesmoPedidoSoGeramUmPix() {
+        val chegouAoBanco = CountDownLatch(1)
+        val continuar = CountDownLatch(1)
+        val executor = Executors.newSingleThreadExecutor()
+        whenever(pixDynamicService.genereateFor(any<RequestPixImmediate>())).thenAnswer {
+            chegouAoBanco.countDown()
+            check(continuar.await(5, TimeUnit.SECONDS))
+            retornoPix()
+        }
+        whenever(adiantamentoService.save(any())).thenReturn(odataAdiantamentoSalvo())
+        whenever(adiantamentoService.getById(321)).thenReturn(odataAdiantamentoComParcelas())
+        try {
+            val primeira = executor.submit<PixGeradoResponse> { controller.gerarChavePixByValor(request(), user) }
+            assertTrue(chegouAoBanco.await(5, TimeUnit.SECONDS))
+            assertThrows<ContratoOcupadoException> { controller.gerarChavePixByValor(request(), user) }
+            continuar.countDown()
+            primeira.get(5, TimeUnit.SECONDS)
+            verify(pixDynamicService).genereateFor(any<RequestPixImmediate>())
+            verify(adiantamentoService).save(any())
+        } finally {
+            continuar.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun campoSapAusenteImpedeEmissaoNoBanco() {
+        doThrow(IllegalStateException("Campos PIX ausentes")).whenever(controller.camposPix).exigir()
+        assertThrows<IllegalStateException> { controller.gerarChavePixByValor(request(), user) }
+        verify(pixDynamicService, never()).genereateFor(any<RequestPixImmediate>())
+    }
+
+    @Test
+    fun adiantamentoAbertoIndicaONumeroParaOCancelamento() {
+        whenever(adiantamentoService.get(any<Filter>())).thenReturn(
+            odata("""[{"CardCode":"TEST","BPL_IDAssignedToInvoice":"3","DocEntry":321,"DocNum":"654",
+                "DocumentInstallments":[{"InstallmentId":1,"Total":82.0,"U_pix_reference":"ref-1"}]}]""")
+        )
+
+        val erro = assertThrows<IllegalStateException> { controller.gerarChavePixByValor(request(), user) }
+
+        assertTrue(erro.message.orEmpty().contains("adiantamento Nº 654"))
+        assertTrue(erro.message.orEmpty().contains("financeiro o cancelamento"))
+        verify(controller.saldoPixPedido, never()).exigirDisponivel(any(), any())
+        verify(pixDynamicService, never()).genereateFor(any<RequestPixImmediate>())
+    }
+
+    @Test
+    fun saldoInsuficienteDoPedidoImpedeEmissaoNoBanco() {
+        doThrow(br.andrew.sap.services.comercial.PedidoRecusadoException("sem saldo"))
+            .whenever(controller.saldoPixPedido).exigirDisponivel(eq(987), any())
+        assertThrows<br.andrew.sap.services.comercial.PedidoRecusadoException> { controller.gerarChavePixByValor(request(), user) }
+        verify(pixDynamicService, never()).genereateFor(any<RequestPixImmediate>())
+        verify(adiantamentoService, never()).save(any())
+    }
+
+    @Test
+    fun outroTipoDeDocumentoNaoPassaSemConferirSaldo() {
+        listOf(DocumentTypes.oQuotations, DocumentTypes.oInvoices, DocumentTypes.oDownPayments).forEach { tipo ->
+            val outro = PixRequestAdiantamento("C-001", BigDecimal("82.00"), 3, 987, tipo)
+            assertThrows<br.andrew.sap.services.comercial.PedidoRecusadoException> { controller.gerarChavePixByValor(outro, user) }
+        }
+        verify(pixDynamicService, never()).genereateFor(any<RequestPixImmediate>())
+        verify(adiantamentoService, never()).save(any())
     }
 
     private fun request(): PixRequestAdiantamento {

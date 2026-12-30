@@ -1,20 +1,22 @@
 package br.andrew.sap.services.uzzipay
 
+import br.andrew.sap.infrastructure.configurations.RestTemplateConfig
 import br.andrew.sap.infrastructure.configurations.uzzipay.UzziPayEnvrioment
 import com.fasterxml.jackson.annotation.JsonProperty
+import org.springframework.http.HttpStatusCode
 import org.springframework.http.MediaType
 import org.springframework.http.RequestEntity
 import org.springframework.stereotype.Service
 import org.springframework.util.LinkedMultiValueMap
-import org.springframework.web.client.RestTemplate
 import java.time.Instant
 import java.util.Date
 
 @Service
 class UzziPayAuthService(
-    private val restTemplate: RestTemplate,
+    config: RestTemplateConfig,
     private val envrioment: UzziPayEnvrioment
 ) {
+    private val restTemplate = config.uzziPayRestTemplate()
     private var token: String? = null
     private var expiresAt: Instant? = null
 
@@ -44,17 +46,21 @@ class UzziPayAuthService(
         }
         envrioment.authScope?.takeIf { it.isNotBlank() }?.let { form.add("scope", it) }
 
-        val request = RequestEntity
-            .post(envrioment.buildAuthUrl())
-            .contentType(MediaType.APPLICATION_FORM_URLENCODED)
-            .body(form)
-
-        val response = restTemplate.exchange(request, UzziPayTokenResponse::class.java).body
-            ?: throw Exception("Nao foi possivel obter token da UzziPay")
+        val response = try {
+            UzziPayClient.exchange(restTemplate, UzziPayTokenResponse::class.java) {
+                RequestEntity.post(envrioment.buildAuthUrl())
+                    .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                    .body(form)
+            }
+        } catch (e: UzziPayHttpException) {
+            throw UzziPayTokenException(e.status)
+        } ?: throw UzziPayTokenException()
         token = response.tokenValue()
         expiresAt = response.expiresIn?.let { Instant.ofEpochMilli(Date().time + (it * 1000)) }
     }
 }
+
+class UzziPayTokenException(val status: HttpStatusCode? = null) : RuntimeException("Falha na autenticação da UzziPay")
 
 data class UzziPayTokenResponse(
     @JsonProperty("access_token") val accessToken: String? = null,
@@ -63,6 +69,6 @@ data class UzziPayTokenResponse(
     @JsonProperty("expires_in") val expiresIn: Long? = null
 ) {
     fun tokenValue(): String {
-        return accessToken ?: token ?: jwt ?: throw Exception("Resposta de token sem access_token/token/jwt")
+        return accessToken ?: token ?: jwt ?: throw UzziPayTokenException()
     }
 }

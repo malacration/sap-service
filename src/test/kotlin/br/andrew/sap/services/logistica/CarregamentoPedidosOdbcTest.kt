@@ -15,7 +15,7 @@ class CarregamentoPedidosOdbcTest {
     @Test
     fun `linha do odbc vira OrderSales da busca do carregamento`() {
         val row = linkedMapOf<String, Any?>(
-            "DocEntry" to 144095, "DocNum" to 79234, "CardCode" to "CLI0002688", "CardName" to "PABLO",
+            "DocEntry" to 144095, "DocNum" to 79234, "CardCode" to "CLI9000006", "CardName" to "CLIENTE",
             "DocDate" to "2026-09-29T00:00", "ItemCode" to "PAC0000074", "Dscription" to "OX SUSTEN",
             "Quantity" to "30", "Weight1" to "900", "U_LocalidadeS" to null, "CityS" to "LABREA",
             "BPL_IDAssignedToInvoice" to 2, "Name" to null, "OnHand" to "95.5", "WarehouseCode" to "500.01",

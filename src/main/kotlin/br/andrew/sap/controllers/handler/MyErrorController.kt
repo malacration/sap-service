@@ -34,29 +34,50 @@ class MyErrorController(val tracer: Tracer, val telegram: TelegramRequestService
                 return ResponseEntity.notFound().build()
         }
         val traceId = getCurrentTrace()
-        log.error("Error controller",t)
+        UzziPayErrorCauseTranslator.tokenFailureMessage(t)?.let { message ->
+            log.warn("Falha na autenticação da UzziPay. Trace ID: {}", traceId)
+            return response(HttpStatus.SERVICE_UNAVAILABLE.value(), ErroDto(message, traceId))
+        }
+        val sapMessage = (t as? HttpClientErrorException)?.let { exception ->
+            try {
+                exception.getResponseBodyAs(SapError::class.java)?.error?.message?.value
+            } catch (_: RuntimeException) {
+                null
+            }
+        }
+        val httpErrorWithoutSapMessage = t is HttpClientErrorException && sapMessage == null
+        val message = if (httpErrorWithoutSapMessage) null else t.message
+        if (t is HttpClientErrorException && sapMessage == null) {
+            // a mensagem da exceção traz o corpo da resposta: vão só o tipo, o status e a pilha
+            log.error("Erro HTTP {} sem mensagem SAP. Trace ID: {}", t.statusCode.value(), traceId,
+                RuntimeException(t.javaClass.name).also { it.stackTrace = t.stackTrace })
+        } else {
+            log.error("Error controller", t)
+        }
         val status = request.getAttribute(RequestDispatcher.ERROR_STATUS_CODE)
         val statusCode  = status?.toString()?.toIntOrNull() ?: 500
         val erro = if(statusCode == HttpStatus.FORBIDDEN.value())
             ErroDto("Acesso Negado",traceId)
         else if(statusCode == HttpStatus.NOT_FOUND.value())
-            ErroDto(t.message ?: "Pagina Não encontrada",traceId,t)
-        else if(t is HttpClientErrorException){
-            val msg = t.getResponseBodyAs(SapError::class.java)?.error?.message?.value ?: "Erro inesperado"
-            ErroDto(msg,traceId,t,UzziPayErrorCauseTranslator.causeBy(t))
-        }
+            if (httpErrorWithoutSapMessage) ErroDto("Pagina Não encontrada", traceId)
+            else ErroDto(message ?: "Pagina Não encontrada", traceId, t)
+        else if(httpErrorWithoutSapMessage)
+            ErroDto("Erro inesperado", traceId)
         else
-            ErroDto(t.message ?: "Erro inesperado",traceId,t,UzziPayErrorCauseTranslator.causeBy(t))
+            ErroDto(sapMessage ?: message ?: "Erro inesperado",traceId,t,UzziPayErrorCauseTranslator.causeBy(t))
 
-        telegram.send(t.message ?: "Sem mensagem",TipoMensagem.erros)
+        telegram.send(message ?: "Sem mensagem", TipoMensagem.erros)
 
-        return ResponseEntity
-            .status(statusCode)
-            .header("error", "[$traceId]")
-            .header("info", "[$traceId]")
-            .header("traceId", traceId)
-            .body(erro)
+        return response(statusCode, erro)
     }
+
+    private fun response(statusCode: Int, erro: ErroDto): ResponseEntity<ErroDto> =
+        ResponseEntity
+            .status(statusCode)
+            .header("error", "[${erro.traceId}]")
+            .header("info", "[${erro.traceId}]")
+            .header("traceId", erro.traceId)
+            .body(erro)
 
     private fun getTraceParameter(request: HttpServletRequest): Boolean {
         val parameter = request.getParameter("trace") ?: return false

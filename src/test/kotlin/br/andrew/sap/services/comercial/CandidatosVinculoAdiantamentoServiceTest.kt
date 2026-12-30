@@ -17,7 +17,7 @@ class CandidatosVinculoAdiantamentoServiceTest {
     private fun linha(): Map<String, Any?> = mapOf(
         "DocEntry" to 2, "DocNum" to 22, "DocDate" to "2026-12-16", "CardCode" to "C1", "BPLId" to 1,
         "DocTotal" to "100.00", "PaidToDate" to "100.00", "CANCELED" to "N", "DocStatus" to "C",
-        "CtlAccount" to "conta", "U_venda_futura" to null, "PedidoContrato" to 10,
+        "CtlAccount" to "1.1.2.001.00001", "ContaCliente" to "1.1.2.001.00001", "U_venda_futura" to null, "PedidoContrato" to 10,
         "U_TX_DocTypeRef" to 17, "U_TX_DocEntryRef" to 10, "PedidoStatus" to "C", "PedidoCancelado" to "N",
         "Pago" to "100.00", "PagamentosInvalidos" to 0, "Apropriado" to "0.00", "ApropriacoesInvalidas" to 0, "Parcelas" to 1, "NaoQuitadas" to 0, "ParcelasInvalidas" to 0,
         "PagoParcelas" to "100.00", "Conciliacoes" to 1, "OutrasConciliacoes" to 0, "Devolvido" to 0,
@@ -32,6 +32,8 @@ class CandidatosVinculoAdiantamentoServiceTest {
         assertFalse(snapshot.outroPedidoAberto)
         assertTrue(snapshot.candidato(true).parcelasQuitadas)
         assertFalse(snapshot.candidato(false).invoice)
+        assertEquals("1.1.2.001.00001" to "1.1.2.001.00001", snapshot.candidato(true).let { it.contaControle to it.contaCliente })
+        assertEquals("", snapshotCandidato(linha() + ("ContaCliente" to null)).contaCliente)
     }
 
     @Test

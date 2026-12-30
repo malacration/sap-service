@@ -117,7 +117,7 @@ class DiagnosticoVendaFuturaServiceTest {
         assertEquals("invalid column name: C.U_tipoFrete", q4.erro)
         assertTrue(q4.linhas.isEmpty())
         assertTrue(d.consultas.filter { it.consulta != Q4 }.all { it.erro == null })
-        assertTrue(d.observacoes.contains("Q4 indisponivel: invalid column name: C.U_tipoFrete"), d.observacoes.toString())
+        assertTrue(d.observacoes.contains("Q4 indisponível: invalid column name: C.U_tipoFrete"), d.observacoes.toString())
         assertTrue(d.causasNaoAvaliadas.isEmpty(), "nenhuma causa depende da Q4")
     }
 
@@ -130,7 +130,7 @@ class DiagnosticoVendaFuturaServiceTest {
         assertEquals(null, causa(d, C8), "sem Q1 a sobra de C8 seria falso sinal")
         assertEquals(listOf(C1, C5, C8), d.causasNaoAvaliadas)
         assertEquals(listOf(517), causa(d, C2)!!.contratos)
-        assertTrue(d.observacoes.any { it == "Q1 indisponivel: timeout" })
+        assertTrue(d.observacoes.any { it == "Q1 indisponível: timeout" })
         assertTrue(d.observacoes.any { it.contains("C1, C5, C8") })
     }
 
@@ -150,5 +150,22 @@ class DiagnosticoVendaFuturaServiceTest {
         assertFalse(sql.contains("U_tipoFrete"))
         assertTrue(sql.contains("TRIM(t.\"Incoterms\") = '9'"))
         assertFalse(Regex("\"Incoterms\"\\)?\\s*(=|<>)\\s*\\d").containsMatchIn(sql), "comparacao numerica com Incoterms")
+    }
+
+    @Test
+    fun `devolucao parada aparece depois de uma hora, com ou sem a nota marcada`() {
+        val sql = SqlResource.carregar("odbc/diagnostico-devolucao-entrega-parada.sql")
+        assertFalse(sql.contains("U_vf_estornada"), "a falha para antes de a nota ser marcada")
+        assertTrue(sql.contains(":contrato = 0") && !sql.contains("--") && !sql.contains("CardCode"))
+        // a devolucao de adiantamento do portal nunca sai da fila; a feita no SAP continua aparecendo
+        listOf(sql, SqlResource.carregar("odbc/correcao-pendencias-pulados.sql")).forEach {
+            assertTrue(Regex("""NOT \(IFNULL\(\w+\."U_operacao_portal", ''\) <> '' AND EXISTS \(\s*SELECT 1 FROM RIN1 [^)]*"BaseType" = 203\)\)""").containsMatchIn(it))
+            assertTrue("\"CANCELED\" = 'N'" in it)
+        }
+        val odbc = mock<OdbcClient>()
+        whenever(odbc.consultar(eq(sql), eq(mapOf("contrato" to 745)), any())).doReturn(QueryResponse(rows = listOf(
+            mapOf("DevolucaoDocNum" to 1, "MinutosParada" to "59"), mapOf("DevolucaoDocNum" to 2, "MinutosParada" to "60"),
+            mapOf("DevolucaoDocNum" to 3, "MinutosParada" to 17000))))
+        assertEquals(listOf(2, 3), DiagnosticoVendaFuturaService(odbc).devolucoesParadas(745).map { it["DevolucaoDocNum"] })
     }
 }

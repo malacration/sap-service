@@ -44,5 +44,7 @@ class OneTimePasswordService(private val cacheManager : CacheManager,
 
 
 class OneTimePassword(val passwrod : Int, expires : Date){
+    /** O codigo como o cliente recebe, com os zeros a esquerda que o numero perde. */
+    val codigo : String get() = passwrod.toString().padStart(OneTimePasswordHelpService.LENGTH, '0')
 
 }

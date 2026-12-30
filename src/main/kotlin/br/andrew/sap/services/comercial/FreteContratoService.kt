@@ -35,10 +35,10 @@ class FreteContratoService(
      */
     fun regiaoVigente(filial: Int?): Regiao {
         if(filial == null)
-            throw Exception("A filial do documento nao foi informada, nao da para descobrir a regiao de frete")
+            throw Exception("A filial do documento não foi informada, não dá para descobrir a região de frete")
         return regiaoService.getTodas(null)
             .firstOrNull { it.ativa && it.U_Filial == filial }
-            ?: throw Exception("Nao existe regiao de frete ativa para a filial $filial - ative uma regiao antes de calcular o frete")
+            ?: throw SituacaoRecusadaException("Não existe região de frete ativa para a filial $filial - ative uma região antes de calcular o frete")
     }
 
     /**
@@ -52,13 +52,13 @@ class FreteContratoService(
         val local = codLocalidade.toString()
 
         if(!regiao.temLocalidade(local))
-            throw Exception("A localidade ${descreve(codLocalidade)} nao esta vinculada a regiao de frete " +
-                "${regiao.Code} (a vigente da filial $filial) - vincule a localidade a regiao para calcular o frete")
+            throw Exception("A localidade ${descreve(codLocalidade)} não está vinculada à região de frete " +
+                "${regiao.Code} (a vigente da filial $filial) - vincule a localidade à região para calcular o frete")
 
         regiao.validaQuantidadeMinimaEntrega(quantidade)
         return regiao.calcularFrete(local, quantidade)
-            ?: throw Exception("Nao foi possivel calcular o frete da localidade ${descreve(codLocalidade)} na " +
-                "regiao ${regiao.Code} - falta a distancia da localidade nessa regiao ou a faixa de preco " +
+            ?: throw Exception("Não foi possível calcular o frete da localidade ${descreve(codLocalidade)} na " +
+                "região ${regiao.Code} - falta a distância da localidade nessa região ou a faixa de preço " +
                 "que cubra $quantidade unidades")
     }
 
@@ -76,18 +76,18 @@ class FreteContratoService(
         val regiao = regiaoVigente(filial)
         val local = codLocalidade.toString()
         if(!regiao.temLocalidade(local))
-            throw Exception("A localidade ${descreve(codLocalidade)} nao esta vinculada a regiao de frete " +
-                "${regiao.Code} (a vigente da filial $filial) - vincule a localidade a regiao para calcular o frete")
+            throw Exception("A localidade ${descreve(codLocalidade)} não está vinculada à região de frete " +
+                "${regiao.Code} (a vigente da filial $filial) - vincule a localidade à região para calcular o frete")
         val distancia = regiao.getDistancia(local)
-            ?: throw Exception("Falta a distancia da localidade ${descreve(codLocalidade)} na regiao ${regiao.Code}")
+            ?: throw Exception("Falta a distância da localidade ${descreve(codLocalidade)} na região ${regiao.Code}")
         val minimo = regiao.quantidadeMinimaEntrega()
         val custo = regiao.U_CustoTransporte ?: 0.0
         if(minimo != null && quantidadeReferencia < minimo)
             return FreteTabela(regiao.Code, codLocalidade, distancia, null, null, custo, quantidadeReferencia, minimo, null, regiao.nomeExibicao())
         val faixa = regiao.encontraFaixa(quantidadeReferencia)
-            ?: throw Exception("A regiao ${regiao.Code} nao tem faixa de preco que cubra $quantidadeReferencia unidades")
+            ?: throw Exception("A região ${regiao.Code} não tem faixa de preço que cubra $quantidadeReferencia unidades")
         val valorKm = faixa.U_ValorKm
-            ?: throw Exception("A faixa de ${faixa.U_QtdeAte} unidades da regiao ${regiao.Code} esta sem valor por km")
+            ?: throw Exception("A faixa de ${faixa.U_QtdeAte} unidades da região ${regiao.Code} está sem valor por km")
         val porUnidade = BigDecimal(((distancia / 100.0) * valorKm + custo).toString()).setScale(4, RoundingMode.HALF_UP)
         return FreteTabela(regiao.Code, codLocalidade, distancia, faixa.U_QtdeAte, valorKm, custo, quantidadeReferencia, minimo, porUnidade, regiao.nomeExibicao())
     }
@@ -117,20 +117,22 @@ class FreteContratoService(
      * shipToCode o SAP aplica o endereco padrao DELE, que nao e necessariamente o primeiro da
      * colecao - validar um e entregar no outro deixava o pedido ser recusado pela regiao errada,
      * ou aceito com entrega fora da regiao negociada.
+     *
+     * Sem shipToCode vale o endereco da [localidadePreferida], como a tela de retirada mostra ([padrao]); sem ela, o primeiro.
      */
-    fun enderecoEntrega(cardCode: String, shipToCode: String?, addressType: AddresType): EnderecoEntregaResolvido {
+    fun enderecoEntrega(cardCode: String, shipToCode: String?, addressType: AddresType, localidadePreferida: Int? = null): EnderecoEntregaResolvido {
         val bp = businessPartnersService.getById("'$cardCode'").tryGetValue<BusinessPartner>()
         val enderecos = bp.getAddresses().filter { it.addressType == addressType }
 
         val endereco = if(shipToCode.isNullOrBlank())
-            enderecos.firstOrNull()
-                ?: throw Exception("O cliente $cardCode nao possui endereco de entrega cadastrado")
+            enderecos.padrao(localidadePreferida)
+                ?: throw SituacaoRecusadaException("O cliente $cardCode não possui endereço de entrega cadastrado")
         else
             enderecos.firstOrNull { it.addressName?.trim().equals(shipToCode.trim(), ignoreCase = true) }
-                ?: throw Exception("Endereco de entrega $shipToCode nao encontrado no cliente $cardCode")
+                ?: throw PedidoRecusadoException("Endereço de entrega $shipToCode não encontrado no cliente $cardCode")
 
         val localidade = endereco.U_Localidade
-            ?: throw Exception("O endereco de entrega '${endereco.addressName}' do cliente $cardCode nao possui " +
+            ?: throw SituacaoRecusadaException("O endereço de entrega '${endereco.addressName}' do cliente $cardCode não possui " +
                 "localidade cadastrada - cadastre a localidade antes de continuar")
 
         return EnderecoEntregaResolvido(endereco.addressName, localidade)

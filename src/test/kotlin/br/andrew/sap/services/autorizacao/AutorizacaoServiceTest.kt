@@ -81,11 +81,26 @@ class AutorizacaoServiceTest {
     }
 
     @Test
+    fun `aprovacao de retirada aguarda a trava do contrato`() {
+        val orders = mock<br.andrew.sap.services.documents.OrdersService>()
+        val trava = br.andrew.sap.services.comercial.TravaContratoVendaFutura(
+            org.springframework.beans.factory.support.StaticListableBeanFactory().getBeanProvider(org.springframework.data.redis.core.StringRedisTemplate::class.java), true)
+        val svc = spy(AutorizacaoService(mock(), mock(), mock(), mock(), orders, autorizadorService, mock())).also { it.travaContrato = trava }
+        val pendente = Autorizacao("PEDIDO_VENDA", "X", "C0001",
+            """{"CardCode":"C0001","BPL_IDAssignedToInvoice":"2","DocumentLines":[],"U_venda_futura":658}""")
+        doReturn(pendente).whenever(svc).get(12)
+        trava.executar(658) {
+            assertThrows<br.andrew.sap.services.comercial.ContratoOcupadoException> { svc.aprovar(12, "gerente") }
+        }
+        verify(orders, never()).save(any())
+    }
+
+    @Test
     fun `aprovacao liga o LIB_DESCONTO ao pedido criado`() {
         val orders = mock<br.andrew.sap.services.documents.OrdersService>()
         val aprovacao = mock<AprovacaoDescontoService>()
         val svc = spy(AutorizacaoService(mock(), mock(), mock(), mock(), orders, autorizadorService, mock())).also {
-            it.aprovacaoDesconto = aprovacao
+            it.aprovacaoDesconto = aprovacao; it.prontaParaAprovar()
         }
         val pendente = Autorizacao("PEDIDO_VENDA", DescontoAcimaComissaoRegra.MOTIVO, "C0001",
             """{"CardCode":"C0001","BPL_IDAssignedToInvoice":"2","DocumentLines":[]}""").also { it.Code = 12; it.U_status = br.andrew.sap.model.sistema.StatusAutorizacao.PENDENTE }
@@ -107,7 +122,7 @@ class AutorizacaoServiceTest {
         val orders = mock<br.andrew.sap.services.documents.OrdersService>()
         val aprovacao = mock<AprovacaoDescontoService>()
         val svc = spy(AutorizacaoService(mock(), mock(), mock(), mock(), orders, autorizadorService, mock())).also {
-            it.aprovacaoDesconto = aprovacao
+            it.aprovacaoDesconto = aprovacao; it.prontaParaAprovar()
         }
         val pendente = Autorizacao("PEDIDO_VENDA", DescontoAcimaComissaoRegra.MOTIVO, "C0001",
             """{"CardCode":"C0001","BPL_IDAssignedToInvoice":"2","DocumentLines":[]}""").also { it.Code = 12; it.U_status = br.andrew.sap.model.sistema.StatusAutorizacao.PENDENTE }
@@ -123,7 +138,7 @@ class AutorizacaoServiceTest {
 
         svc.aprovar(12, "gerente")
 
-        assertEquals(listOf(br.andrew.sap.model.sistema.StatusAutorizacao.APROVADO), gravadas)
+        assertEquals(listOf(br.andrew.sap.model.sistema.StatusAutorizacao.PENDENTE, br.andrew.sap.model.sistema.StatusAutorizacao.APROVADO), gravadas, "a tentativa e anotada antes")
         assertEquals(991, pendente.U_docEntryCriado)
         val ordem = org.mockito.kotlin.inOrder(orders, svc, aprovacao)
         ordem.verify(orders).save(any())
@@ -149,7 +164,7 @@ class AutorizacaoServiceTest {
 
             val orders = mock<br.andrew.sap.services.documents.OrdersService>()
             val svc = spy(AutorizacaoService(mock(), mock(), mock(), mock(), orders, autorizadorService, mock())).also {
-                it.identidade = br.andrew.sap.services.rastreio.IdentidadePortalService(mock())
+                it.identidade = br.andrew.sap.services.rastreio.IdentidadePortalService(mock()); it.prontaParaAprovar()
             }
             val pendente = Autorizacao("PEDIDO_VENDA", "X", "C0001", payload)
                 .also { it.Code = 12; it.U_status = br.andrew.sap.model.sistema.StatusAutorizacao.PENDENTE }
@@ -172,4 +187,14 @@ class AutorizacaoServiceTest {
             org.springframework.security.core.context.SecurityContextHolder.clearContext()
         }
     }
+}
+
+internal fun AutorizacaoService.prontaParaAprovar() {
+    travaContrato = br.andrew.sap.services.comercial.TravaContratoVendaFutura(org.springframework.beans.factory.support.StaticListableBeanFactory()
+        .getBeanProvider(org.springframework.data.redis.core.StringRedisTemplate::class.java), true)
+    descontoNoCabecalho = br.andrew.sap.services.documents.DescontoNoCabecalho(
+        br.andrew.sap.model.impostos.ImpostosDesonerados(listOf(10), listOf(25), listOf(2)))
+    odbc = mock()
+    whenever(odbc.consultar(org.mockito.kotlin.argThat { contains("AS \"Pedido\"") }, any(), any()))
+        .doReturn(br.andrew.sap.services.odbc.QueryResponse(rows = listOf(mapOf("Cotacao" to 100, "Pedido" to 200)), rowCount = 1))
 }

@@ -56,7 +56,9 @@ class SanitizacaoContratoRegrasTest {
 class SanitizacaoContratoServiceTest {
     private val consulta = mock<SanitizacaoContratoConsulta>()
     private val lancamentos = mock<SanitizacaoContratoLancamentos>()
-    private val service = SanitizacaoContratoService(consulta, lancamentos)
+    private val trava = br.andrew.sap.services.comercial.TravaContratoVendaFutura(
+        org.springframework.beans.factory.support.StaticListableBeanFactory().getBeanProvider(org.springframework.data.redis.core.StringRedisTemplate::class.java), true)
+    private val service = SanitizacaoContratoService(consulta, lancamentos, trava)
     private val data = "2026-09-24"
     private val item = exemploSanitizacao().copy(dataLancamento = data,
         apropriacoes = exemploSanitizacao().apropriacoes.map { it.copy(dataLancamento = data) })
@@ -84,6 +86,13 @@ class SanitizacaoContratoServiceTest {
         assertThrows(IllegalArgumentException::class.java) { service.aplicar("admin", AplicarSanitizacao("inventado", 10)) }
         assertThrows(IllegalArgumentException::class.java) { service.aplicar("outro", AplicarSanitizacao(p.id, 10)) }
         assertThrows(IllegalArgumentException::class.java) { service.aplicar("admin", AplicarSanitizacao(p.id, 999)) }
+        verifyNoInteractions(lancamentos)
+    }
+    @Test fun `contrato ocupado impede reler e cancelar lancamentos`() {
+        val p = previa()
+        val resultado = trava.executar(item.contrato) { service.aplicar("admin", AplicarSanitizacao(p.id, 10)) }
+        assertEquals("REJEITADO", resultado.status)
+        verify(consulta, never()).buscar(10, data)
         verifyNoInteractions(lancamentos)
     }
     @Test fun `mudanca nos vinculos desde a previa impede lancamentos`() {

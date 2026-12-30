@@ -1,6 +1,14 @@
 package br.andrew.sap.services.rastreio
 
 import br.andrew.sap.model.authentication.IdentidadePortal
+import br.andrew.sap.model.sap.sistema.ErrorMsg
+import br.andrew.sap.model.sap.sistema.SapError
+import br.andrew.sap.model.sap.sistema.SapMessage
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
+import org.slf4j.LoggerFactory
 import br.andrew.sap.model.authentication.User
 import br.andrew.sap.model.authentication.UserOriginEnum
 import br.andrew.sap.model.self.vendafutura.Contrato
@@ -8,7 +16,7 @@ import br.andrew.sap.model.self.vendafutura.DocumentoEvento
 import br.andrew.sap.model.self.vendafutura.EventoContrato
 import br.andrew.sap.model.self.vendafutura.Item
 import br.andrew.sap.model.self.vendafutura.TipoEventoContrato
-import br.andrew.sap.services.batch.BatchResponse
+import br.andrew.sap.services.batch.respostaMultipartSap
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -144,6 +152,31 @@ class HistoricoContratoServiceTest {
     }
 
     @Test
+    fun `aviso de recusa registra so o codigo numerico do SAP`() {
+        val logger = LoggerFactory.getLogger(HistoricoContratoService::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().also { it.start(); logger.addAppender(it) }
+        val dados = "DADO_CLIENTE_DE_TESTE"
+        fun resposta(codigo: String) = HttpClientErrorException.create(HttpStatus.BAD_REQUEST, "Bad Request",
+            org.springframework.http.HttpHeaders(), """{"error":{"code":$codigo,"message":"$dados"}}""".toByteArray(), null)
+        val direto = resposta("-5002")
+        val convertido = SapError(ErrorMsg("-2028", SapMessage("pt-br", dados))).getError(resposta("-2028"), dados)
+        whenever(eventos.save(any())).thenThrow(direto).thenAnswer { throw convertido }.thenThrow(resposta('"' + dados + '"'))
+
+        try {
+            for (documento in 1..3) service.registrar(700, TipoEventoContrato.NOTA_EMITIDA, DocumentoEvento("OINV", documento))
+            val avisos = appender.list.filter { it.level == Level.WARN }
+            assertEquals(3, avisos.size)
+            assertTrue(avisos[0].formattedMessage.contains("HTTP 400, código SAP -5002"))
+            assertTrue(avisos[1].formattedMessage.contains("HTTP 400, código SAP -2028"))
+            assertTrue(avisos[2].formattedMessage.contains("HTTP 400, código SAP indisponível"))
+            assertTrue(avisos.none { it.formattedMessage.contains(dados) || it.throwableProxy != null })
+        } finally {
+            logger.detachAppender(appender)
+            appender.stop()
+        }
+    }
+
+    @Test
     fun `fila cheia ou identidade com erro nao propagam`() {
         service.executor = java.util.concurrent.Executor { throw java.util.concurrent.RejectedExecutionException("cheia") }
         service.registrar(700, TipoEventoContrato.CANCELADO)
@@ -155,21 +188,50 @@ class HistoricoContratoServiceTest {
     }
 
     @Test
-    fun `nota emitida so para nota de contrato criada com sucesso`() {
-        service.registrarNotasEmitidas(listOf(
-            BatchResponse(201, """{"DocObjectCode":"oInvoices","DocEntry":10,"DocNum":110,"DocTotal":250.75,"U_venda_futura":700}""", true),
-            BatchResponse(201, """{"DocObjectCode":"oInvoices","DocEntry":11,"DocNum":111,"U_venda_futura":0}""", true),
-            BatchResponse(201, """{"DocObjectCode":"oDeliveryNotes","DocEntry":12,"U_venda_futura":700}""", true),
-            BatchResponse(400, """{"error":{}}""", false),
-            BatchResponse(204, null, true),
-            BatchResponse(201, "nao e json", true),
+    fun `registra cada nota de contrato do carregamento confirmada no changeset`() {
+        val nota = 201 to """{"DocObjectCode":"oInvoices","DocEntry":10,"DocNum":110,"DocTotal":250.75,"U_venda_futura":700}"""
+        service.registrarNotasEmitidas(respostaMultipartSap(
+            nota, nota,
+            201 to """{"DocObjectCode":"oInvoices","DocEntry":13,"DocNum":113,"DocTotal":70,"U_venda_futura":701}""",
+            201 to """{"DocObjectCode":"oInvoices","DocEntry":11,"DocNum":111,"U_venda_futura":0}""",
+            200 to """{"DocObjectCode":"oInvoices","DocEntry":14,"DocNum":114,"U_venda_futura":700}""",
+            201 to """{"DocObjectCode":"oInvoices","DocNum":112,"U_venda_futura":700}""",
+            201 to """{"DocObjectCode":"oDeliveryNotes","DocEntry":12,"U_venda_futura":700}""",
+            204 to null,
+            201 to "{inválido",
         ), "Ordem de carregamento 5")
-        val linha = gravado()
-        assertEquals("NOTA_EMITIDA-OINV-10-C700", linha.Code)
-        assertEquals(700, linha.U_Contrato)
-        assertEquals(110, linha.U_DocNum)
-        assertEquals(250.75, linha.U_Valor)
-        assertEquals("Ordem de carregamento 5", linha.U_Detalhe)
+
+        val captor = argumentCaptor<EventoContrato>()
+        verify(eventos, times(2)).save(captor.capture())
+        val linhas = captor.allValues
+        assertEquals(listOf("NOTA_EMITIDA-OINV-10-C700", "NOTA_EMITIDA-OINV-13-C701"), linhas.map { it.Code })
+        assertEquals(listOf(110, 113), linhas.map { it.U_DocNum })
+        assertEquals(listOf(250.75, 70.0), linhas.map { it.U_Valor })
+        assertTrue(linhas.all { it.U_Detalhe == "Ordem de carregamento 5" })
+    }
+
+    @Test
+    fun `falha ao gravar o historico de uma nota nao interrompe o registro das demais`() {
+        whenever(eventos.save(any())).thenThrow(IllegalStateException("Indisponível"))
+            .thenReturn(br.andrew.sap.infrastructure.odata.OData())
+
+        service.registrarNotasEmitidas(respostaMultipartSap(
+            201 to """{"DocObjectCode":"oInvoices","DocEntry":10,"U_venda_futura":700}""",
+            201 to """{"DocObjectCode":"oInvoices","DocEntry":11,"U_venda_futura":700}""",
+        ), "Ordem de carregamento 5")
+
+        val captor = argumentCaptor<EventoContrato>()
+        verify(eventos, times(2)).save(captor.capture())
+        assertEquals(listOf(10, 11), captor.allValues.map { it.U_DocEntry })
+    }
+
+    @Test
+    fun `changeset de erro nao registra nota mesmo se tiver campos de documento`() {
+        service.registrarNotasEmitidas(respostaMultipartSap(
+            400 to """{"DocObjectCode":"oInvoices","DocEntry":10,"U_venda_futura":700,"error":{"code":"-10","message":"Recusado"}}"""
+        ), "Ordem de carregamento 5")
+
+        verify(eventos, never()).save(any())
     }
 
     @Test
@@ -220,7 +282,7 @@ class HistoricoTrocaChaveTest {
     }
 }
 
-class HistoricoContratoAcessoTest {
+class AcessoLeituraContratoTest {
     private val contrato = Contrato(1, "C1", mutableListOf(Item("A", "", 1.0, 1.0, 1.0, 0.0, 0.0, "SC")), 45, "X", 2)
 
     private fun usuario(roles: List<String>, filiais: List<Int> = listOf(2), slp: Int? = null, id: String = "9",
@@ -229,23 +291,24 @@ class HistoricoContratoAcessoTest {
 
     @Test
     fun `admin ve qualquer contrato`() {
-        assertTrue(HistoricoContratoAcesso.pode(usuario(listOf("admin"), filiais = listOf()), contrato))
+        assertTrue(br.andrew.sap.services.security.acesso.AcessoLeituraDocumentoVenda.pode(usuario(listOf("admin"), filiais = listOf()), contrato.U_vendedor, contrato.U_filial))
     }
 
     @Test
     fun `na filial do contrato vendedor_admin, papel vf ou o vendedor do contrato`() {
-        assertTrue(HistoricoContratoAcesso.pode(usuario(listOf("vendedor_admin")), contrato))
-        assertTrue(HistoricoContratoAcesso.pode(usuario(listOf("vf_adiantamento")), contrato))
-        assertTrue(HistoricoContratoAcesso.pode(usuario(listOf("vendedor"), slp = 45), contrato))
-        assertTrue(HistoricoContratoAcesso.pode(usuario(listOf("vendedor"), id = "45", origem = UserOriginEnum.SalePerson), contrato))
+        assertTrue(br.andrew.sap.services.security.acesso.AcessoLeituraDocumentoVenda.pode(usuario(listOf("vendedor_admin")), contrato.U_vendedor, contrato.U_filial))
+        assertTrue(br.andrew.sap.services.security.acesso.AcessoLeituraDocumentoVenda.pode(usuario(listOf("vf_adiantamento")), contrato.U_vendedor, contrato.U_filial))
+        assertTrue(br.andrew.sap.services.security.acesso.AcessoLeituraDocumentoVenda.pode(usuario(listOf("vendedor"), slp = 45), contrato.U_vendedor, contrato.U_filial))
+        assertTrue(br.andrew.sap.services.security.acesso.AcessoLeituraDocumentoVenda.pode(usuario(listOf("vendedor"), id = "45", origem = UserOriginEnum.SalePerson), contrato.U_vendedor, contrato.U_filial))
     }
 
     @Test
     fun `outro vendedor, colaborador com mesmo numero ou outra filial nao ve`() {
-        assertFalse(HistoricoContratoAcesso.pode(usuario(listOf("vendedor"), slp = 46), contrato))
-        assertFalse(HistoricoContratoAcesso.pode(usuario(listOf("vendedor"), id = "45"), contrato))
-        assertFalse(HistoricoContratoAcesso.pode(usuario(listOf("vendedor_admin"), filiais = listOf(3)), contrato))
-        assertFalse(HistoricoContratoAcesso.pode(usuario(listOf("vendedor"), filiais = listOf(3), slp = 45), contrato))
+        assertFalse(br.andrew.sap.services.security.acesso.AcessoLeituraDocumentoVenda.pode(usuario(listOf("vendedor"), slp = 46), contrato.U_vendedor, contrato.U_filial))
+        assertFalse(br.andrew.sap.services.security.acesso.AcessoLeituraDocumentoVenda.pode(usuario(listOf("vendedor"), id = "45"), contrato.U_vendedor, contrato.U_filial))
+        assertFalse(br.andrew.sap.services.security.acesso.AcessoLeituraDocumentoVenda.pode(usuario(listOf("vendedor_admin"), filiais = listOf(3)), contrato.U_vendedor, contrato.U_filial))
+        // o dono ve em qualquer filial (decisao de 2026-12-28)
+        assertTrue(br.andrew.sap.services.security.acesso.AcessoLeituraDocumentoVenda.pode(usuario(listOf("vendedor"), filiais = listOf(3), slp = 45), contrato.U_vendedor, contrato.U_filial))
     }
 
     @Test
@@ -320,18 +383,17 @@ class HistoricoContratoAcessoTest {
     }
 
     @Test
-    fun `detalhe de liberacao v1 fica so com admin e o atual mascara CPF e login que tenham passado`() {
-        val v1 = EventoContrato(Code = "x", Name = "LIBERACAO_USADA", U_Contrato = 7, U_Tipo = "LIBERACAO_USADA",
-            U_Nome = "Maria", U_Usuario = "12345678900", U_Detalhe = HistoricoContratoService.DETALHE_LIBERACAO_NOMES_V1 +
-                "Regra FRETE_TROCA; solicitada por Maria 12345678900; liberada por Joao")
-        assertNull(EventoContratoDto.de(v1, admin = false).detalhe)
-        assertEquals("Regra FRETE_TROCA; solicitada por Maria 12345678900; liberada por Joao", EventoContratoDto.de(v1, admin = true).detalhe)
+    fun `detalhe de liberacao sem a marca atual fica so com admin e o atual mascara CPF e login que tenham passado`() {
+        val semMarca = EventoContrato(Code = "x", Name = "LIBERACAO_USADA", U_Contrato = 7, U_Tipo = "LIBERACAO_USADA",
+            U_Nome = "Maria", U_Usuario = "12345678900", U_Detalhe = "Regra FRETE_TROCA; solicitada por Maria 12345678900; liberada por Joao")
+        assertNull(EventoContratoDto.de(semMarca, admin = false).detalhe)
+        assertEquals("Regra FRETE_TROCA; solicitada por Maria 12345678900; liberada por Joao", EventoContratoDto.de(semMarca, admin = true).detalhe)
 
-        val atual = v1.copy(U_Detalhe = HistoricoContratoService.DETALHE_LIBERACAO_NOMES_SEGUROS +
+        val atual = semMarca.copy(U_Detalhe = HistoricoContratoService.DETALHE_LIBERACAO_NOMES_SEGUROS +
             "Regra FRETE_TROCA; solicitada por Maria 123.456.789-00; liberada por Joao 98765432100")
         val naoAdmin = EventoContratoDto.de(atual, admin = false).detalhe!!
         assertEquals("Regra FRETE_TROCA; solicitada por Maria ***; liberada por Joao ***", naoAdmin)
-        val comLogin = v1.copy(U_Usuario = "maria.login", U_Detalhe = HistoricoContratoService.DETALHE_LIBERACAO_NOMES_SEGUROS +
+        val comLogin = semMarca.copy(U_Usuario = "maria.login", U_Detalhe = HistoricoContratoService.DETALHE_LIBERACAO_NOMES_SEGUROS +
             "Regra FRETE_TROCA; solicitada por Maria MARIA.LOGIN; liberada por Joao")
         assertFalse(EventoContratoDto.de(comLogin, admin = false).detalhe!!.contains("maria.login", ignoreCase = true))
     }

@@ -1,5 +1,6 @@
 package br.andrew.sap.controllers.authentication
 
+import br.andrew.sap.controllers.handler.ErroDto
 import br.andrew.sap.model.authentication.User
 import br.andrew.sap.services.integracao.TelegramRequestService
 import br.andrew.sap.services.security.TravaOtpService
@@ -7,12 +8,15 @@ import br.andrew.sap.services.security.TravaRegraService
 import br.andrew.sap.model.trava.TravaRegra
 import br.andrew.sap.services.security.liberacao.LiberacaoContratoService
 import br.andrew.sap.services.security.liberacao.RegraLiberacaoContrato
+import br.andrew.sap.services.security.liberacao.PessoaNaoConfirmadaException
 import br.andrew.sap.services.security.liberacao.Solicitante
 import org.springframework.format.annotation.DateTimeFormat
 import java.time.LocalDate
 import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
+import org.springframework.http.ResponseEntity
 import org.springframework.security.core.Authentication
+import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
@@ -68,7 +72,7 @@ class TravaOtpController(
         // ainda geraria codigo valido passando a regra direto na URL (o catalogo so escondia
         // a opcao do select). So emite se a regra existir e estiver ATIVA em TRAVA_REGRA.
         val regraAtiva = travaRegraService.ativa(regraNorm)
-            ?: throw Exception("Regra '$regraNorm' inexistente ou inativa. Cadastre ou ative em Configuracoes > Regras de Trava.")
+            ?: throw IllegalArgumentException("Regra '$regraNorm' inexistente ou inativa. Cadastre ou ative em Configuracoes > Regras de Trava.")
 
         if (user != null && !PapelDaRegra.podeGerar(user, regraAtiva, PapelDaRegra.extras(papeisExtras)))
             throw ResponseStatusException(HttpStatus.FORBIDDEN, "Sem permissao para gerar codigo de liberacao desta regra")
@@ -80,8 +84,7 @@ class TravaOtpController(
             val doc = contrato ?: throw IllegalArgumentException("Informe o contrato: o codigo da regra $regraNorm so vale para um contrato")
             // Sem o registro de quem gerou, a troca do codigo e recusada: grava antes de devolver.
             liberacaoContratoService.registrarEmissao(regraContrato, doc, janela,
-                Solicitante(user?.id ?: "desconhecido", user?._name ?: "desconhecido", user?.origin?.name,
-                    user?.userName), limite, vencimento, frete)
+                user?.let(Solicitante::de) ?: Solicitante("desconhecido", "desconhecido"), limite, vencimento, frete)
             travaOtpService.gerar(regraNorm, janela, doc.toString())
         } else {
             travaOtpService.gerar(regraNorm, janela)
@@ -101,6 +104,16 @@ class TravaOtpController(
             contrato = if (regraContrato != null) contrato else null,
         )
     }
+
+    /** Pedido invalido ou sem permissao: resposta com o motivo, e nao o 500 com alerta no Telegram do handler global. */
+    @ExceptionHandler(IllegalArgumentException::class)
+    fun invalido(e: IllegalArgumentException): ResponseEntity<ErroDto> = ResponseEntity.badRequest().body(ErroDto(e.message ?: "Pedido inválido", ""))
+
+    @ExceptionHandler(PessoaNaoConfirmadaException::class)
+    fun semPessoa(e: PessoaNaoConfirmadaException): ResponseEntity<ErroDto> = ResponseEntity.status(HttpStatus.CONFLICT).body(ErroDto(e.message ?: "", ""))
+
+    @ExceptionHandler(ResponseStatusException::class)
+    fun recusado(e: ResponseStatusException): ResponseEntity<ErroDto> = ResponseEntity.status(e.statusCode).body(ErroDto(e.reason ?: e.message, ""))
 
     /** Regras ativas que o usuario logado pode gerar - popula o select da tela de Liberacao de Trava. */
     @GetMapping("/regras/permitidas")
