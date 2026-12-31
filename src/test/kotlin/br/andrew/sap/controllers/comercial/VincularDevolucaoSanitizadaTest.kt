@@ -25,6 +25,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.mockito.kotlin.any
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.inOrder
@@ -74,9 +76,9 @@ class VincularDevolucaoSanitizadaTest {
         BaseEntry = base
     }
 
-    private fun referencia(nota: Int, tipo: String = "rot_SalesInvoice") = mapOf("RefObjType" to tipo, "RefDocEntr" to nota)
+    private fun referencia(nota: Int?, tipo: Any = "rot_SalesInvoice") = mapOf("RefObjType" to tipo, "RefDocEntr" to nota)
 
-    private fun devolucaoCompleta(linhas: List<DocumentLines>, referencias: List<Map<String, Any>>? = emptyList()) {
+    private fun devolucaoCompleta(linhas: List<DocumentLines>, referencias: Any? = emptyList<Any>()) {
         val dados = mutableMapOf("CardCode" to "C1", "DocEntry" to 900, "DocNum" to "77", "DocTotal" to "30.00",
             "TransNum" to 9000, "BPL_IDAssignedToInvoice" to "2", "DocumentLines" to linhas)
         referencias?.let { dados["DocumentReferences"] = it }
@@ -196,10 +198,10 @@ class VincularDevolucaoSanitizadaTest {
         conferirRecusa(400, "A devolução 77 tem itens com e sem documento base")
     }
 
-    @Test fun `mesma nota nas duas linhas e na referencia aceita linha de texto e referencia de pedido`() {
+    @Test fun `mesma nota nas duas linhas e nas referencias aceita linha de texto e outros tipos conhecidos`() {
         prontaParaVincular()
         devolucaoCompleta(listOf(produto(500), produto(500), Service("0", "0")),
-            listOf(referencia(500), referencia(501, "rot_SalesOrder")))
+            listOf(referencia(500), referencia(500, 13), referencia(501, "rot_SalesOrder"), referencia(null, -1)))
         controller.vincularDevolucao(700, VincularDevolucao(77, 500))
         verify(creditNotes).update(eq("{\"U_venda_futura\": 700}"), eq("900"))
     }
@@ -220,6 +222,20 @@ class VincularDevolucaoSanitizadaTest {
 
     @Test fun `resposta sem a colecao de referencias impede o vinculo antes de gravar`() {
         devolucaoCompleta(listOf(produto()), referencias = null)
+        conferirRecusa(409, "Não foi possível conferir as referências da devolução 77 no SAP")
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = [
+        """[{"RefObjType":"unrecognized","RefDocEntr":501}]""",
+        """[{"RefObjType":999,"RefDocEntr":501}]""",
+        "[null]",
+        """{"RefObjType":"rot_SalesOrder","RefDocEntr":501}""",
+        """[{"RefObjType":"rot_SalesInvoice","RefDocEntr":{}}]""",
+    ])
+    fun `referencias invalidas impedem o vinculo antes de gravar`(referencias: String) {
+        prontaParaVincular()
+        devolucaoCompleta(listOf(produto()), OData().mapper.readTree(referencias))
         conferirRecusa(409, "Não foi possível conferir as referências da devolução 77 no SAP")
     }
 

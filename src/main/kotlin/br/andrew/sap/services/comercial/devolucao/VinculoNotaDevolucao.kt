@@ -10,12 +10,13 @@ internal fun Invoice.validarNotaDaDevolucao(notaDocEntry: Int): Set<Int> {
     val numero = docNum ?: docEntry
     val semReferencias = "Não foi possível conferir as referências da devolução $numero no SAP"
     val referencias = documentReferences ?: throw SituacaoRecusadaException(semReferencias)
-    val notasReferenciadas = referencias.mapNotNull { referencia ->
+    val notasReferenciadas = referencias.mapNotNull {
+        val referencia = it ?: throw SituacaoRecusadaException(semReferencias)
         when (referencia.tipo) {
-            null, "" -> throw SituacaoRecusadaException(semReferencias)
             "rot_SalesInvoice", "13" -> referencia.docEntry?.takeIf { it > 0 }
                 ?: throw SituacaoRecusadaException(semReferencias)
-            else -> null
+            in tiposSemNotaDeSaida -> null
+            else -> throw SituacaoRecusadaException(semReferencias)
         }
     }.toSet()
     val basesDaDevolucao = DocumentLines
@@ -35,3 +36,43 @@ internal fun Invoice.validarNotaDaDevolucao(notaDocEntry: Int): Set<Int> {
         throw PedidoRecusadoException("A devolução $numero referencia uma nota de saída diferente da selecionada")
     return basesDaDevolucao
 }
+
+// SAP Business One SDK Help: ReferencedObjectTypeEnum (todos os membros exceto rot_SalesInvoice).
+private val tiposSemNotaDeSaida = setOf(
+    "rot_ExternalDocument", "-1",
+    "rot_SalesQuotation", "23",
+    "rot_SalesOrder", "17",
+    "rot_DeliveryNotes", "15",
+    "rot_ReturnRequest", "234000031",
+    "rot_Return", "16",
+    "rot_DownPaymentIncoming", "203",
+    "rot_SalesCreditNote", "14",
+    "rot_CorrectionSalesInvoice", "165",
+    "rot_SalesTaxInvoice", "280",
+    "rot_PurchaseQuotation", "540000006",
+    "rot_PurchaseOrder", "22",
+    "rot_GoodsReceiptPO", "20",
+    "rot_GoodsReturnRequest", "234000032",
+    "rot_GoodsReturn", "21",
+    "rot_DownPaymentOutgoing", "204",
+    "rot_PurchaseInvoice", "18",
+    "rot_PurchaseCreditNote", "19",
+    "rot_CorrectionPurchaseInvoice", "163",
+    "rot_PurchaseTaxInvoice", "281",
+    "rot_LandedCosts", "69",
+    "rot_IncomingPayments", "24",
+    "rot_JournalEntry", "30",
+    "rot_ProductionOrder", "202",
+    "rot_InternalReconciliation", "321",
+    "rot_OriginalInvoice", "13001",
+    "rot_PurchaseRequest", "1470000113",
+    "rot_GoodsReceipt", "59",
+    "rot_GoodsIssue", "60",
+    "rot_InventoryTransferRequest", "1250000001",
+    "rot_InventoryTransfer", "67",
+    "rot_ChecksforPayment", "57",
+    "rot_MaterialRevaluation", "162",
+    "rot_InventoryCounting", "1470000065",
+    "rot_InventoryPosting", "10000071",
+    "rot_OutgoingPayments", "46",
+)

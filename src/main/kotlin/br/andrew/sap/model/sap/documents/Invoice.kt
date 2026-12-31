@@ -8,7 +8,12 @@ import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
+import tools.jackson.core.JsonParser
+import tools.jackson.databind.DatabindException
+import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.PropertyNamingStrategies
+import tools.jackson.databind.ValueDeserializer
+import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.annotation.JsonNaming
 import java.math.BigDecimal
 import java.util.*
@@ -39,7 +44,8 @@ class Invoice(CardCode: String,
 
     @get:JsonIgnore
     @set:JsonProperty("DocumentReferences")
-    var documentReferences: List<ReferenciaDocumento>? = null
+    @set:JsonDeserialize(using = ReferenciasDocumentoDeserializer::class)
+    var documentReferences: List<ReferenciaDocumento?>? = null
 
     override fun toString(): String {
         return "OrderSales(CardCode='$CardCode', Branch='${getBPL_IDAssignedToInvoice()}', docEntry=$docEntry, docNum=$docNum, pedido_forca=$u_id_pedido_forca)"
@@ -56,3 +62,16 @@ class ReferenciaDocumento(
     @JsonProperty("RefDocEntr") val docEntry: Int?,
     @JsonProperty("RefObjType") val tipo: String?,
 )
+
+private class ReferenciasDocumentoDeserializer : ValueDeserializer<List<ReferenciaDocumento?>>() {
+    override fun deserialize(parser: JsonParser, context: DeserializationContext): List<ReferenciaDocumento?>? {
+        // Preserva a nota para que o fluxo de vínculo recuse uma coleção ilegível.
+        val referencias = context.readTree(parser)
+        if (!referencias.isArray) return null
+        return try {
+            context.readTreeAsValue(referencias, Array<ReferenciaDocumento?>::class.java).asList()
+        } catch (_: DatabindException) {
+            null
+        }
+    }
+}

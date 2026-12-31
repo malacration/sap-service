@@ -37,6 +37,8 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.mockito.kotlin.*
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.data.redis.core.StringRedisTemplate
@@ -659,6 +661,26 @@ class CorrecaoPendenciaServiceTest {
 
     @Test
     fun `correcao avulsa com duas notas referenciadas nao monta lancamentos nem vincula`() {
+        conferirRecusaAvulsa(
+            listOf(101, 102).map { mapOf("RefObjType" to "rot_SalesInvoice", "RefDocEntr" to it) },
+            "A devolução 21 tem mais de uma nota de saída. Faça uma devolução para cada nota.",
+        )
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = [
+        """[{"RefObjType":"unrecognized","RefDocEntr":102}]""",
+        """[{"RefObjType":999,"RefDocEntr":102}]""",
+        "[null]",
+        """{"RefObjType":"rot_SalesOrder","RefDocEntr":102}""",
+        """[{"RefObjType":"rot_SalesInvoice","RefDocEntr":{}}]""",
+    ])
+    fun `correcao avulsa com referencias invalidas nao grava`(referencias: String) {
+        conferirRecusaAvulsa(OData().mapper.readTree(referencias),
+            "Não foi possível conferir as referências da devolução 21 no SAP")
+    }
+
+    private fun conferirRecusaAvulsa(referencias: Any, mensagem: String) {
         val total = BigDecimal.TEN
         val zero = BigDecimal.ZERO
         val nota = DocumentoFoto("NOTA", 101, "11", 1001, total, contrato = 7, marca = "0")
@@ -673,13 +695,12 @@ class CorrecaoPendenciaServiceTest {
         whenever(lista.buscar(item.id)).thenReturn(item)
         whenever(devolucoes.getById(devolucao.docEntry)).thenReturn(odata(mapOf(
             "CardCode" to "CLIENTE", "BPL_IDAssignedToInvoice" to "4", "DocNum" to devolucao.docNum,
-            "DocumentReferences" to listOf(nota.docEntry, 102).map { mapOf("RefObjType" to "rot_SalesInvoice", "RefDocEntr" to it) },
+            "DocumentReferences" to referencias,
         )))
 
         val erro = assertThrows<CorrecaoDivergenteException> { service(lista = lista).aplicar(item.id, admin) }
-        assertTrue("A devolução 21 tem mais de uma nota de saída. Faça uma devolução para cada nota." in erro.message!!)
-        verify(batch, never()).run(any<BatchList>())
-        verify(eventos, never()).save(any())
+        assertEquals("$mensagem Nada foi gravado.", erro.message)
+        nadaGravado()
     }
 
     @Test
