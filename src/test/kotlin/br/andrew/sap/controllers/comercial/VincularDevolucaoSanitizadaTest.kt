@@ -4,7 +4,9 @@ import JournalEntry
 import br.andrew.sap.infrastructure.odata.Filter
 import br.andrew.sap.infrastructure.odata.OData
 import br.andrew.sap.model.sap.documents.Invoice
+import br.andrew.sap.model.sap.documents.base.DocumentLines
 import br.andrew.sap.model.sap.documents.base.Product
+import br.andrew.sap.model.sap.documents.base.Service
 import br.andrew.sap.model.self.vendafutura.Contrato
 import br.andrew.sap.model.self.vendafutura.Item
 import br.andrew.sap.model.self.vendafutura.VincularDevolucao
@@ -23,6 +25,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.mockito.kotlin.any
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.inOrder
@@ -63,8 +67,22 @@ class VincularDevolucaoSanitizadaTest {
         }
         whenever(contratos.getById(700)).thenReturn(odata(contrato))
         whenever(creditNotes.get(any<Filter>())).thenReturn(odataLista(devolucao))
-        whenever(creditNotes.getById(900)).thenReturn(odata(devolucao))
+        devolucaoCompleta(devolucao.DocumentLines)
         whenever(invoices.getById(500)).thenReturn(odata(nota))
+    }
+
+    private fun produto(base: Int? = null, tipo: Int = 13, quantidade: String = "3") = Product("A", quantidade, "10").apply {
+        BaseType = if (base == null) -1 else tipo
+        BaseEntry = base
+    }
+
+    private fun referencia(nota: Int?, tipo: Any = "rot_SalesInvoice") = mapOf("RefObjType" to tipo, "RefDocEntr" to nota)
+
+    private fun devolucaoCompleta(linhas: List<DocumentLines>, referencias: Any? = emptyList<Any>()) {
+        val dados = mutableMapOf("CardCode" to "C1", "DocEntry" to 900, "DocNum" to "77", "DocTotal" to "30.00",
+            "TransNum" to 9000, "BPL_IDAssignedToInvoice" to "2", "DocumentLines" to linhas)
+        referencias?.let { dados["DocumentReferences"] = it }
+        whenever(creditNotes.getById(900)).thenReturn(odata(dados))
     }
 
     @Test fun `nota sanitizada sem reclassificacao ativa para antes de gravar`() {
@@ -152,6 +170,76 @@ class VincularDevolucaoSanitizadaTest {
         verify(creditNotes, never()).update(any<String>(), any<String>())
         verify(invoices, never()).update(any<String>(), any<String>())
         verify(estorno, never()).estornar(any(), any(), any())
+    }
+
+    @Test fun `duas notas nas bases sao recusadas antes de gravar`() {
+        devolucaoCompleta(listOf(produto(500), produto(501)))
+        conferirRecusa(400, "A devolução 77 tem mais de uma nota de saída. Faça uma devolução para cada nota.")
+        verifyNoInteractions(controller.internalReconciliationsService, journal)
+    }
+
+    @Test fun `base e referencia de notas distintas sao recusadas antes de gravar`() {
+        devolucaoCompleta(listOf(produto(500)), listOf(referencia(501)))
+        conferirRecusa(400, "A devolução 77 tem mais de uma nota de saída. Faça uma devolução para cada nota.")
+    }
+
+    @Test fun `duas notas referenciadas sem base sao recusadas antes de gravar`() {
+        devolucaoCompleta(listOf(produto()), listOf(referencia(500), referencia(501)))
+        conferirRecusa(400, "A devolução 77 tem mais de uma nota de saída. Faça uma devolução para cada nota.")
+    }
+
+    @Test fun `referencia a outra nota na devolucao avulsa e recusada antes de gravar`() {
+        devolucaoCompleta(listOf(produto()), listOf(referencia(501)))
+        conferirRecusa(400, "A devolução 77 referencia uma nota de saída diferente da selecionada")
+    }
+
+    @Test fun `itens com e sem base sao recusados antes de gravar`() {
+        devolucaoCompleta(listOf(produto(500), produto()))
+        conferirRecusa(400, "A devolução 77 tem itens com e sem documento base")
+    }
+
+    @Test fun `mesma nota nas duas linhas e nas referencias aceita linha de texto e outros tipos conhecidos`() {
+        prontaParaVincular()
+        devolucaoCompleta(listOf(produto(500), produto(500), Service("0", "0")),
+            listOf(
+                referencia(500), referencia(500, 13), referencia(501, "rot_SalesOrder"), referencia(null, -1),
+                referencia(502, "rot_OriginalARDownPayment"), referencia(502, 20301), referencia(502, "20301")
+            ))
+        controller.vincularDevolucao(700, VincularDevolucao(77, 500))
+        verify(creditNotes).update(eq("{\"U_venda_futura\": 700}"), eq("900"))
+    }
+
+    @Test fun `devolucao avulsa sem referencias continua vinculavel`() {
+        prontaParaVincular()
+        devolucaoCompleta(listOf(produto()))
+        controller.vincularDevolucao(700, VincularDevolucao(77, 500))
+        verify(creditNotes).update(eq("{\"U_venda_futura\": 700}"), eq("900"))
+    }
+
+    @Test fun `base de adiantamento nao conta como nota de saida`() {
+        prontaParaVincular()
+        devolucaoCompleta(listOf(produto(501, tipo = 203)), listOf(referencia(500)))
+        controller.vincularDevolucao(700, VincularDevolucao(77, 500))
+        verify(creditNotes).update(eq("{\"U_venda_futura\": 700}"), eq("900"))
+    }
+
+    @Test fun `resposta sem a colecao de referencias impede o vinculo antes de gravar`() {
+        devolucaoCompleta(listOf(produto()), referencias = null)
+        conferirRecusa(409, "Não foi possível conferir as referências da devolução 77 no SAP")
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = [
+        """[{"RefObjType":"unrecognized","RefDocEntr":501}]""",
+        """[{"RefObjType":999,"RefDocEntr":501}]""",
+        "[null]",
+        """{"RefObjType":"rot_SalesOrder","RefDocEntr":501}""",
+        """[{"RefObjType":"rot_SalesInvoice","RefDocEntr":{}}]""",
+    ])
+    fun `referencias invalidas impedem o vinculo antes de gravar`(referencias: String) {
+        prontaParaVincular()
+        devolucaoCompleta(listOf(produto()), OData().mapper.readTree(referencias))
+        conferirRecusa(409, "Não foi possível conferir as referências da devolução 77 no SAP")
     }
 
     @Test fun `contrato ou devolucao na lista de correcao e 409 sem gravar`() {

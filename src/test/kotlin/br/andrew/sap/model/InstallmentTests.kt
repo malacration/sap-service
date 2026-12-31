@@ -53,18 +53,20 @@ class InstallmentTests {
 
     @Test
     fun pixValido_deveSerFalso_quandoDataVencida() {
-        val installment = Installment(LocalDate.now(), 0.0).also {
+        val hoje = PixControleData.hoje()
+        val installment = Installment(hoje, 0.0).also {
             it.U_pix_reference = "ref-123"
-            it.U_pix_due_date = LocalDate.now().minusDays(1).toString()
+            it.U_pix_due_date = hoje.minusDays(1).toString()
         }
         assertFalse(installment.isPixValido())
     }
 
     @Test
     fun pixValido_deveSerVerdadeiro_quandoDataHoje() {
-        val installment = Installment(LocalDate.now(), 0.0).also {
+        val hoje = PixControleData.hoje()
+        val installment = Installment(hoje, 0.0).also {
             it.U_pix_reference = "ref-123"
-            it.U_pix_due_date = LocalDate.now().toString()
+            it.U_pix_due_date = hoje.toString()
         }
         assertTrue(installment.isPixValido())
     }
@@ -143,9 +145,10 @@ class InstallmentTests {
     @Test
     fun isPixValido_usaConsultarAte_eToleraValorLegadoNaive() {
         // valor legado sem offset (formato antigo ja persistido no SAP)
-        val installment = Installment(LocalDate.now(), 0.0).also {
+        val hoje = PixControleData.hoje()
+        val installment = Installment(hoje, 0.0).also {
             it.U_pix_reference = "ref-123"
-            it.U_pix_consultar_ate = LocalDate.now().atTime(LocalTime.MAX).toString()
+            it.U_pix_consultar_ate = hoje.atTime(LocalTime.MAX).toString()
         }
         assertTrue(installment.isPixValido())
     }

@@ -29,6 +29,7 @@ import br.andrew.sap.services.comercial.SaldoItemContrato
 import br.andrew.sap.services.comercial.correcao.Leitura
 import br.andrew.sap.services.comercial.devolucao.DevolvidoPorNotaService
 import br.andrew.sap.services.comercial.devolucao.EntregaContrato
+import br.andrew.sap.services.comercial.devolucao.validarNotaDaDevolucao
 import br.andrew.sap.services.comercial.ClasseAdiantamento
 import br.andrew.sap.services.comercial.BaixaSpreadResultado
 import br.andrew.sap.services.comercial.BaixaSpreadVendaFuturaService
@@ -475,7 +476,7 @@ class ContratoVendaFuturaController(
             throw SituacaoRecusadaException("O cliente tem mais de uma devolução com o número ${body.devolucaoDocNum}; faça o vínculo no SAP")
         val devolucaoResolvida = doCliente.firstOrNull() ?: achadas.firstOrNull()
             ?: throw PedidoRecusadoException("Devolução com DocNum ${body.devolucaoDocNum} não encontrada")
-        // GET único garante as linhas completas (BaseType/BaseEntry) para amarrar a devolução à nota.
+        // GET único traz as linhas completas (BaseType/BaseEntry) e as referências da devolução.
         val devolucao = creditNotesService.getById(devolucaoResolvida.docEntry ?: -1).tryGetValue<Invoice>()
         val notaSaida = invoiceService.getById(body.notaSaidaDocEntry).tryGetValue<Invoice>()
 
@@ -497,16 +498,9 @@ class ContratoVendaFuturaController(
         // existem no contrato. Com duas entregas de mesmo item/total, checar só o contrato
         // permitiria vincular a devolução de uma entrega à outra. (A nota já foi validada como
         // pertencente ao contrato acima, então isto também garante itens dentro do contrato.)
-        val basesDaDevolucao = devolucao.DocumentLines
-            .filter { it.BaseType == DocumentTypes.oInvoices.value }
-            .mapNotNull { it.BaseEntry }
-            .toSet()
-        if(basesDaDevolucao.isNotEmpty()) {
-            // Devolução copiada de nota(s) de saída: a base tem que ser exatamente a nota selecionada.
-            if(basesDaDevolucao != setOf(notaSaida.docEntry))
-                throw PedidoRecusadoException("A devolução ${devolucao.docNum} não foi gerada a partir da nota de saída selecionada")
-        } else {
-            // Sem documento base: valida item + quantidade linha a linha contra a própria nota.
+        val basesDaDevolucao = devolucao.validarNotaDaDevolucao(body.notaSaidaDocEntry)
+        if(basesDaDevolucao.isEmpty()) {
+            // Sem base em nota de saída: valida item + quantidade contra a própria nota.
             val qtdNota = notaSaida.DocumentLines
                 .filter { it.ItemCode != null }
                 .groupBy { it.ItemCode!! }

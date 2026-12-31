@@ -37,6 +37,8 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.mockito.kotlin.*
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.data.redis.core.StringRedisTemplate
@@ -49,6 +51,7 @@ class CorrecaoPendenciaServiceTest {
     private val consulta = mock<CorrecaoPendenciaConsulta>()
     private val batch = mock<BatchService>()
     private val invoices = mock<InvoiceService>()
+    private val devolucoes = mock<CreditNotesService>()
     private val conciliacao = mock<ConciliacaoDevolucaoEntregaService>()
     private val redutora = mock<ApropriacaoDevolucaoService>()
     private val spread = mock<BaixaSpreadVendaFuturaService>()
@@ -72,17 +75,19 @@ class CorrecaoPendenciaServiceTest {
 
     private val atual = mutableMapOf<String, Foto>()
 
-    private fun service(habilitada: Boolean = true, tn7: Boolean = true) = CorrecaoPendenciaService(catalogo, consulta,
+    private fun service(habilitada: Boolean = true, tn7: Boolean = true, lista: CatalogoCorrecoes = catalogo) = CorrecaoPendenciaService(lista, consulta,
         TravaContratoVendaFutura(mock<ObjectProvider<StringRedisTemplate>>(), true), batch, invoices, adiantamentos,
         mock<JournalEntriesService>(), mock<InternalReconciliationsService>(), mock<AcoesDevolucaoServiceLayer>().also {
             whenever(it.cancelarConciliacao).doReturn(mock()); whenever(it.cancelarNotaComData).doReturn(mock())
         }, conciliacao, redutora, spread, mock<DevolucaoAdiantamentoService>(), eventos, historico, apropriacao, status,
-        contratos, mock<CreditNotesService>(), "5.1.1.010.00003", habilitada, tn7)
+        contratos, devolucoes, "5.1.1.010.00003", habilitada, tn7)
 
     private fun odata(v: Any) = OData(linkedMapOf("value" to OData().mapper.writeValueAsString(v)))
 
-    private fun cenario(id: String, periodoAberto: Boolean = true): CorrecaoPendencia {
-        val item = catalogo.buscar(id)!!
+    private fun cenario(id: String, periodoAberto: Boolean = true) = cenario(catalogo.buscar(id)!!, periodoAberto)
+
+    private fun cenario(item: CorrecaoPendencia, periodoAberto: Boolean): CorrecaoPendencia {
+        val id = item.id
         atual[id] = item.esperado
         whenever(consulta.periodo()).doReturn(PeriodoHoje("2026-12-22", periodoAberto))
         whenever(consulta.marcas(any())).doAnswer { c -> c.getArgument<List<CorrecaoPendencia>>(0).associate { it.id to MarcaCorrecao(it.id in gravada, emptyList(), it.id in concluidas || it.codigoConclusao in historicoSap) } }
@@ -655,8 +660,55 @@ class CorrecaoPendenciaServiceTest {
         deSituacao.map { it.contrato }.filter(l::contemContrato).toSet() }
 
     @Test
+    fun `correcao avulsa com duas notas referenciadas nao monta lancamentos nem vincula`() {
+        conferirRecusaAvulsa(
+            listOf(101, 102).map { mapOf("RefObjType" to "rot_SalesInvoice", "RefDocEntr" to it) },
+            "A devolução 21 tem mais de uma nota de saída. Faça uma devolução para cada nota.",
+        )
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = [
+        """[{"RefObjType":"unrecognized","RefDocEntr":102}]""",
+        """[{"RefObjType":999,"RefDocEntr":102}]""",
+        "[null]",
+        """{"RefObjType":"rot_SalesOrder","RefDocEntr":102}""",
+        """[{"RefObjType":"rot_SalesInvoice","RefDocEntr":{}}]""",
+    ])
+    fun `correcao avulsa com referencias invalidas nao grava`(referencias: String) {
+        conferirRecusaAvulsa(OData().mapper.readTree(referencias),
+            "Não foi possível conferir as referências da devolução 21 no SAP")
+    }
+
+    private fun conferirRecusaAvulsa(referencias: Any, mensagem: String) {
+        val total = BigDecimal.TEN
+        val zero = BigDecimal.ZERO
+        val nota = DocumentoFoto("NOTA", 101, "11", 1001, total, contrato = 7, marca = "0")
+        val devolucao = DocumentoFoto("ORIN", 201, "21", 2001, total)
+        val vfet = DocumentoFoto("VFET", 3001, nota.docNum, 3001, total)
+        val foto = Foto(listOf(nota, devolucao, vfet), listOf(
+            PartidaFoto(vfet.transId, 0, "CLIENTE", true, zero, total, zero, total),
+            PartidaFoto(vfet.transId, 1, "REDUTORA", true, total, zero, total, zero),
+        ))
+        val item = cenario(CorrecaoPendencia("avulsa-teste", ClasseCorrecao.DEVOLUCAO_AVULSA, 7, total, foto), true)
+        val lista = mock<CatalogoCorrecoes>()
+        whenever(lista.buscar(item.id)).thenReturn(item)
+        whenever(devolucoes.getById(devolucao.docEntry)).thenReturn(odata(mapOf(
+            "CardCode" to "CLIENTE", "BPL_IDAssignedToInvoice" to "4", "DocNum" to devolucao.docNum,
+            "DocumentReferences" to referencias,
+        )))
+
+        val erro = assertThrows<CorrecaoDivergenteException> { service(lista = lista).aplicar(item.id, admin) }
+        assertEquals("$mensagem Nada foi gravado.", erro.message)
+        nadaGravado()
+    }
+
+    @Test
     fun `estorno da correcao concilia cliente e redutora com a reclassificacao`() {
         val item = cenario("C8-68403")
+        val devolucao = item.esperado.documentos("ORIN").single()
+        whenever(devolucoes.getById(devolucao.docEntry)).thenReturn(odata(mapOf("CardCode" to "CLIENTE",
+            "BPL_IDAssignedToInvoice" to "4", "DocumentReferences" to emptyList<Any>())))
         val vfet = item.esperado.documentos("VFET").single().transId
         fun perna(linha: Int, conta: String, d: String, c: String) = PartidaFoto(77, linha, conta, true, d.toBigDecimal(), c.toBigDecimal(), d.toBigDecimal(), c.toBigDecimal())
         val marca = MarcaCorrecao(true, listOf(77))

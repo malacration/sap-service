@@ -22,6 +22,7 @@ import br.andrew.sap.services.security.AuthService
 import br.andrew.sap.services.uzzipay.DynamicPixQrCodeService
 import br.andrew.sap.infrastructure.configurations.uzzipay.UzziPayEnvrioment
 import br.andrew.sap.model.sap.documents.base.Installment
+import br.andrew.sap.model.sap.documents.base.PixControleData
 import br.andrew.sap.model.uzzipay.ContaUzziPayPix
 import br.andrew.sap.model.uzzipay.RequestPixDueDate
 import br.andrew.sap.model.uzzipay.builder.RequestPixDueDateSemContaBuilder
@@ -124,7 +125,7 @@ class DownPaymentServicePixContratoTest {
         assertEquals("400.50", valorDoPix("400.500000"))
         assertEquals("1000.00", valorDoPix("1000"))
         // vencido ha 9 dias, contado ate amanha: 10 dias a 1% sobre 400
-        assertEquals("440.00", valorDoPix("400", 1.0, java.time.LocalDate.now().minusDays(9)))
+        assertEquals("440.00", valorDoPix("400", 1.0, PixControleData.hoje().minusDays(9)))
         listOf("0", "0.01").forEach { assertEquals(null, valorDoPix(it), it) }
         assertTrue(assertThrows<IllegalStateException> { valorDoPix(null) }.message!!.contains("conferir o saldo"))
     }

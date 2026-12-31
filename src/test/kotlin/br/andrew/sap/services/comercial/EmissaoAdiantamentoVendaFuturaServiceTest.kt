@@ -18,6 +18,7 @@ import br.andrew.sap.model.self.vendafutura.Contrato
 import br.andrew.sap.model.self.vendafutura.Item
 import br.andrew.sap.services.documents.DownPaymentService
 import br.andrew.sap.services.fiscal.BankPlusService
+import br.andrew.sap.services.rastreio.CarimboPortal
 import java.math.BigDecimal
 import java.time.LocalDate
 
@@ -389,14 +390,14 @@ class EmissaoAdiantamentoVendaFuturaServiceTest {
         val (previa, gravadas) = previaEEmissao(contrato().also { it.U_condicaoPagamento = 13 }, emptyList())
         conferePrevia(previa, gravadas)
         assertEquals(listOf(1, 2, 3), previa.parcelas.map { it.parcela })
-        assertEquals(LocalDate.now().plusDays(31).toString(), previa.parcelas.first().vencimento)
+        assertEquals(CarimboPortal.hoje().plusDays(31).toString(), previa.parcelas.first().vencimento)
         assertEquals(false, previa.retomada)
     }
 
     @Test fun `parcela a vista vence no dia seguinte a emissao`() {
         val (previa, gravadas) = previaEEmissao(contrato().also { it.U_condicaoPagamento = 13 }, emptyList(), termos = emptyList())
         conferePrevia(previa, gravadas)
-        assertEquals(LocalDate.now().plusDays(1).toString(), previa.parcelas.single().vencimento)
+        assertEquals(CarimboPortal.hoje().plusDays(1).toString(), previa.parcelas.single().vencimento)
     }
 
     @Test fun `previa de contrato sem condicao usa a do pedido, como a emissao`() {

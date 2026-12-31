@@ -16,8 +16,10 @@ import br.andrew.sap.services.batch.BatchMethod
 import br.andrew.sap.services.batch.BatchService
 import br.andrew.sap.services.comercial.BaixaSpreadVendaFuturaService
 import br.andrew.sap.services.comercial.DevolucaoAdiantamentoService
+import br.andrew.sap.services.comercial.RecusaNegocio
 import br.andrew.sap.services.comercial.TravaContratoVendaFutura
 import br.andrew.sap.services.comercial.devolucao.ConciliacaoDevolucaoEntregaService
+import br.andrew.sap.services.comercial.devolucao.validarNotaDaDevolucao
 import br.andrew.sap.services.comercial.devolucao.v2.AcoesDevolucaoServiceLayer
 import br.andrew.sap.services.comercial.devolucao.v2.ApropriacaoDevolucaoService
 import br.andrew.sap.services.comercial.devolucao.v2.MarcasNotaDevolucao
@@ -538,7 +540,16 @@ class CorrecaoPendenciaService(
             when (op) {
                 is OperacaoCorrecao.MarcarNotaDevolvida -> lote.add(BatchMethod.PATCH, MarcasNotaDevolucao(op.docEntry), invoices)
                 is OperacaoCorrecao.LiberarDevolucao -> lote.add(BatchMethod.PATCH, DevolucaoTratada(op.docEntry), devolucoes)
-                is OperacaoCorrecao.VincularDevolucao -> lote.add(BatchMethod.PATCH, DevolucaoVinculada(op.docEntry, op.contrato), devolucoes)
+                is OperacaoCorrecao.VincularDevolucao -> {
+                    val devolucao = devolucoes.getById(op.docEntry).tryGetValue<Invoice>()
+                    try {
+                        devolucao.validarNotaDaDevolucao(item.notas.single())
+                    } catch (e: RuntimeException) {
+                        if (e !is RecusaNegocio) throw e
+                        throw CorrecaoDivergenteException("${e.message} Nada foi gravado.")
+                    }
+                    lote.add(BatchMethod.PATCH, DevolucaoVinculada(op.docEntry, op.contrato), devolucoes)
+                }
                 is OperacaoCorrecao.CancelarConciliacao ->
                     lote.add(BatchMethod.POST, AcoesDevolucaoServiceLayer.corpoCancelarConciliacao(op.numero), acoes.cancelarConciliacao)
                 is OperacaoCorrecao.CancelarApropriacao ->
