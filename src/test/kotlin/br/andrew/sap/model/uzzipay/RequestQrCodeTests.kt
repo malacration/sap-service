@@ -6,11 +6,8 @@ import br.andrew.sap.model.sap.documents.base.Installment
 import br.andrew.sap.model.sap.documents.base.PixControleData
 import org.junit.jupiter.api.Assertions
 import org.junit.jupiter.api.Test
-import java.text.SimpleDateFormat
 import java.time.LocalDate
 import java.time.LocalTime
-import java.time.ZoneId
-import java.util.*
 
 class RequestQrCodeTests {
 
@@ -51,16 +48,15 @@ class RequestQrCodeTests {
 
     @Test
     fun dataHojeRetornaUmDiaMais(){
+        val hoje = PixControleData.hoje()
         val request = RequestPixDueDate(
             installment.createExternalIdentifier(document),
             ContaUzziPayPix().also { it.chavePix = "" },
             100.00.toBigDecimal(),
-            LocalDate.now(),
+            hoje,
             player,
             "1")
-        val saida = SimpleDateFormat("yyyy-MM-dd")
-            .format(Date.from(LocalDate.now().plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant()))
-        Assertions.assertEquals(saida,request.getDueDate())
+        Assertions.assertEquals(hoje.plusDays(1).toString(), request.getDueDate())
     }
 
     @Test

@@ -28,7 +28,8 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /** Servidor de verdade: a N-esima chamada de cada caminho responde como [respostas] manda; "presa" so sai no fim do teste. */
 class RepeticaoLeituraServiceLayerTest {
-    private class Resposta(val status: Int = 200, val demora: Long = 0, val presa: Boolean = false, val corpoDepois: Long = 0)
+    private class Resposta(val status: Int = 200, val demora: Long = 0, val presa: Boolean = false, val corpoDepois: Long = 0,
+                           val aguarda: CountDownLatch? = null)
 
     private val threads = Executors.newCachedThreadPool()
     private val fim = CountDownLatch(1)
@@ -41,6 +42,7 @@ class RepeticaoLeituraServiceLayerTest {
             val vez = chamadas.computeIfAbsent(chave) { AtomicInteger() }.incrementAndGet()
             val r = respostas[chave]?.let { it.getOrElse(vez - 1) { _ -> it.last() } } ?: Resposta()
             if (r.presa) fim.await(10, TimeUnit.SECONDS)
+            r.aguarda?.await(10, TimeUnit.SECONDS)
             Thread.sleep(r.demora)
             val corpo = "resposta $vez".toByteArray()
             runCatching {
@@ -166,14 +168,21 @@ class RepeticaoLeituraServiceLayerTest {
     }
 
     @Test fun `leitura sem vaga recebe a que uma repeticao presa devolve`() = comCliente("sap.service.layer.conexoes" to "20",
-        "sap.service.layer.repeticoes-simultaneas" to "1", "sap.service.layer.limite-repeticao-ms" to "${ESPERA * 2}") { rest ->
-        respostas["GET A"] = listOf(Resposta(demora = ESPERA * 10), Resposta(presa = true))
-        respostas["GET B"] = listOf(Resposta(presa = true), Resposta())
+        "sap.service.layer.repeticoes-simultaneas" to "1", "sap.service.layer.limite-repeticao-ms" to "${ESPERA * 5}") { rest ->
+        val responderA = CountDownLatch(1)
+        val responderB = CountDownLatch(1)
+        respostas["GET A"] = listOf(Resposta(aguarda = responderA), Resposta(presa = true))
+        respostas["GET B"] = listOf(Resposta(presa = true), Resposta(aguarda = responderB))
         val a = CompletableFuture.supplyAsync({ rest.ler("A") }, threads)
         esperar("A nao repetiu") { vezes("GET A") == 2 }
-        assertEquals("resposta 2", rest.ler("B"))
-        assertEquals(2, vezes("GET A"), "a vaga devolvida e de quem ja esperava")
+        val b = CompletableFuture.supplyAsync({ rest.ler("B") }, threads)
+        esperar("B nao recebeu a vaga") { vezes("GET B") == 2 }
+        // A original so responde depois de B ocupar a vaga e antes de B libera-la.
+        responderA.countDown()
         assertEquals("resposta 1", a.get(5, TimeUnit.SECONDS))
+        responderB.countDown()
+        assertEquals("resposta 2", b.get(5, TimeUnit.SECONDS))
+        assertEquals(2, vezes("GET A"), "a vaga devolvida e de quem ja esperava")
     }
 
     @Test fun `sem conexao livre espera uma abrir para repetir`() = comCliente("sap.service.layer.conexoes" to "3") { rest ->

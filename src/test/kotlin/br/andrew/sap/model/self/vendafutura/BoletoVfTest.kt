@@ -4,6 +4,7 @@ import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.model.sap.documents.DocumentStatus
 import br.andrew.sap.model.sap.documents.base.Document
 import br.andrew.sap.model.sap.documents.base.Installment
+import br.andrew.sap.model.sap.documents.base.PixControleData
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -57,7 +58,7 @@ class BoletoVfTest {
     @Test
     fun `parcela vencida com taxa detalha juros e soma no valor total`() {
         // vencida ha 10 dias: a data de referencia do PIX e hoje+1, entao sao 11 dias de mora
-        val installment = Installment(LocalDate.now().minusDays(10), 1000.0).also { it.InstallmentId = 1 }
+        val installment = Installment(PixControleData.hoje().minusDays(10), 1000.0).also { it.InstallmentId = 1 }
         val downPayment = adiantamento()
 
         val boleto = BoletoVf.from(downPayment, installment, jurosMoraPercent = 0.1)
@@ -91,7 +92,7 @@ class BoletoVfTest {
     @Test
     fun `o detalhamento de juros chega no json consumido pelo front`() {
         // a classe usa @JsonInclude(NON_EMPTY): garante que os campos numericos nao sao suprimidos
-        val installment = Installment(LocalDate.now().minusDays(10), 1000.0).also { it.InstallmentId = 1 }
+        val installment = Installment(PixControleData.hoje().minusDays(10), 1000.0).also { it.InstallmentId = 1 }
         val boleto = BoletoVf.from(adiantamento(), installment, jurosMoraPercent = 0.1)
 
         val json = JacksonMappers.kotlin().writeValueAsString(boleto)

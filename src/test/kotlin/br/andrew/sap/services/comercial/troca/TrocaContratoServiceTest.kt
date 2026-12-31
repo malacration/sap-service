@@ -171,7 +171,7 @@ class TrocaContratoServiceTest {
 
     private fun nonce(regra: RegraLiberacaoContrato, vencimento: LocalDate? = null, frete: String = "1.00",
                       limite: Double = 20.0): String {
-        val janela = otp.janelaAtual()
+        val janela = otp.janelaAtual(liberacao.clock.instant().epochSecond)
         liberacao.registrarEmissao(regra, 658, janela, Solicitante("L", "Liberador", login = "login.liberador"),
             limite = limite.takeIf { regra == RegraLiberacaoContrato.DESCONTO_CONTRATO }, vencimento = vencimento,
             frete = BigDecimal(frete).takeIf { regra == RegraLiberacaoContrato.FRETE_TROCA })
@@ -561,6 +561,7 @@ class TrocaContratoServiceTest {
 
     @Test
     fun `boleto substituido ja vencido nunca vira hoje + 5 - usa o vencimento da liberacao e guarda o original`() {
+        liberacao.clock = service.clock
         carrega(contrato(qtd = 30.0, frete = 180.0))
         whenever(classificacao.classificar(658)).doReturn(listOf(boleto(5336, "2385", "20261206")))
         val slDoc = Document("C0001", "2026-12-06", listOf(), "2").also { it.docEntry = 5336; it.DocTotal = "2385" }
