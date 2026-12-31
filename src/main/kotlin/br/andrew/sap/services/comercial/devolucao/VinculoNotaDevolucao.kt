@@ -65,6 +65,7 @@ private val tiposSemNotaDeSaida = setOf(
     "rot_ProductionOrder", "202",
     "rot_InternalReconciliation", "321",
     "rot_OriginalInvoice", "13001",
+    "rot_OriginalARDownPayment", "20301",
     "rot_PurchaseRequest", "1470000113",
     "rot_GoodsReceipt", "59",
     "rot_GoodsIssue", "60",

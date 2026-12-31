@@ -201,7 +201,10 @@ class VincularDevolucaoSanitizadaTest {
     @Test fun `mesma nota nas duas linhas e nas referencias aceita linha de texto e outros tipos conhecidos`() {
         prontaParaVincular()
         devolucaoCompleta(listOf(produto(500), produto(500), Service("0", "0")),
-            listOf(referencia(500), referencia(500, 13), referencia(501, "rot_SalesOrder"), referencia(null, -1)))
+            listOf(
+                referencia(500), referencia(500, 13), referencia(501, "rot_SalesOrder"), referencia(null, -1),
+                referencia(502, "rot_OriginalARDownPayment"), referencia(502, 20301), referencia(502, "20301")
+            ))
         controller.vincularDevolucao(700, VincularDevolucao(77, 500))
         verify(creditNotes).update(eq("{\"U_venda_futura\": 700}"), eq("900"))
     }
