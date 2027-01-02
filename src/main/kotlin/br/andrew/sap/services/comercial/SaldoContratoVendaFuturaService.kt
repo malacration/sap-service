@@ -84,6 +84,10 @@ class SaldoContratoVendaFuturaService(
         (contrato.U_status == Status.concluido || contrato.U_status == Status.entregue) &&
             !status.mantido(id(contrato)) && temSaldo(id(contrato))
 
+    /** Parado em entregue ou concluido por decisao do usuario: nenhuma acao volta para aberto. */
+    fun paradoPorDecisao(contrato: Contrato) =
+        (contrato.U_status == Status.concluido || contrato.U_status == Status.entregue) && status.mantido(id(contrato))
+
     fun exigirNaoEncerrado(contrato: Contrato) {
         bloqueio(contrato)?.let { throw SituacaoRecusadaException(it) }
     }
