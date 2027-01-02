@@ -116,6 +116,7 @@ class OfflineQuotationService(
             )
         } else {
             reabrir()
+            verificar()
             val saved = quotationsService.save(document).tryGetValue<Document>()
             OfflineQuotationSyncResponse(
                 request.transmissionId,

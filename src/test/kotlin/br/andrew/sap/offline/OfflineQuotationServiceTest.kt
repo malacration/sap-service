@@ -43,7 +43,8 @@ class OfflineQuotationServiceTest {
     private val rules = mock<RegraAutorizacaoService>()
     private val authorizations = mock<AutorizacaoService>()
     private val mapper = JacksonMappers.kotlin()
-    private val trava = TravaContratoVendaFutura(StaticListableBeanFactory().getBeanProvider(StringRedisTemplate::class.java), true)
+    private val beans = StaticListableBeanFactory()
+    private val trava = TravaContratoVendaFutura(beans.getBeanProvider(StringRedisTemplate::class.java), true)
     private val service = OfflineQuotationService(
         redis,
         mapper,
@@ -158,6 +159,26 @@ class OfflineQuotationServiceTest {
             verify(authorizations).reabrirContrato(eq(contratoLido), any())
             verify(quotations).save(any())
         }
+    }
+
+    @Test
+    fun `trava perdida durante a reabertura do contrato nao grava a cotacao`() {
+        semEnvioAnterior { }
+        var dono: String? = null
+        val valoresTrava = mock<ValueOperations<String, String>>()
+        val redisTrava = mock<StringRedisTemplate>()
+        whenever(redisTrava.opsForValue()).thenReturn(valoresTrava)
+        whenever(valoresTrava.setIfAbsent(any(), any(), any<java.time.Duration>())).thenAnswer { dono = it.getArgument(1); true }
+        whenever(valoresTrava.get(any())).thenAnswer { dono }
+        beans.addBean("redisTrava", redisTrava)
+        whenever(authorizations.exigirVendaPermitida(eq(658), any(), any())).thenReturn(contratoLido)
+        whenever(authorizations.reabrirContrato(any(), any())).thenAnswer { dono = "outra operacao"; Unit }
+
+        assertThrows<ContratoOcupadoException> { service.sync(comContrato(658), user("55")) }
+
+        verify(authorizations).reabrirContrato(eq(contratoLido), any())
+        verify(quotations, never()).save(any())
+        verify(values, never()).set(any(), any(), any<java.time.Duration>())
     }
 
     @Test
