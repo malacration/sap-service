@@ -6,13 +6,16 @@ import br.andrew.sap.infrastructure.odata.OData
 import br.andrew.sap.model.authentication.User
 import br.andrew.sap.model.authentication.UserOriginEnum
 import br.andrew.sap.model.self.vendafutura.Contrato
+import br.andrew.sap.model.self.vendafutura.Status
 import br.andrew.sap.model.sistema.Autorizacao
 import br.andrew.sap.model.sistema.StatusAutorizacao
 import br.andrew.sap.services.comercial.ContratoVendaFuturaService
 import br.andrew.sap.services.comercial.SaldoContratoVendaFuturaService
 import br.andrew.sap.services.comercial.SituacaoRecusadaException
+import br.andrew.sap.services.comercial.StatusContratoVendaFuturaService
 import br.andrew.sap.services.comercial.correcao.BloqueioDecisaoContrato
 import br.andrew.sap.services.documents.QuotationsService
+import br.andrew.sap.services.odbc.OdbcClient
 import br.andrew.sap.services.odbc.QueryResponse
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -20,10 +23,12 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.argThat
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.doThrow
 import org.mockito.kotlin.eq
+import org.mockito.kotlin.inOrder
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.spy
@@ -170,6 +175,38 @@ class AprovacaoRepetidaTest {
         verify(cotacoes, never()).save(any())
     }
 
+    /** Contrato concluido com 5 de A a entregar, com a conta de saldo de verdade. */
+    private fun concluidoComSaldo(): StatusContratoVendaFuturaService {
+        val consulta = mock<OdbcClient>()
+        whenever(consulta.consultar(any(), any(), any())).doReturn(QueryResponse(rows = listOf(
+            mapOf("Item" to "A", "Contratado" to "5", "Entregue" to "0", "Reservado" to "0"))))
+        val concluido = Contrato(1, "C0001", mutableListOf(), 7, "Cliente", 2, 0.0).also { it.DocEntry = 658; it.U_status = Status.concluido }
+        doReturn(OData(linkedMapOf("value" to OData().mapper.writeValueAsString(concluido)))).whenever(contratos).getById(any<Int>())
+        return mock<StatusContratoVendaFuturaService>().also { service.saldoContrato = SaldoContratoVendaFuturaService(consulta, it, mock()) }
+    }
+
+    @Test fun `aprovar reabre o contrato uma vez, antes de anotar a tentativa e criar a cotacao`() {
+        val status = concluidoComSaldo()
+        service.aprovar(12, "gerente")
+        inOrder(status, service, cotacoes) {
+            verify(status).atualizar(eq(658), eq(Status.aberto), eq(Status.concluido), anyOrNull(), anyOrNull())
+            verify(service).update(any(), any())
+            verify(cotacoes).save(any())
+        }
+    }
+
+    @Test fun `aprovacao recusada ou que so aproveita a cotacao ja criada nao mexe no status do contrato`() {
+        val status = concluidoComSaldo()
+        whenever(contratos.temTituloVencidoNoContrato("C0001", 658)).doReturn(true)
+        assertThrows<SituacaoRecusadaException> { service.aprovar(12, "gerente") }
+        verify(cotacoes, never()).save(any())
+        autorizacao.U_tentativa = "100|${java.time.OffsetDateTime.now()}|lib1"
+        noSap(linha(102, "A", "5"))
+        whenever(cotacoes.getById(102)).doReturn(documento(102))
+        assertEquals(102, service.aprovar(12, "gerente").U_docEntryCriado)
+        verify(status, never()).atualizar(any(), any(), any(), anyOrNull(), anyOrNull())
+    }
+
     @Test fun `decisao pendente, contrato fechado ou titulo vencido na hora de aprovar respondem 409 sem criar`() {
         val autorizadores = mock<AutorizadorService>().also { whenever(it.podeAutorizar(any(), any())).doReturn(true) }
         val mvc = MockMvcBuilders.standaloneSetup(AutorizacaoController(service, autorizadores, AutorizacoesPendentes(service, autorizadores))).setMessageConverters(JacksonMappers.springHttpConverter()).build()
@@ -178,7 +215,7 @@ class AprovacaoRepetidaTest {
 
         whenever(contratos.temTituloVencidoNoContrato("C0001", 658)).doReturn(true)
         aprovar("vencido")
-        doThrow(SituacaoRecusadaException("O contrato foi cancelado")).whenever(saldo).exigirAtivo(any(), any())
+        doThrow(SituacaoRecusadaException("O contrato foi cancelado")).whenever(saldo).exigirNaoEncerrado(any())
         aprovar("cancelado")
         doThrow(SituacaoRecusadaException("aguardando decisão")).whenever(bloqueio).exigirLiberado(658)
         aprovar("aguardando decisão")

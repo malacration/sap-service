@@ -73,14 +73,16 @@ class QuotationsController(val quotationsService: QuotationsService,
     fun saveForAngular(@RequestBody pedido : Quotation, auth : Authentication): ResponseEntity<Any> {
         val contrato = pedido.U_venda_futura?.takeIf { it > 0 }
         if (contrato != null) AcessoContratoVendaFutura.exigirMovimentacao(contratosVendaFutura, contrato, auth)
-        return if (contrato == null) saveForAngularSobTrava(pedido, auth) { }
+        return if (contrato == null) saveForAngularSobTrava(pedido, auth, { }) { }
         else travaContrato.executar(contrato) { verificar ->
-            autorizacaoService.exigirVendaPermitida(contrato, pedido.DocumentLines.map { it.ItemCode to it.Quantity }, verificar)
-            saveForAngularSobTrava(pedido, auth, verificar)
+            val lido = autorizacaoService.exigirVendaPermitida(contrato, pedido.DocumentLines.map { it.ItemCode to it.Quantity })
+            saveForAngularSobTrava(pedido, auth, verificar) { autorizacaoService.reabrirContrato(lido, verificar) }
         }
     }
 
-    internal fun saveForAngularSobTrava(pedido: Quotation, auth: Authentication, verificar: () -> Unit): ResponseEntity<Any> {
+    /** [reabrir]: volta o contrato para aberto, so quando a cotacao vai ser gravada; a retida para autorizacao nao mexe no status. */
+    internal fun saveForAngularSobTrava(pedido: Quotation, auth: Authentication, verificar: () -> Unit,
+                                        reabrir: () -> Unit): ResponseEntity<Any> {
         descontoNoCabecalho.recusar(pedido)
         val document = DocumentForAngular(freteManual).prepareToSave(pedido,itemService,businessPartnersService,regiaoService,localidadeService,auth)
         val motivo = regraAutorizacaoService.avaliar(document)
@@ -91,6 +93,7 @@ class QuotationsController(val quotationsService: QuotationsService,
             return ResponseEntity.accepted().body(AutorizacaoPendenteDto(autorizacao.Code, motivo))
         }
         telegramService.send("Criando pedido pelo portal cliente")
+        reabrir()
         verificar()
         return ResponseEntity.ok(quotationsService.save(document).tryGetValue<Document>().also {
             try{

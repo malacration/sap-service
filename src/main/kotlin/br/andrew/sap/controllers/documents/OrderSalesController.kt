@@ -157,14 +157,15 @@ class OrderSalesController(val ordersService: OrdersService,
     fun saveForAngular(@RequestBody pedido : OrderSales, auth : Authentication): ResponseEntity<Any> {
         val contrato = pedido.U_venda_futura?.takeIf { it > 0 }
         if (contrato != null) AcessoContratoVendaFutura.exigirMovimentacao(contratosVendaFutura, contrato, auth)
-        return if (contrato == null) salvarAngular(pedido, auth) { }
+        return if (contrato == null) salvarAngular(pedido, auth, { }) { }
         else travaContrato.executar(contrato) { verificar ->
-            autorizacaoService.exigirVendaPermitida(contrato, pedido.DocumentLines.map { it.ItemCode to it.Quantity }, verificar)
-            salvarAngular(pedido, auth, verificar)
+            val lido = autorizacaoService.exigirVendaPermitida(contrato, pedido.DocumentLines.map { it.ItemCode to it.Quantity })
+            salvarAngular(pedido, auth, verificar) { autorizacaoService.reabrirContrato(lido, verificar) }
         }
     }
 
-    private fun salvarAngular(pedido: OrderSales, auth: Authentication, verificar: () -> Unit): ResponseEntity<Any> {
+    /** [reabrir]: volta o contrato para aberto, so quando o pedido vai ser gravado; o retido para autorizacao nao mexe no status. */
+    private fun salvarAngular(pedido: OrderSales, auth: Authentication, verificar: () -> Unit, reabrir: () -> Unit): ResponseEntity<Any> {
         descontoNoCabecalho.recusar(pedido)
         val document = DocumentForAngular(freteManual).prepareToSave(pedido,itemService,businessPartnersService,regiaoService,localidadeService,auth)
         val motivo = regraAutorizacaoService.avaliar(document)
@@ -175,6 +176,7 @@ class OrderSalesController(val ordersService: OrdersService,
             return ResponseEntity.accepted().body(AutorizacaoPendenteDto(autorizacao.Code, motivo))
         }
         telegramService.send("Criando pedido pelo portal cliente")
+        reabrir()
         verificar()
         return ResponseEntity.ok(ordersService.save(document).tryGetValue<Document>().also {
             try{

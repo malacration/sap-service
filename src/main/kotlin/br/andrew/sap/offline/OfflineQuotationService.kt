@@ -68,11 +68,11 @@ class OfflineQuotationService(
 
             // com contrato de venda futura, a mesma trava do POST /quotation/angular
             val contrato = request.quotation.U_venda_futura?.takeIf { it > 0 }
-            val response = if (contrato == null) create(request, user) { }
+            val response = if (contrato == null) create(request, user, { }) { }
             else travaContrato.executar(contrato) { verificar ->
                 // a recusa nao vai para o cache: resolvida a situacao do contrato, o mesmo envio pode ser repetido
-                authorizationService.exigirVendaPermitida(contrato, request.quotation.DocumentLines.map { it.ItemCode to it.Quantity }, verificar)
-                create(request, user, verificar)
+                val lido = authorizationService.exigirVendaPermitida(contrato, request.quotation.DocumentLines.map { it.ItemCode to it.Quantity })
+                create(request, user, verificar) { authorizationService.reabrirContrato(lido, verificar) }
             }
             cache(response, user.id)
             return response
@@ -81,7 +81,8 @@ class OfflineQuotationService(
         }
     }
 
-    private fun create(request: OfflineQuotationSyncRequest, user: User, verificar: () -> Unit): OfflineQuotationSyncResponse {
+    private fun create(request: OfflineQuotationSyncRequest, user: User, verificar: () -> Unit,
+                       reabrir: () -> Unit): OfflineQuotationSyncResponse {
         // 409, como a situacao do contrato: so esta cotacao fica com erro na fila do aparelho
         descontoNoCabecalho.recusar(request.quotation)
         request.quotation.u_offline_id = request.transmissionId
@@ -114,6 +115,7 @@ class OfflineQuotationService(
                 reason = reason
             )
         } else {
+            reabrir()
             val saved = quotationsService.save(document).tryGetValue<Document>()
             OfflineQuotationSyncResponse(
                 request.transmissionId,

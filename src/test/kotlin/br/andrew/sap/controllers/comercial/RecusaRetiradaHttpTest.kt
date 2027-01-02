@@ -169,7 +169,7 @@ class RecusaRetiradaHttpTest {
     @Test fun `quantidade invalida - 400, contrato encerrado - 409`() {
         whenever(saldo.validarRetirada(any(), any())).thenThrow(PedidoRecusadoException("disponível 0"))
         recusa(400, "disponível 0")
-        whenever(saldo.exigirAtivo(any(), any())).thenThrow(SituacaoRecusadaException("O contrato está cancelado"))
+        whenever(saldo.exigirNaoEncerrado(any())).thenThrow(SituacaoRecusadaException("O contrato está cancelado"))
         recusa(409, "cancelado")
     }
 
@@ -200,17 +200,17 @@ class RecusaRetiradaHttpTest {
         enderecos("FORA DA REGIAO" to 20, "FAZENDA" to 36)
         whenever(pedidos.getById(10)).thenReturn(OData(linkedMapOf("value" to
             """{"CardCode":"C1","BPL_IDAssignedToInvoice":"2","DocumentLines":[{"ItemCode":"A","Quantity":"5"}]}""")))
-        whenever(cotacoes.saveForAngularSobTrava(any(), any(), any())).thenReturn(org.springframework.http.ResponseEntity.noContent().build())
+        whenever(cotacoes.saveForAngularSobTrava(any(), any(), any(), any())).thenReturn(org.springframework.http.ResponseEntity.noContent().build())
         controller.pedidoRetirada(br.andrew.sap.model.sap.documents.futura.PedidoRetirada(690,
             listOf(br.andrew.sap.model.sap.documents.futura.ItemRetirada("A", 1.0, 0))), vendedor)
-        verify(cotacoes).saveForAngularSobTrava(org.mockito.kotlin.argThat { shipToCode == "FAZENDA" }, any(), any())
+        verify(cotacoes).saveForAngularSobTrava(org.mockito.kotlin.argThat { shipToCode == "FAZENDA" }, any(), any(), any())
     }
 
     @Test fun `erro ao gravar a cotacao nao vira recusa`() {
         endereco("FAZENDA", 36)
         whenever(pedidos.getById(10)).thenReturn(OData(linkedMapOf("value" to
             """{"CardCode":"C1","BPL_IDAssignedToInvoice":"2","DocumentLines":[{"ItemCode":"A","Quantity":"5"}]}""")))
-        whenever(cotacoes.saveForAngularSobTrava(any(), any(), any())).thenThrow(IllegalStateException("resposta perdida"))
+        whenever(cotacoes.saveForAngularSobTrava(any(), any(), any(), any())).thenThrow(IllegalStateException("resposta perdida"))
         val pedido = br.andrew.sap.model.sap.documents.futura.PedidoRetirada(690,
             listOf(br.andrew.sap.model.sap.documents.futura.ItemRetirada("A", 1.0, 0)), "FAZENDA")
         val erro = assertThrows<IllegalStateException> { controller.pedidoRetirada(pedido, vendedor) }
@@ -225,7 +225,7 @@ class RecusaRetiradaHttpTest {
         val json = """{"CardCode":"C1","DocEntry":501,"DocNum":"9001","BPL_IDAssignedToInvoice":"2","DocumentLines":[]}"""
         val salva = OData(linkedMapOf("value" to json))
         whenever(cotacoesSap.getById(501)).thenReturn(salva)
-        whenever(cotacoes.saveForAngularSobTrava(any(), any(), any())).thenAnswer {
+        whenever(cotacoes.saveForAngularSobTrava(any(), any(), any(), any())).thenAnswer {
             it.getArgument<() -> Unit>(2).invoke()
             org.springframework.http.ResponseEntity.ok<Any>(salva.tryGetValue<br.andrew.sap.model.sap.documents.base.Document>())
         }
@@ -241,7 +241,7 @@ class RecusaRetiradaHttpTest {
         envio(1).andExpect(status().isOk).andExpect(jsonPath("$.DocEntry").value(501))
         envio(2).andExpect(status().isConflict).andExpect(jsonPath("$.mensagem", containsString("outros itens")))
 
-        verify(cotacoes, times(1)).saveForAngularSobTrava(any(), any(), any())
+        verify(cotacoes, times(1)).saveForAngularSobTrava(any(), any(), any(), any())
         verify(historico, times(1)).registrar(any(), any(), anyOrNull(), anyOrNull(), anyOrNull(), anyOrNull(), anyOrNull(), anyOrNull(), anyOrNull(), any())
     }
 
@@ -250,7 +250,7 @@ class RecusaRetiradaHttpTest {
         whenever(pedidos.getById(10)).thenReturn(OData(linkedMapOf("value" to
             """{"CardCode":"C1","BPL_IDAssignedToInvoice":"2","DocumentLines":[{"ItemCode":"A","Quantity":"5"}]}""")))
         whenever(odbc.consultar(any(), any(), any())).thenReturn(QueryResponse(rows = listOf(mapOf("Cotacao" to 500, "Autorizacao" to 3))))
-        whenever(cotacoes.saveForAngularSobTrava(any(), any(), any())).thenAnswer {
+        whenever(cotacoes.saveForAngularSobTrava(any(), any(), any(), any())).thenAnswer {
             it.getArgument<() -> Unit>(2).invoke()
             throw IllegalStateException("resposta perdida")
         }
