@@ -265,7 +265,7 @@ class ContratoVendaFuturaController(
                               verificar: () -> Unit, gravando: () -> Unit): ResponseEntity<Any> {
         recusaDeNegocio {
             bloqueioDecisao.exigirLiberado(contrato.DocEntry!!)
-            saldoContrato.exigirAtivo(contrato, verificar)
+            saldoContrato.exigirNaoEncerrado(contrato)
             saldoContrato.validarRetirada(contrato, pedidoRetirada.itensRetirada)
             service.exigirSemTituloVencido(contrato)
         }
@@ -290,7 +290,8 @@ class ContratoVendaFuturaController(
         val cotacao = pedidoRetirada.parse(contrato,utilizacaoEntregaVendaFutura,vencimento,orderSales,numerosBoletos,
             entregasFaturadas(contrato.DocEntry!!), enderecoValidado)
         verificar()
-        return cotacaoController.saveForAngularSobTrava(cotacao, auth) { verificar(); gravando() }
+        return cotacaoController.saveForAngularSobTrava(cotacao, auth, verificar = { verificar(); gravando() },
+            reabrir = { saldoContrato.reabrirSeNecessario(contrato, verificar) })
     }
 
     private fun registrarRetirada(contrato: Contrato, corpo: Any?) {

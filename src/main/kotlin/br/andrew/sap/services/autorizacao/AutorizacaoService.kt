@@ -196,11 +196,11 @@ class AutorizacaoService(
         exigirPendente(autorizacao)
 
         val documentoCriado = documentoDaTentativa(autorizacao, contrato) ?: run {
-            if (contrato != null) {
+            val lido = contrato?.let {
                 val linhas = objectMapper.readTree(autorizacao.U_payload).get("DocumentLines")?.toList().orEmpty()
-                exigirVendaPermitida(contrato, linhas.map { it.get("ItemCode")?.asText() to it.get("Quantity")?.asText() }, verificar, aprovando = true)
+                exigirVendaPermitida(it, linhas.map { l -> l.get("ItemCode")?.asText() to l.get("Quantity")?.asText() }, aprovando = true)
             }
-            criarDocumento(autorizacao, usuario, verificar)
+            criarDocumento(autorizacao, usuario, verificar) { lido?.let { reabrirContrato(it, verificar) } }
         }
         // o documento ja existe: a autorizacao sai de PENDENTE antes de qualquer passo que possa falhar
         autorizacao.U_status = StatusAutorizacao.APROVADO
@@ -224,26 +224,33 @@ class AutorizacaoService(
      * As conferencias da retirada: decisao pendente, contrato ativo, titulo vencido e saldo de cada item ([linhas]: produto e
      * quantidade). Valem na aprovacao, porque o contrato pode ter mudado desde o pedido, e nas rotas gerais de cotacao, pedido e envio
      * offline com U_venda_futura, que nao precisam vir da tela Retirar (decisao do usuario de 2026-12-28). Sob a trava do contrato.
+     * Nao grava nada: quem vai criar o documento passa o contrato devolvido a [reabrirContrato].
      */
-    fun exigirVendaPermitida(id: Int, linhas: List<Pair<String?, String?>>, verificar: () -> Unit, aprovando: Boolean = false) {
+    fun exigirVendaPermitida(id: Int, linhas: List<Pair<String?, String?>>, aprovando: Boolean = false): Contrato {
         val vendido = linhas.filter { !it.first.isNullOrBlank() }.groupBy({ it.first!! }) { (item, quantidade) ->
             quantidade?.toBigDecimalOrNull()?.takeIf { it.signum() > 0 }
                 ?: throw SituacaoRecusadaException("A quantidade de $item precisa ser maior que zero.")
         }.mapValues { (_, q) -> q.reduce { a, b -> a + b } }
         val contrato = contratos.getById(id).tryGetValue<Contrato>()
         bloqueioDecisao.exigirLiberado(id)
-        saldoContrato.exigirAtivo(contrato, verificar)
+        saldoContrato.exigirNaoEncerrado(contrato)
         contratos.exigirSemTituloVencido(contrato)
         saldoContrato.exigirSaldo(id, vendido, aprovando)
+        return contrato
     }
 
-    private fun criarDocumento(autorizacao: Autorizacao, usuario: String, verificar: () -> Unit): Document {
+    /** Sob a mesma trava de [exigirVendaPermitida], imediatamente antes de gravar a cotacao ou o pedido. */
+    fun reabrirContrato(contrato: Contrato, verificar: () -> Unit) = saldoContrato.reabrirSeNecessario(contrato, verificar)
+
+    private fun criarDocumento(autorizacao: Autorizacao, usuario: String, verificar: () -> Unit, reabrir: () -> Unit): Document {
         val cotacao = autorizacao.U_tipoDocumento == TipoDocumentoAutorizacao.COTACAO
         val payload = objectMapper.readValue(autorizacao.U_payload, if (cotacao) Quotation::class.java else OrderSales::class.java)
         descontoNoCabecalho.recusarNaAprovacao(payload)
         val documento = preparar(autorizacao, payload, tipoDesconto(autorizacao), usuario)
         val base = ultimoDocumento(cotacao)
         val liberacao = documento.U_lib_desconto.orEmpty()
+        // antes de anotar a tentativa: se a reabertura falhar, nenhum documento foi enviado
+        reabrir()
         verificar()
         anotarTentativa(autorizacao, "$base|${OffsetDateTime.now()}|$liberacao")
         // criador = quem pediu; o aprovador (usuario logado) fica como ultimo a alterar

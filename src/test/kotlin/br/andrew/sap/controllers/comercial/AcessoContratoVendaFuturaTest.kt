@@ -401,7 +401,7 @@ class AcessoContratoVendaFuturaTest {
 
     @Test fun `cotacao, pedido e envio offline recusados pela situacao do contrato respondem 409 com o motivo, sem gravar nem alertar`() {
         val livre = br.andrew.sap.services.comercial.travaLocal()
-        val recusam = mock<AutorizacaoService>().also { whenever(it.exigirVendaPermitida(eq(1), any(), any(), any())).thenThrow(SituacaoRecusadaException("contrato parado")) }
+        val recusam = mock<AutorizacaoService>().also { whenever(it.exigirVendaPermitida(eq(1), any(), any())).thenThrow(SituacaoRecusadaException("contrato parado")) }
         val envio = mock<OfflineQuotationService>().also { whenever(it.sync(any(), any())).thenThrow(SituacaoRecusadaException("contrato parado")) }
         val mvc = MockMvcBuilders.standaloneSetup(
             QuotationsController(cotacoesSap, mock(), mock(), mock(), mock(), mock(), mock(), mock(), mock(), recusam, false)

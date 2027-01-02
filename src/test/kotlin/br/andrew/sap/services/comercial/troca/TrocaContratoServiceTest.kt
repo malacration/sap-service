@@ -109,6 +109,26 @@ class TrocaContratoServiceTest {
         verify(batch, never()).run(any<BatchList>())
     }
 
+    @Test fun `contrato com a situacao mantida por decisao diz isso na troca, e o cancelado segue com a mensagem comum`() {
+        val status = mock<br.andrew.sap.services.comercial.StatusContratoVendaFuturaService>()
+        whenever(status.mantido(658)).thenReturn(true)
+        service.saldoContrato = br.andrew.sap.services.comercial.SaldoContratoVendaFuturaService(mock(), status, mock())
+        val pedido = PedidoTroca("658", listOf(), listOf(produto(10.0)))
+        fun erros(situacao: br.andrew.sap.model.self.vendafutura.Status): List<String> {
+            whenever(contratoService.getById("658")).doReturn(OData(linkedMapOf("value" to
+                OData().mapper.writeValueAsString(contrato(frete = 0.0, tipo = "RETIRADA").also { it.U_status = situacao }))))
+            return service.previa(pedido, vendedor).erros
+        }
+        val mantida = "A situação deste contrato (concluído) foi mantida por decisão, e a troca não está disponível para ele."
+        erros(br.andrew.sap.model.self.vendafutura.Status.concluido).let {
+            assertTrue(mantida in it, it.toString())
+            assertTrue(it.none { erro -> "Só contrato aberto" in erro }, it.toString())
+        }
+        erros(br.andrew.sap.model.self.vendafutura.Status.cancelado).let {
+            assertTrue(it.any { erro -> "Só contrato aberto pode ser trocado" in erro }, it.toString())
+        }
+    }
+
     @Test fun `troca exige boleto cancelado e falha fechada quando banco indisponivel`() {
         val selecionado = listOf(BoletoTroca(1, 1, BigDecimal.TEN, null))
         for (status in listOf("Aberto", "Pago", null)) {

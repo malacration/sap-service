@@ -272,7 +272,9 @@ class TrocaContratoService(
             contrato.U_status = Status.aberto
         }
         if (contrato.U_status != Status.aberto)
-            erros += "Só contrato aberto pode ser trocado (situação atual: ${contrato.U_status.descricao()})."
+            erros += if (saldoContrato?.paradoPorDecisao(contrato) == true)
+                "A situação deste contrato (${contrato.U_status.descricao()}) foi mantida por decisão, e a troca não está disponível para ele."
+            else "Só contrato aberto pode ser trocado (situação atual: ${contrato.U_status.descricao()})."
         if (pedidoRecebido.itemSaida.isEmpty() && pedidoRecebido.itemRecebido.isEmpty())
             erros += "Informe os itens que saem e/ou entram na troca."
         erros += errosQuantidade

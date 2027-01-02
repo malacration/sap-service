@@ -26,9 +26,9 @@ TABELAS = {
                            'U_valorProdutos, U_Localidade, U_RegiaoCode, U_condicaoPagamento, U_status, U_dataCriacao',
     '@AR_CF_LINHA': 'DocEntry, U_itemCode, U_quantity, U_precoNegociado',
     'OSLP': 'SlpCode, SlpName', 'OBPL': 'BPLId, BPLName', 'ORDR': 'DocEntry, DocNum', 'OCTG': 'GroupNum, PymntGroup',
-    'OINV': 'DocEntry, TransId, CANCELED, U_entrega_vf, U_venda_futura, U_vf_estornada, DocTotal',
+    'OINV': 'DocEntry, TransId, CANCELED, U_entrega_vf, U_venda_futura, U_vf_estornada, DocTotal, DpmAmnt',
     'INV1': 'DocEntry, ItemCode, Quantity, BaseType',
-    'ORIN': 'DocEntry, TransId, CANCELED, U_venda_futura, DocTotal, DpmAmntSC',
+    'ORIN': 'DocEntry, TransId, CANCELED, U_venda_futura, DocTotal, DpmAmnt, DpmAmntSC',
     'RIN1': 'DocEntry, ItemCode, Quantity, BaseType, BaseEntry',
     'ITR1': 'ReconNum, TransId', 'OITR': 'ReconNum, Canceled',
     'ODPI': 'DocEntry, U_venda_futura, CANCELED, DocStatus, DocTotal, PaidToDate, DocDueDate, U_TX_DocEntryRef, U_TX_DocTypeRef',
@@ -74,13 +74,13 @@ class Banco:
             if tabela not in falta and not self.db.execute(f'SELECT 1 FROM {tabela} WHERE {chave} = ?', (valor,)).fetchone():
                 self.por(tabela, **{chave: valor, nome: f'{tabela} {valor}'})
 
-    def nota(self, id, contrato, total, quantidade, item='A', base=17, cancelada='N', entrega='1', estornada=0):
+    def nota(self, id, contrato, total, quantidade, item='A', base=17, cancelada='N', entrega='1', estornada=0, abatido=0.0):
         self.por('OINV', DocEntry=id, TransId=id, CANCELED=cancelada, U_entrega_vf=entrega, U_venda_futura=contrato, U_vf_estornada=estornada,
-                 DocTotal=total)
+                 DocTotal=total, DpmAmnt=abatido)
         self.por('INV1', DocEntry=id, ItemCode=item, Quantity=quantidade, BaseType=base)
 
-    def devolucao(self, id, contrato, total, quantidade, item='A', base=(-1, None), saque=0.0, cancelada='N'):
-        self.por('ORIN', DocEntry=id, TransId=id, CANCELED=cancelada, U_venda_futura=contrato, DocTotal=total, DpmAmntSC=saque)
+    def devolucao(self, id, contrato, total, quantidade, item='A', base=(-1, None), saque=0.0, cancelada='N', abatido=0.0):
+        self.por('ORIN', DocEntry=id, TransId=id, CANCELED=cancelada, U_venda_futura=contrato, DocTotal=total, DpmAmnt=abatido, DpmAmntSC=saque)
         self.por('RIN1', DocEntry=id, ItemCode=item, Quantity=quantidade, BaseType=base[0], BaseEntry=base[1])
 
     def titulo(self, id, contrato, total, pago=0.0, vence='2027-01-10', cancelado='N', status=None, ref=None):
@@ -227,6 +227,15 @@ class ValoresESinaisTest(unittest.TestCase):
     def test_entrega_conta_o_total_da_nota_e_a_quantidade(self):
         self.b.nota(10, 1, 28.0, 4.0)
         self.assertEqual((28.0, 130.0), self.valores())
+
+    def test_nota_e_devolucao_com_adiantamento_abatido_entram_pelo_valor_bruto(self):
+        self.b.contrato(745, itens=(('A', 1.0, 12655.70),))
+        self.b.nota(10, 745, 0, 1.0, abatido=12655.69)
+        self.assertEqual((12655.69, 0), self.valores(745))
+        self.b.devolucao(20, 745, 0, 1.0, base=(13, 10), saque=12655.69, abatido=12655.69)
+        self.assertEqual((0, 12655.70), self.valores(745))
+        self.b.nota(30, 745, 0, 1.0, abatido=12655.69)
+        self.assertEqual((12655.69, 0), self.valores(745))
 
     def test_devolucao_com_base_volta_para_a_entregar(self):
         self.b.nota(10, 1, 28.0, 4.0)

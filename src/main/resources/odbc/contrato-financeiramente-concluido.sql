@@ -1,4 +1,5 @@
 -- Contratos abertos/entregues sem adiantamento em aberto, com o total apropriado (0 em :contrato = todos).
+-- Saques de creditos de devolucao nao entram no total apropriado: esse valor ja veio do adiantamento original.
 --   perda = perda de centavos lancada nas baixas com spread das entregas ativas do contrato (AROU "Ajuste de spread...");
 --   a estornada pelo SAP ou pela devolucao do portal ("Estorno lanc <TransId> NF ...") nao conta.
 -- Adiantamento com valor que nenhuma nota usou, nem que seja um centavo, segura o contrato: e credito do cliente, a devolver ou a usar
@@ -39,6 +40,13 @@ WHERE
     (:contrato = 0 OR vf."DocEntry" = :contrato)
     AND vf."U_status" IN ('aberto', 'entregue')
 	AND nota."CANCELED" = 'N'
+	AND NOT EXISTS (
+		SELECT 1 FROM ODPI adiantamento
+		INNER JOIN ORIN origem ON origem."DocEntry" = adiantamento."U_TX_DocEntryRef"
+			AND COALESCE(adiantamento."U_TX_DocTypeRef", 14) = 14
+			AND origem."U_venda_futura" = adiantamento."U_venda_futura"
+		WHERE adiantamento."DocEntry" = adt."BaseAbs"
+	)
 	AND NOT EXISTS (
 		SELECT 1 FROM RIN1 dev
 		INNER JOIN ORIN devolucao ON devolucao."DocEntry" = dev."DocEntry" AND devolucao."CANCELED" = 'N'

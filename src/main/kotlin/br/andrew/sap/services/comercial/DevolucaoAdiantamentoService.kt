@@ -11,6 +11,7 @@ import br.andrew.sap.infrastructure.odata.Filter
 import br.andrew.sap.model.sap.documents.CreditNotes
 import br.andrew.sap.model.sap.documents.DownPayment
 import br.andrew.sap.model.sap.documents.DownPaymentUnsetVendaFutura
+import br.andrew.sap.model.self.vendafutura.Contrato
 import br.andrew.sap.model.self.vendafutura.VinculoAdiantamentoLog
 import br.andrew.sap.services.abstracts.SqlQueriesService
 import br.andrew.sap.services.batch.BatchList
@@ -62,12 +63,18 @@ class DevolucaoAdiantamentoService(
 
     fun executar(contrato: Int, docEntry: Int, solicitante: Solicitante): List<DocumentoGerado> =
         trava.executar(contrato) { verificar ->
-            saldo?.exigirAtivo(contratos!!.getById(contrato).tryGetValue<br.andrew.sap.model.self.vendafutura.Contrato>(), verificar)
-            executarSobTrava(contrato, docEntry, solicitante, verificar)
+            val contratoAtivo = saldo?.let { servico ->
+                contratos!!.getById(contrato).tryGetValue<Contrato>().also(servico::exigirNaoEncerrado)
+            }
+            devolverSobTrava(contrato, docEntry, solicitante, verificar, contratoAtivo)
         }
 
     /** For an operation that already holds the contract lock (it is not reentrant) for all of its steps. */
     fun executarSobTrava(contrato: Int, docEntry: Int, solicitante: Solicitante, verificarContrato: () -> Unit): List<DocumentoGerado> =
+        devolverSobTrava(contrato, docEntry, solicitante, verificarContrato, null)
+
+    private fun devolverSobTrava(contrato: Int, docEntry: Int, solicitante: Solicitante, verificarContrato: () -> Unit,
+                                 contratoAtivo: Contrato?): List<DocumentoGerado> =
         trava.executarAdiantamentos(listOf(docEntry)) { verificarAdiantamento ->
         val adiantamento = downPayments.getById(docEntry).tryGetValue<DownPayment>()
         val vinculo = adiantamento.U_venda_futura
@@ -109,6 +116,7 @@ class DevolucaoAdiantamentoService(
             throw IllegalStateException("O adiantamento Nº ${adiantamento.docNum} mudou de contrato durante a operação; atualize a tela")
         verificarContrato()
         verificarAdiantamento()
+        contratoAtivo?.let { saldo?.reabrirSeNecessario(it, verificarContrato) }
         batch.run(lote)
         val geradas = try { sql.devolucoesDoAdiantamento(docEntry).map { creditNotes.documentoDevolucao(it) } } catch (e: Exception) {
             throw OperacaoIncertaException("O adiantamento Nº ${adiantamento.docNum} foi devolvido no SAP, mas não foi possível ler a " +

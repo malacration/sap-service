@@ -29,7 +29,7 @@ data class SaldoItemContrato(val item: String, val contratado: BigDecimal, val e
 
 /**
  * Quanto ainda falta entregar do contrato e o que isso permite (decisao do usuario de 2026-12-22): cancelado, e concluido
- * sem saldo, sao so leitura; entregue ou concluido com saldo volta para aberto e tudo funciona.
+ * sem saldo, sao so leitura; entregue ou concluido com saldo volta para aberto se o status nao foi mantido pelo usuario.
  */
 @Service
 class SaldoContratoVendaFuturaService(
@@ -79,14 +79,27 @@ class SaldoContratoVendaFuturaService(
         else -> null
     }
 
-    /** Entregue ou concluido que ainda tem o que entregar: na pratica esta aberto. */
+    /** Entregue ou concluido que ainda tem o que entregar e pode mudar de status. */
     fun deveReabrir(contrato: Contrato) =
-        (contrato.U_status == Status.concluido || contrato.U_status == Status.entregue) && temSaldo(id(contrato))
+        (contrato.U_status == Status.concluido || contrato.U_status == Status.entregue) &&
+            !status.mantido(id(contrato)) && temSaldo(id(contrato))
+
+    /** Parado em entregue ou concluido por decisao do usuario: nenhuma acao volta para aberto. */
+    fun paradoPorDecisao(contrato: Contrato) =
+        (contrato.U_status == Status.concluido || contrato.U_status == Status.entregue) && status.mantido(id(contrato))
+
+    fun exigirNaoEncerrado(contrato: Contrato) {
+        bloqueio(contrato)?.let { throw SituacaoRecusadaException(it) }
+    }
 
     /** Sob a trava do contrato, antes de gravar: recusa o contrato encerrado e reabre o que ainda tem saldo. */
     fun exigirAtivo(contrato: Contrato, verificar: () -> Unit) {
-        if (contrato.U_status == Status.aberto) return
-        bloqueio(contrato)?.let { throw SituacaoRecusadaException(it) }
+        exigirNaoEncerrado(contrato)
+        reabrirSeNecessario(contrato, verificar)
+    }
+
+    /** Sob a mesma trava da validacao, depois das conferencias e antes da primeira gravacao. */
+    fun reabrirSeNecessario(contrato: Contrato, verificar: () -> Unit) {
         if (!deveReabrir(contrato)) return
         verificar()
         status.atualizar(id(contrato), Status.aberto, contrato.U_status, motivo = "ainda há saldo a entregar")

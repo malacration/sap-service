@@ -7,6 +7,7 @@ import org.springframework.data.domain.Pageable
 import br.andrew.sap.model.sap.documents.CreditNotes
 import br.andrew.sap.model.sap.documents.DownPaymentUnsetVendaFutura
 import br.andrew.sap.model.sap.documents.base.Document
+import br.andrew.sap.model.self.vendafutura.Status
 import br.andrew.sap.model.self.vendafutura.VinculoAdiantamentoLog
 import br.andrew.sap.model.uzzipay.Transaction
 import br.andrew.sap.services.abstracts.SqlQueriesService
@@ -15,6 +16,8 @@ import br.andrew.sap.services.batch.BatchMethod
 import br.andrew.sap.services.batch.BatchService
 import br.andrew.sap.services.documents.CreditNotesService
 import br.andrew.sap.services.documents.DownPaymentService
+import br.andrew.sap.services.odbc.OdbcClient
+import br.andrew.sap.services.odbc.QueryResponse
 import br.andrew.sap.services.security.liberacao.Solicitante
 import br.andrew.sap.services.uzzipay.PixPaymentVerificationService
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -22,12 +25,16 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.doThrow
 import org.mockito.kotlin.eq
+import org.mockito.kotlin.inOrder
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
+import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.verifyNoMoreInteractions
 import org.mockito.kotlin.whenever
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.data.redis.core.StringRedisTemplate
@@ -177,13 +184,40 @@ class DevolucaoAdiantamentoServiceTest {
     @Test
     fun `adiantamento de outro contrato ou pago nao e devolvido`() {
         cenarioOk()
+        val saldo = mock<SaldoContratoVendaFuturaService>()
+        val contratos = mock<ContratoVendaFuturaService>()
+        whenever(contratos.getById(1)).thenReturn(OData(linkedMapOf("value" to
+            """{"DocEntry":1,"U_status":"entregue","U_cardCode":"","U_cardName":"","AR_CF_LINHACollection":[]}""")))
+        service.saldo = saldo
+        service.contratos = contratos
         odpi(contrato = 2)
         assertThrows<IllegalStateException> { service.executar(1, 3, solicitante) }
         odpi()
         whenever(candidatos.consultar(1)).thenReturn(listOf(snapshot(pago = "10.00")))
         val e = assertThrows<IllegalStateException> { service.executar(1, 3, solicitante) }
         assertTrue(e.message!!.contains("possui pagamento"))
+        verify(saldo, times(2)).exigirNaoEncerrado(any())
+        verifyNoMoreInteractions(saldo)
         verify(batch, never()).run(any<BatchList>())
+    }
+
+    @Test
+    fun `devolucao aceita reabre o contrato com saldo uma vez, antes do changeset`() {
+        cenarioOk()
+        val odbc = mock<OdbcClient>()
+        whenever(odbc.consultar(any(), any(), any())).thenReturn(QueryResponse(rows = listOf(
+            mapOf("Item" to "A", "Contratado" to "5", "Entregue" to "1", "Reservado" to "0"))))
+        val status = mock<StatusContratoVendaFuturaService>()
+        val contratos = mock<ContratoVendaFuturaService>()
+        whenever(contratos.getById(1)).thenReturn(OData(linkedMapOf("value" to
+            """{"DocEntry":1,"U_status":"entregue","U_cardCode":"","U_cardName":"","AR_CF_LINHACollection":[]}""")))
+        service.saldo = SaldoContratoVendaFuturaService(odbc, status, mock())
+        service.contratos = contratos
+        service.executar(1, 3, solicitante)
+        inOrder(status, batch) {
+            verify(status).atualizar(eq(1), eq(Status.aberto), eq(Status.entregue), anyOrNull(), anyOrNull())
+            verify(batch).run(any<BatchList>())
+        }
     }
 
     @Test

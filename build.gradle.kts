@@ -88,6 +88,7 @@ dependencies {
 
 	testImplementation("org.mockito:mockito-core")
 	testImplementation("org.mockito.kotlin:mockito-kotlin:5.4.0")
+	testRuntimeOnly("com.h2database:h2")
 
 }
 
