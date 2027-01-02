@@ -114,6 +114,34 @@ class EmissaoAdiantamentoVendaFuturaServiceTest {
     }
 
     @Test
+    fun `emissao aceita com duas parcelas reabre o contrato uma vez, antes da primeira`() {
+        val odbc = mock<OdbcClient>()
+        whenever(odbc.consultar(any(), any(), any())).thenReturn(QueryResponse(rows = listOf(
+            mapOf("Item" to "A", "Contratado" to "1", "Entregue" to "0", "Reservado" to "0"))))
+        val gravacoes = mutableListOf<String>()
+        val status = mock<StatusContratoVendaFuturaService>()
+        whenever(status.atualizar(any(), any(), any(), anyOrNull(), anyOrNull())).thenAnswer { gravacoes += "status ${it.getArgument<Status>(1)}"; Unit }
+        val pedidos = mock<br.andrew.sap.services.documents.OrdersService>()
+        whenever(pedidos.getById(10)).thenReturn(OData(linkedMapOf("value" to
+            OData().mapper.writeValueAsString(br.andrew.sap.model.sap.documents.OrderSales("C1", "2099-01-01", listOf())))))
+        val condicoes = mock<br.andrew.sap.services.bank.PaymentTermsTypesService>()
+        whenever(condicoes.getParcelas(13)).thenReturn(listOf(30, 60).map { dias ->
+            OData().mapper.readValue("""{"InstDays":$dias,"InstMonth":0,"InstPrcnt":"50"}""", br.andrew.sap.model.payment.PaymentTermsLines::class.java) })
+        val real = org.mockito.kotlin.spy(DownPaymentService(mock(), mock(), pedidos, condicoes, mock(), mock(), mock(), mock(), mock(),
+            mock(), mock(), "VF-ITEM", 79, "none", mock(), mock()))
+        org.mockito.kotlin.doAnswer {
+            val p = it.getArgument<br.andrew.sap.model.payment.PaymentDueDates>(1)
+            gravacoes += "parcela ${p.value.toInt()}"
+            br.andrew.sap.model.sap.documents.base.Document("C1", p.dueDate.toString(), listOf(), "1").also { d -> d.docEntry = gravacoes.size }
+        }.whenever(real).adiantamentosVendaFuturaSave(any(), any(), anyOrNull())
+
+        servico(contrato().also { it.U_status = Status.concluido; it.U_condicaoPagamento = 13 }, emptyList(), real)
+            .also { it.saldo = SaldoContratoVendaFuturaService(odbc, status, mock()) }.emitir(1)
+
+        assertEquals(listOf("status aberto", "parcela 500", "parcela 500"), gravacoes)
+    }
+
+    @Test
     fun `emissao interrompida no meio das parcelas nao junta o resto no primeiro vencimento`() {
         val downPayments = mock<DownPaymentService>()
         val erro = assertThrows<IllegalStateException> { servico(contrato(), listOf(linha(1, "333.33", "0")), downPayments).emitir(1) }
