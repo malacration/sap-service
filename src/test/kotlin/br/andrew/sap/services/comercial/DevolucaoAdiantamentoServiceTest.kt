@@ -27,7 +27,9 @@ import org.mockito.kotlin.doThrow
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
+import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.verifyNoMoreInteractions
 import org.mockito.kotlin.whenever
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.data.redis.core.StringRedisTemplate
@@ -177,12 +179,20 @@ class DevolucaoAdiantamentoServiceTest {
     @Test
     fun `adiantamento de outro contrato ou pago nao e devolvido`() {
         cenarioOk()
+        val saldo = mock<SaldoContratoVendaFuturaService>()
+        val contratos = mock<ContratoVendaFuturaService>()
+        whenever(contratos.getById(1)).thenReturn(OData(linkedMapOf("value" to
+            """{"DocEntry":1,"U_status":"entregue","U_cardCode":"","U_cardName":"","AR_CF_LINHACollection":[]}""")))
+        service.saldo = saldo
+        service.contratos = contratos
         odpi(contrato = 2)
         assertThrows<IllegalStateException> { service.executar(1, 3, solicitante) }
         odpi()
         whenever(candidatos.consultar(1)).thenReturn(listOf(snapshot(pago = "10.00")))
         val e = assertThrows<IllegalStateException> { service.executar(1, 3, solicitante) }
         assertTrue(e.message!!.contains("possui pagamento"))
+        verify(saldo, times(2)).exigirNaoEncerrado(any())
+        verifyNoMoreInteractions(saldo)
         verify(batch, never()).run(any<BatchList>())
     }
 

@@ -237,7 +237,7 @@ class EmissaoAdiantamentoVendaFuturaService(
         require(contrato.U_status != br.andrew.sap.model.self.vendafutura.Status.cancelado) {
             "O contrato está cancelado; não é possível gerar adiantamentos"
         }
-        this.saldo?.exigirAtivo(contrato, verificar)
+        this.saldo?.exigirNaoEncerrado(contrato)
         val lista = classificacao.classificar(id)
         val saldo = previaEmissao(contrato.total(), lista).saldo
         if (saldoConfirmado != null && saldo.compareTo(saldoConfirmado) != 0) {
@@ -258,13 +258,19 @@ class EmissaoAdiantamentoVendaFuturaService(
             historico?.registrar(id, tipo, DocumentoEvento("ODPI", it.docEntry, it.docNum?.toIntOrNull()),
                 valor = BigDecimal.valueOf(it.total()), detalhe = "Saldo do contrato na emissão: ${saldo.emReais()}")
         }
+        // O servico de adiantamentos verifica a trava antes de gravar a parcela que ainda nao existe.
+        val reabertura = lazy { this.saldo?.reabrirSeNecessario(contrato, verificar) }
+        val verificarEmissao: () -> Unit = {
+            verificar()
+            reabertura.value
+        }
         return andamento.gravar {
             if (faltam != null)
                 adiantamentos.createAdiantamentosParcelas(contrato,
-                    faltam.map { PaymentDueDates(it.valor, LocalDate.parse(it.vencimento)) }, aoCriar, verificar,
+                    faltam.map { PaymentDueDates(it.valor, LocalDate.parse(it.vencimento)) }, aoCriar, verificarEmissao,
                     operacao = operacao, primeira = faltam.first().parcela)
             else adiantamentos.createAdiantamentoBycontrato(contrato, saldo, vencimentoSaldo(ultimoValido?.vencimento()),
-                aoCriar = aoCriar, operacao = operacao, verificar = verificar)
+                aoCriar = aoCriar, operacao = operacao, verificar = verificarEmissao)
         } + pendentes
     }
 }

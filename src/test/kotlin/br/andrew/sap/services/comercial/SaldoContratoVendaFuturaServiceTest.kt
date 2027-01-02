@@ -102,6 +102,19 @@ class SaldoContratoVendaFuturaServiceTest {
     }
 
     @Test
+    fun `contrato com saldo e status mantido conserva o status`() {
+        saldo("397")
+        whenever(status.mantido(1)).thenReturn(true)
+        listOf(Status.concluido, Status.entregue).forEach { anterior ->
+            val c = contrato(anterior)
+            assertFalse(service.deveReabrir(c))
+            service.exigirAtivo(c) { error("Não deve tentar gravar a reabertura") }
+            assertEquals(anterior, c.U_status)
+        }
+        verify(status, never()).atualizar(any(), any(), any(), anyOrNull(), anyOrNull())
+    }
+
+    @Test
     fun `cancelado e concluido sem saldo sao so leitura, entregue sem saldo ainda aceita o financeiro`() {
         saldo("400")
         assertThrows<SituacaoRecusadaException> { service.exigirAtivo(contrato(Status.cancelado)) {} }
