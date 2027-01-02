@@ -31,8 +31,8 @@ data class ResumoContrato(
     /** Entregue acima do que os adiantamentos cobrem; zero = coberto. */
     val entregueSemCobertura: BigDecimal?,
     /**
-     * [total] - ([entregue] + [aEntregar] + [freteAEntregar]): as notas sairam por valor diferente do negociado (ou com o adiantamento
-     * abatido nelas). Positivo = as notas somam menos. Nao e desbalanceamento; vai para a tela explicar por que a conta nao fecha.
+     * [total] - ([entregue] + [aEntregar] + [freteAEntregar]): as notas, pelo valor antes de abater os adiantamentos,
+     * sairam por valor diferente do negociado. Positivo = as notas somam menos. A tela usa a diferenca para explicar os valores das notas.
      */
     val diferencaDasNotas: BigDecimal?,
 ) {

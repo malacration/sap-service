@@ -1,7 +1,7 @@
 -- Lista de contratos de venda futura: uma pagina, do mais novo ao mais velho (data de criacao e DocEntry), com os valores e os
 -- sinais baratos. As pernas soltas sao outra consulta (PernasSoltasContratoService); aqui so entra o resultado dela (:problemas).
---   Entregue  = notas de entrega menos devolucoes, pelo total do documento (com frete): a mesma regra e os mesmos documentos de
---               StatusContratoVendaFuturaService.entregas, o antigo botao "Ver valor entregue".
+--   Entregue  = notas de entrega menos devolucoes, pelo valor com frete antes de abater adiantamentos (DocTotal + DpmAmnt).
+--               A selecao dos documentos e a mesma de StatusContratoVendaFuturaService.entregas.
 --   AEntregar = por item, contratado menos entregue liquido (conta de saldo-itens-contrato.sql, nunca negativo) x preco negociado,
 --               sem frete. Item em duas linhas com precos diferentes: preco medio.
 --   Contrato cancelado nao tem nada a entregar (AEntregar nulo) e nunca e Desbalanceado, Pendente nem Vencido (decisoes do usuario
@@ -62,7 +62,7 @@ WITH alvo AS (
     LEFT JOIN entregue e ON e."Contrato" = c."Contrato" AND e."Item" = c."Item"
     GROUP BY c."Contrato"
 ), documentos AS (
-    SELECT n."U_venda_futura" AS "Contrato", n."DocTotal" AS "Valor",
+    SELECT n."U_venda_futura" AS "Contrato", n."DocTotal" + n."DpmAmnt" AS "Valor",
            (SELECT SUM(CASE WHEN g."U_frete_negociado" > 0 THEN g."U_frete_negociado" ELSE g."LineTotal" END)
             FROM "INV3" g WHERE g."DocEntry" = n."DocEntry" AND g."ExpnsCode" = 1) AS "Frete"
     FROM "OINV" n
@@ -70,7 +70,7 @@ WITH alvo AS (
     WHERE n."CANCELED" = 'N' AND n."U_entrega_vf" = '1'
       AND NOT EXISTS (SELECT 1 FROM "INV1" a WHERE a."DocEntry" = n."DocEntry" AND a."BaseType" = 203)
     UNION ALL
-    SELECT n."U_venda_futura", 0 - n."DocTotal",
+    SELECT n."U_venda_futura", 0 - (n."DocTotal" + n."DpmAmnt"),
            (SELECT 0 - SUM(CASE WHEN g."U_frete_negociado" > 0 THEN g."U_frete_negociado" ELSE g."LineTotal" END)
             FROM "RIN3" g WHERE g."DocEntry" = n."DocEntry" AND g."ExpnsCode" = 1)
     FROM "ORIN" n
