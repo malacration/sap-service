@@ -1,6 +1,7 @@
 package br.andrew.sap.services.comercial
 
 import br.andrew.sap.model.self.vendafutura.Status
+import com.fasterxml.jackson.annotation.JsonProperty
 import java.math.BigDecimal
 import java.math.RoundingMode
 
@@ -19,6 +20,7 @@ data class ResumoContrato(
     /** Notas de entrega menos devolucoes, com o frete delas. */
     val entregue: BigDecimal,
     /** So os produtos, como na coluna da lista. O frete que ainda vai nas notas esta em [freteAEntregar]. */
+    @get:JsonProperty("aEntregar")
     val aEntregar: BigDecimal?,
     val freteAEntregar: BigDecimal?,
     val adiantamentos: BigDecimal,

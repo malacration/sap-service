@@ -1,5 +1,6 @@
 package br.andrew.sap.controllers.comercial
 
+import br.andrew.sap.infrastructure.json.JacksonMappers
 import br.andrew.sap.model.authentication.User
 import br.andrew.sap.model.authentication.UserOriginEnum
 import br.andrew.sap.model.self.vendafutura.Status
@@ -20,6 +21,7 @@ import org.mockito.kotlin.mock
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import org.springframework.http.MediaType
+import org.springframework.http.converter.StringHttpMessageConverter
 import org.springframework.test.json.JsonCompareMode
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
@@ -28,11 +30,13 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers.content
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import org.springframework.test.web.servlet.setup.MockMvcBuilders
+import java.math.BigDecimal
 
 class ListaContratosHttpTest {
     private val lista = mock<ContratosListaService>()
     private val mvc = MockMvcBuilders.standaloneSetup(ContratoVendaFuturaController(mock(), mock(), mock(), mock(), mock(), mock(),
         mock(), mock(), mock(), mock(), mock(), mock(), 9, mock(), mock(), mock(), mock()).also { it.lista = lista; it.leituras = leiturasDeTeste(); it.leitura = LeituraContratoVendaFutura(mock()) })
+        .setMessageConverters(StringHttpMessageConverter(Charsets.UTF_8), JacksonMappers.springHttpConverter())
         .setControllerAdvice(ConsultaEmAndamentoHandler(), VendaFuturaStatusHandler()).build()
 
     private fun pedir(pedido: MockHttpServletRequestBuilder) =
@@ -82,6 +86,12 @@ class ListaContratosHttpTest {
         val admin = User("1", "Fulano", UserOriginEnum.EmployeesInfo, "a", "", "", listOf(2), listOf("admin"))
         fun resumo(id: Int) = mvc.perform(get("/contrato-venda-futura/$id?resumo=1").principal(admin))
         val v = "10".toBigDecimal()
+        whenever(lista.resumo(657)).thenReturn(ResumoContrato(657, SituacaoResumo.FALTAM, "100".toBigDecimal(), v,
+            "30".toBigDecimal(), "65".toBigDecimal(), "5".toBigDecimal(), "90".toBigDecimal(), "70".toBigDecimal(), v,
+            BigDecimal.ZERO, BigDecimal.ZERO))
+        resumo(657).andExpect(status().isOk).andExpect(content().json("""{"contrato":657,"situacao":"FALTAM","total":100,"frete":10,"entregue":30,
+            "aEntregar":65,"freteAEntregar":5,"adiantamentos":90,"recebido":70,"diferenca":10,"entregueSemCobertura":0,"diferencaDasNotas":0}""",
+            JsonCompareMode.STRICT))
         whenever(lista.resumo(658)).thenReturn(ResumoContrato(658, SituacaoResumo.CANCELADO, v, v, v, null, null, v, v, null, null, null))
         resumo(658).andExpect(status().isOk).andExpect(content().json("""{"contrato":658,"situacao":"CANCELADO","total":10,"frete":10,"entregue":10,
             "aEntregar":null,"freteAEntregar":null,"adiantamentos":10,"recebido":10,"diferenca":null,"entregueSemCobertura":null,"diferencaDasNotas":null}""",
